@@ -209,6 +209,77 @@ func TestPersistReload_PreExistingRow_NoRolesKey_DeserialisesAsAbsent(t *testing
 	assert.Nil(t, got.Roles, "pre-existing row with no roles key must deserialise Roles as nil, not empty")
 }
 
+// TestPersistReload_EmailVerifiedRoundTripThroughRealDB proves the DB session
+// path persists and reloads email_verified both ways, and that a row written
+// before the column existed reloads as unverified.
+func TestPersistReload_EmailVerifiedRoundTripThroughRealDB(t *testing.T) {
+	ctx := context.Background()
+	db := dbtest.NewPostgres(ctx, t, dbtest.Options{
+		Schema: uiSessionsSchema,
+	})
+
+	store, err := NewDBSessionManager(ctx, db.Pool, "test-secret", "test_session")
+	require.NoError(t, err)
+
+	cases := []struct {
+		name   string
+		claims map[string]interface{}
+		want   bool
+	}{
+		{name: "true", claims: map[string]interface{}{"sub": "u-v", "email_verified": true}, want: true},
+		{name: "false", claims: map[string]interface{}{"sub": "u-v", "email_verified": false}, want: false},
+		{name: "absent", claims: map[string]interface{}{"sub": "u-v"}, want: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sessionID := insertSessionRowWithEmailVerified(t, ctx, store, tc.claims)
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			req.AddCookie(&http.Cookie{Name: "test_session", Value: sessionID})
+			got, err := store.GetUserInfo(req)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got.EmailVerified)
+		})
+	}
+
+	legacyUserInfo := `{"sub":"u-legacy","preferred_username":"legacy","name":"Legacy User","email":"legacy@example.com"}`
+	sessionID := "legacy-session-id"
+	_, err = db.Pool.Exec(ctx, `
+		INSERT INTO ui_sessions
+			(session_id, user_info, access_token, refresh_token, token_expires_at, expires_at)
+		VALUES ($1, $2, $3, $4, $5, $6)
+	`, sessionID, legacyUserInfo, "access-tok", "enc-refresh-tok", time.Now().Add(time.Hour), time.Now().Add(24*time.Hour))
+	require.NoError(t, err)
+
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.AddCookie(&http.Cookie{Name: "test_session", Value: sessionID})
+	got, err := store.GetUserInfo(req)
+	require.NoError(t, err)
+	assert.False(t, got.EmailVerified, "pre-existing row with no email_verified key must deserialise as unverified")
+}
+
+func insertSessionRowWithEmailVerified(t *testing.T, ctx context.Context, s *DBSessionManager, claims map[string]interface{}) string {
+	t.Helper()
+	sub, _ := claims["sub"].(string)
+	rec := userInfoRecord{
+		Sub:           sub,
+		EmailVerified: parseEmailVerified(claims),
+	}
+	userInfoJSON, err := json.Marshal(rec)
+	require.NoError(t, err)
+
+	sessionID, err := generateSessionID()
+	require.NoError(t, err)
+
+	_, err = s.pool.Exec(ctx, `
+		INSERT INTO ui_sessions
+			(session_id, user_info, access_token, refresh_token, token_expires_at, expires_at)
+		VALUES ($1, $2, $3, $4, $5, $6)
+	`, sessionID, userInfoJSON, "access-tok", "enc-refresh-tok", time.Now().Add(time.Hour), time.Now().Add(24*time.Hour))
+	require.NoError(t, err)
+
+	return sessionID
+}
+
 // insertSessionRow inserts a session row using exactly the columns and
 // shape SetUserInfo's own INSERT statement writes (see db_session.go),
 // standing in for a real OIDC login since oidc.IDToken cannot be

@@ -114,6 +114,7 @@ type userInfoRecord struct {
 	PreferredUsername string   `json:"preferred_username"`
 	Name              string   `json:"name"`
 	Email             string   `json:"email"`
+	EmailVerified     bool     `json:"email_verified"`
 	Roles             []string `json:"roles"` // nil → absent; non-nil → present (may be empty)
 }
 
@@ -132,6 +133,7 @@ func (s *DBSessionManager) SetUserInfo(w http.ResponseWriter, r *http.Request, t
 		PreferredUsername: stringClaim(rawClaims, "preferred_username"),
 		Name:              stringClaim(rawClaims, "name"),
 		Email:             stringClaim(rawClaims, "email"),
+		EmailVerified:     parseEmailVerified(rawClaims),
 	}
 
 	// Parse realm roles; on malformed claims we store nil (absent) rather than
@@ -198,6 +200,7 @@ func (s *DBSessionManager) GetUserInfo(r *http.Request) (*UserInfo, error) {
 		PreferredUsername: rec.PreferredUsername,
 		Name:              rec.Name,
 		Email:             rec.Email,
+		EmailVerified:     rec.EmailVerified,
 		Roles:             rec.Roles, // nil preserved from JSONB (absent); [] preserved (present-empty)
 		RawClaims:         map[string]interface{}{},
 	}, nil

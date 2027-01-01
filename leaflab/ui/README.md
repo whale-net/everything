@@ -137,13 +137,37 @@ the one exception is `/admin/boards` (see "Screens" above), which also
 requires the admin role — enforced server-side by `leaflab-api`'s
 `requireAdmin`, never re-derived locally by this UI.
 
+## Verified email and the sharing rollout
+
+Every web sign-in records the identity provider's `email_verified` claim on
+`htmxauth.UserInfo.EmailVerified` and, through `upsertLeafLabUser`, on
+`leaflab_user.email_verified` (migration 044). An absent or non-true claim
+counts as unverified, and each later sign-in updates the stored value both
+ways. Accounts that existed before the upgrade stay unverified until they
+sign in again once.
+
+**Production prerequisite for sharing:** the production sign-in service must
+send a verified-email flag on the LeafLab web UI sign-in (confirmed for
+production Keycloak by M15-01); without it every friend share or invitation
+is refused. Accounts the identity provider never marks verified cannot be
+shared with.
+
+Locally, `leaflab/Tiltfile` seeds two verified users in `leaflab_user`:
+`dev-user` (`dev@localhost`) and `dev-friend` (`friend@localhost`). Under
+`AUTH_MODE=none` only, append `?dev_user=friend` to any UI URL to act as the
+second user (it sets the `htmxauth_dev_user` cookie; `?dev_user=dev-user`
+switches back). The selection is ignored under `AUTH_MODE=oidc`, and the
+selected subject is forwarded to `leaflab-api` in the dev access token.
+
 ## Identity resolution (FR2)
 
 On successful interactive sign-in, this UI upserts a `leaflab_user` row
 keyed on the OIDC `sub` claim: created on first sign-in, reused on every
-later sign-in. No service caller, background job, or gRPC handler mints a
-row — only interactive sign-in does, and signing in claims nothing (no
-board, region, or plant ownership is created or implied).
+later sign-in. The upsert also stores the provider's `email_verified` claim
+(see "Verified email and the sharing rollout"). No service caller, background
+job, or gRPC handler mints a row — only interactive sign-in does, and signing
+in claims nothing (no board, region, or plant ownership is created or
+implied).
 
 ## gRPC (NFR2)
 

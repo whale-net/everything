@@ -180,6 +180,7 @@ type UserInfo struct {
     PreferredUsername string                 // Username
     Name              string                 // Display name
     Email             string                 // Email address
+    EmailVerified     bool                   // IdP email_verified claim; absent or non-true is false
     RawClaims         map[string]interface{} // All OIDC claims
 }
 ```
@@ -189,6 +190,14 @@ In no-auth mode, defaults to:
 - PreferredUsername: `"developer"`
 - Name: `"Development User"`
 - Email: `"dev@localhost"`
+- EmailVerified: `true`
+
+`Config.DevUsers` (AuthModeNone only) adds selectable synthetic identities:
+`?dev_user=<key>` on any protected request sets the `htmxauth_dev_user`
+cookie and selects that identity; `dev-user` always selects the default.
+The selection is ignored in AuthModeOIDC. A selected non-default subject is
+forwarded to AuthModeNone gRPC services in the access token, so they resolve
+the same local identity.
 
 ## Usage Patterns
 

@@ -8,6 +8,30 @@ import (
 	"github.com/whale-net/everything/libs/go/htmxauth"
 )
 
+func TestDevUsers_TwoVerifiedDistinctEmails(t *testing.T) {
+	users := devUsers()
+	dev, ok := users["dev-user"]
+	if !ok {
+		t.Fatal("devUsers() missing dev-user selector")
+	}
+	friend, ok := users["friend"]
+	if !ok {
+		t.Fatal("devUsers() missing friend selector")
+	}
+	if dev.Email == "" || friend.Email == "" {
+		t.Fatalf("dev users need emails, got %q and %q", dev.Email, friend.Email)
+	}
+	if dev.Email == friend.Email {
+		t.Fatalf("dev users must have distinct emails, both %q", dev.Email)
+	}
+	if !dev.EmailVerified || !friend.EmailVerified {
+		t.Fatalf("local dev users must both be verified: dev=%v friend=%v", dev.EmailVerified, friend.EmailVerified)
+	}
+	if dev.Sub == friend.Sub {
+		t.Fatalf("dev users must have distinct subjects, both %q", dev.Sub)
+	}
+}
+
 // TestUpsertLeafLabUser_NilOrMissingSub_ErrorsWithoutTouchingDB guards the
 // upsertLeafLabUser guard clause: a nil UserInfo or one with an empty Sub
 // must error out before ever reaching app.pool, so this needs no real

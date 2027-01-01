@@ -2,6 +2,7 @@ package grpcauth
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"testing"
 
@@ -33,6 +34,43 @@ func TestAuthenticate_AuthModeNone(t *testing.T) {
 	}
 	if claims.Subject != "dev" {
 		t.Errorf("got subject %q, want 'dev'", claims.Subject)
+	}
+}
+
+func TestAuthenticate_AuthModeNone_DevIdentityTokenOverridesSubject(t *testing.T) {
+	devClaims := &Claims{Subject: "dev-user", Roles: []string{"admin"}}
+	token := "htmxauth-dev:" + base64.RawURLEncoding.EncodeToString([]byte("dev-friend"))
+	ctxWithMD := metadata.NewIncomingContext(context.Background(),
+		metadata.Pairs("authorization", "Bearer "+token))
+
+	ctx, err := authenticate(ctxWithMD, AuthModeNone, nil, devClaims)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	claims, ok := ClaimsFromContext(ctx)
+	if !ok {
+		t.Fatal("expected claims in context")
+	}
+	if claims.Subject != "dev-friend" {
+		t.Errorf("got subject %q, want dev-friend", claims.Subject)
+	}
+	if devClaims.Subject != "dev-user" {
+		t.Errorf("shared devClaims must not be mutated, got %q", devClaims.Subject)
+	}
+}
+
+func TestAuthenticate_AuthModeNone_UnrelatedBearerKeepsDefaultSubject(t *testing.T) {
+	devClaims := &Claims{Subject: "dev-user", Roles: []string{"admin"}}
+	ctxWithMD := metadata.NewIncomingContext(context.Background(),
+		metadata.Pairs("authorization", "Bearer dev-token"))
+
+	ctx, err := authenticate(ctxWithMD, AuthModeNone, nil, devClaims)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	claims, _ := ClaimsFromContext(ctx)
+	if claims.Subject != "dev-user" {
+		t.Errorf("got subject %q, want dev-user", claims.Subject)
 	}
 }
 

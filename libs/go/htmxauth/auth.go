@@ -50,15 +50,22 @@ type Config struct {
 	// Redirect URIs list — if that list doesn't already cover the derived
 	// origin, set this explicitly to a registered value.
 	OIDCPostLogoutRedirectURL string
+
+	// DevUsers configures selectable synthetic identities for AuthModeNone
+	// only (e.g. a second local Tilt user). A request selects a key with the
+	// dev_user query parameter (which also sets the htmxauth_dev_user cookie)
+	// or the htmxauth_dev_user cookie. The key "dev-user" always selects the
+	// built-in default dev identity. Ignored entirely in AuthModeOIDC.
+	DevUsers map[string]UserInfo
 }
 
 // UserInfo holds authenticated user information.
 //
 // Roles semantics:
 //   - nil   → realm_access claim was absent from the token (deployment
-//             misconfiguration; consumed by FR-59 checks).
+//     misconfiguration; consumed by FR-59 checks).
 //   - non-nil, len==0 → claim was present but carried zero roles
-//             (the read-only viewer).
+//     (the read-only viewer).
 //   - non-nil, len>0  → claim present with at least one role.
 //
 // In AuthModeNone, Roles is set to AllRoles (a non-nil slice) so a
@@ -68,7 +75,8 @@ type UserInfo struct {
 	PreferredUsername string
 	Name              string
 	Email             string
-	Roles             []string               // nil = absent; non-nil = present (may be empty)
+	EmailVerified     bool     // from the identity provider's email_verified claim; absent or non-true is false
+	Roles             []string // nil = absent; non-nil = present (may be empty)
 	RawClaims         map[string]interface{}
 }
 
@@ -78,6 +86,14 @@ type UserInfo struct {
 // whether the slice is exactly this value, but most callers just check
 // len(user.Roles) > 0 or do a role-name lookup.
 var AllRoles = []string{"*"}
+
+// parseEmailVerified reads the identity provider's email_verified claim.
+// Only a literal boolean true counts as verified; absent, false, or any
+// other value is unverified.
+func parseEmailVerified(claims map[string]interface{}) bool {
+	v, ok := claims["email_verified"].(bool)
+	return ok && v
+}
 
 // parseRealmRoles extracts the realm_access.roles slice from a flat
 // claims map. It returns:
@@ -247,15 +263,15 @@ func (a *Authenticator) RequireAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// In no-auth mode, create a default user treated as holding all roles.
 		if a.config.Mode == AuthModeNone {
-			user := &UserInfo{
-				Sub:               "dev-user",
-				PreferredUsername: "developer",
-				Name:              "Development User",
-				Email:             "dev@localhost",
-				Roles:             AllRoles,
-				RawClaims:         map[string]interface{}{},
+			if selector := r.URL.Query().Get(devUserQueryParam); selector != "" && a.hasDevUser(selector) {
+				http.SetCookie(w, &http.Cookie{
+					Name:     devUserCookieName,
+					Value:    selector,
+					Path:     "/",
+					SameSite: http.SameSiteLaxMode,
+				})
 			}
-			ctx := context.WithValue(r.Context(), userContextKey, user)
+			ctx := context.WithValue(r.Context(), userContextKey, a.devUser(r))
 			next.ServeHTTP(w, r.WithContext(ctx))
 			return
 		}
@@ -296,7 +312,7 @@ func GetUser(ctx context.Context) *UserInfo {
 // GetAccessToken retrieves the user's access token. Returns "dev-token" in no-auth mode.
 func (a *Authenticator) GetAccessToken(r *http.Request) (string, error) {
 	if a.config.Mode == AuthModeNone {
-		return "dev-token", nil
+		return devTokenForSubject(a.devUser(r).Sub), nil
 	}
 	return a.sessions.GetAccessToken(r)
 }
@@ -317,16 +333,72 @@ func (a *Authenticator) GetAccessToken(r *http.Request) (string, error) {
 // consistent with GetAccessToken's no-auth-mode behavior.
 func (a *Authenticator) CurrentUser(r *http.Request) (*UserInfo, error) {
 	if a.config.Mode == AuthModeNone {
-		return &UserInfo{
-			Sub:               "dev-user",
-			PreferredUsername: "developer",
-			Name:              "Development User",
-			Email:             "dev@localhost",
-			Roles:             AllRoles,
-			RawClaims:         map[string]interface{}{},
-		}, nil
+		return a.devUser(r), nil
 	}
 	return a.sessions.GetUserInfo(r)
+}
+
+const (
+	devUserCookieName = "htmxauth_dev_user"
+	devUserQueryParam = "dev_user"
+	devIdentityPrefix = "htmxauth-dev:"
+)
+
+// devTokenForSubject returns the AuthModeNone access token for a dev
+// identity. The default dev user keeps the historical "dev-token"; a
+// selected DevUsers identity carries its subject so a downstream
+// AuthModeNone gRPC service can resolve the same user.
+func devTokenForSubject(sub string) string {
+	if sub == "" || sub == "dev-user" {
+		return "dev-token"
+	}
+	return devIdentityPrefix + base64.RawURLEncoding.EncodeToString([]byte(sub))
+}
+
+func defaultDevUser() *UserInfo {
+	return &UserInfo{
+		Sub:               "dev-user",
+		PreferredUsername: "developer",
+		Name:              "Development User",
+		Email:             "dev@localhost",
+		EmailVerified:     true,
+		Roles:             AllRoles,
+		RawClaims:         map[string]interface{}{},
+	}
+}
+
+func (a *Authenticator) hasDevUser(selector string) bool {
+	if selector == "dev-user" {
+		return true
+	}
+	_, ok := a.config.DevUsers[selector]
+	return ok
+}
+
+// devUser resolves the AuthModeNone synthetic identity for r. Only called
+// when Mode == AuthModeNone.
+func (a *Authenticator) devUser(r *http.Request) *UserInfo {
+	selector := ""
+	if r != nil {
+		if cookie, err := r.Cookie(devUserCookieName); err == nil {
+			selector = cookie.Value
+		}
+		if query := r.URL.Query().Get(devUserQueryParam); query != "" {
+			selector = query
+		}
+	}
+	if selector == "" || selector == "dev-user" {
+		return defaultDevUser()
+	}
+	ident, ok := a.config.DevUsers[selector]
+	if !ok {
+		return defaultDevUser()
+	}
+	ident.Roles = AllRoles
+	if ident.RawClaims == nil {
+		ident.RawClaims = map[string]interface{}{}
+	}
+	return &ident
 }
 
 // WithAccessToken wraps a protected handler to inject the user's access
@@ -607,12 +679,14 @@ func (sm *SessionManager) GetUserInfo(r *http.Request) (*UserInfo, error) {
 	username, _ := session.Values["preferred_username"].(string)
 	name, _ := session.Values["name"].(string)
 	email, _ := session.Values["email"].(string)
+	emailVerified, _ := session.Values["email_verified"].(bool)
 
 	return &UserInfo{
 		Sub:               sub,
 		PreferredUsername: username,
 		Name:              name,
 		Email:             email,
+		EmailVerified:     emailVerified,
 		RawClaims:         map[string]interface{}{}, // Empty since we don't store full claims
 	}, nil
 }
@@ -646,6 +720,8 @@ func (sm *SessionManager) SetUserInfo(w http.ResponseWriter, r *http.Request, to
 	if email, ok := claims["email"].(string); ok {
 		session.Values["email"] = email
 	}
+	// Always write the bool so a later sign-in can flip true to false too.
+	session.Values["email_verified"] = parseEmailVerified(claims)
 
 	// Store access token for gRPC forwarding (note: adds ~1-3KB to cookie size)
 	session.Values["access_token"] = token.AccessToken

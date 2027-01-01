@@ -48,6 +48,50 @@ func TestUpsertLeafLabUser_FirstSignIn_InsertsRow(t *testing.T) {
 	assert.Equal(t, 1, countLeaflabUsers(t, ctx, db, "sub-first"))
 }
 
+// TestUpsertLeafLabUser_EmailVerified_TrueFalseAbsent covers the verified-email
+// capture: a pre-upgrade row starts unverified, a sign-in with
+// email_verified true marks it verified, and a later sign-in without the
+// claim (or with false) flips it back to unverified.
+func TestUpsertLeafLabUser_EmailVerified_TrueFalseAbsent(t *testing.T) {
+	ctx := context.Background()
+	db := newLeafLabTestPool(t)
+	app := &App{pool: db}
+
+	// Pre-upgrade account: migration 044 leaves email_verified false.
+	_, err := db.Exec(ctx, `INSERT INTO leaflab_user (oidc_sub, preferred_username) VALUES ('sub-verified', 'legacy')`)
+	require.NoError(t, err)
+	assert.False(t, leaflabUserEmailVerified(t, ctx, db, "sub-verified"), "pre-existing account starts unverified")
+
+	require.NoError(t, app.upsertLeafLabUser(ctx, &htmxauth.UserInfo{
+		Sub:           "sub-verified",
+		Email:         "verified@example.com",
+		EmailVerified: true,
+	}))
+	assert.True(t, leaflabUserEmailVerified(t, ctx, db, "sub-verified"), "true claim marks the user verified")
+
+	require.NoError(t, app.upsertLeafLabUser(ctx, &htmxauth.UserInfo{
+		Sub:           "sub-verified",
+		Email:         "verified@example.com",
+		EmailVerified: false,
+	}))
+	assert.False(t, leaflabUserEmailVerified(t, ctx, db, "sub-verified"), "false claim flips it back to unverified")
+
+	require.NoError(t, app.upsertLeafLabUser(ctx, &htmxauth.UserInfo{
+		Sub:           "sub-new-absent",
+		Email:         "absent@example.com",
+		EmailVerified: false,
+	}))
+	assert.False(t, leaflabUserEmailVerified(t, ctx, db, "sub-new-absent"), "absent claim is unverified")
+}
+
+func leaflabUserEmailVerified(t *testing.T, ctx context.Context, pool *pgxpool.Pool, sub string) bool {
+	t.Helper()
+	var verified bool
+	err := pool.QueryRow(ctx, `SELECT email_verified FROM leaflab_user WHERE oidc_sub = $1`, sub).Scan(&verified)
+	require.NoError(t, err)
+	return verified
+}
+
 // TestUpsertLeafLabUser_RepeatSignIn_UpdatesNotInserts covers the Testing
 // section's "second call with the same sub updates and does not insert a
 // second [row]" assertion, and is the test the issue's red/green note names

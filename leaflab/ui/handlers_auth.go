@@ -24,6 +24,29 @@ const adminRole = "admin"
 // not reused for any other lock in this package.
 const bootstrapAdminLockKey = 78341001
 
+// devUsers are the synthetic identities selectable under AUTH_MODE=none via
+// ?dev_user= or the htmxauth_dev_user cookie. The two users have distinct
+// verified emails and match the rows leaflab/Tiltfile seeds, so a share can
+// be tested as its recipient locally.
+func devUsers() map[string]htmxauth.UserInfo {
+	return map[string]htmxauth.UserInfo{
+		"dev-user": {
+			Sub:               "dev-user",
+			PreferredUsername: "developer",
+			Name:              "Development User",
+			Email:             "dev@localhost",
+			EmailVerified:     true,
+		},
+		"friend": {
+			Sub:               "dev-friend",
+			PreferredUsername: "friend",
+			Name:              "Local Friend",
+			Email:             "friend@localhost",
+			EmailVerified:     true,
+		},
+	}
+}
+
 // responseCapture buffers a downstream handler's response so a wrapper can
 // inspect its side effects (here: whether a session cookie was set) before
 // relaying it, unchanged, to the real http.ResponseWriter.
@@ -175,15 +198,16 @@ func (app *App) upsertLeafLabUser(ctx context.Context, user *htmxauth.UserInfo) 
 	var leaflabUserID int64
 	var created bool
 	err = tx.QueryRow(ctx, `
-		INSERT INTO leaflab_user (oidc_sub, preferred_username, email, display_name, last_seen_at)
-		VALUES ($1, $2, $3, $4, NOW())
+		INSERT INTO leaflab_user (oidc_sub, preferred_username, email, display_name, last_seen_at, email_verified)
+		VALUES ($1, $2, $3, $4, NOW(), $5)
 		ON CONFLICT (oidc_sub) DO UPDATE SET
 			preferred_username = EXCLUDED.preferred_username,
 			email = EXCLUDED.email,
 			display_name = EXCLUDED.display_name,
-			last_seen_at = NOW()
+			last_seen_at = NOW(),
+			email_verified = EXCLUDED.email_verified
 		RETURNING leaflab_user_id, (xmax = 0) AS created
-	`, user.Sub, user.PreferredUsername, user.Email, user.Name).Scan(&leaflabUserID, &created)
+	`, user.Sub, user.PreferredUsername, user.Email, user.Name, user.EmailVerified).Scan(&leaflabUserID, &created)
 	if err != nil {
 		return fmt.Errorf("failed to upsert leaflab_user: %w", err)
 	}

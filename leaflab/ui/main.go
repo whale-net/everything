@@ -220,6 +220,9 @@ func NewApp(ctx context.Context, config *Config) (*App, error) {
 		OIDCClientSecret: config.OIDCClientSecret,
 		OIDCRedirectURL:  config.OIDCRedirectURL,
 	}
+	if authMode == htmxauth.AuthModeNone {
+		authConfig.DevUsers = devUsers()
+	}
 
 	pool, err := db.NewPool(ctx, config.DatabaseURL)
 	if err != nil {
