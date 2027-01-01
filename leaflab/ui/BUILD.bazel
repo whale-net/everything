@@ -185,6 +185,7 @@ go_test(
         "//leaflab/apitoken",
         "//leaflab/browserflash",
         "//leaflab/sensorchange",
+        "//leaflab/ui/modelassets",
         "//leaflab/ui/setuphelp",
         "//libs/go/auth",
         "//libs/go/grpcauth",

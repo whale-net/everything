@@ -15,7 +15,10 @@ go_library(
         "theme.js",
     ],
     importpath = "github.com/whale-net/everything/leaflab/ui/modelassets",
-    visibility = ["//leaflab/ui:__pkg__"],
+    visibility = [
+        "//leaflab/ui:__pkg__",
+        "//leaflab/ui/pages:__pkg__",
+    ],
     deps = [
         "//leaflab/models",
         "//libs/go/htmxui",
@@ -28,6 +31,8 @@ go_test(
     srcs = ["modelassets_test.go"],
     embed = [":modelassets"],
     deps = [
+        "//leaflab/models",
+        "//libs/go/htmxui",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
     ],
