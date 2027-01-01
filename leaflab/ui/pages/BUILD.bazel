@@ -52,6 +52,7 @@ go_test(
         "sensor_changes_test.go",
         "setup_help_render_test.go",
         "setup_proposals_render_test.go",
+        "sharing_test.go",
     ],
     embed = [":pages"],
     deps = [

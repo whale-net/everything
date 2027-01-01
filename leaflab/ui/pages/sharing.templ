@@ -1,0 +1,231 @@
+package pages
+
+import (
+	"fmt"
+
+	"github.com/whale-net/everything/leaflab/ui/components"
+)
+
+// SharedWithMeRow is one open board share granted to the signed-in user.
+type SharedWithMeRow struct {
+	BoardShareID     int64
+	BoardID          int64
+	BoardName        string
+	OwnerDisplayName string
+	ViewOnly         bool
+	Since            string
+}
+
+// SharedByMeRow is one open board share the signed-in user granted.
+type SharedByMeRow struct {
+	BoardShareID         int64
+	BoardID              int64
+	BoardName            string
+	RecipientDisplayName string
+	ViewOnly             bool
+	Since                string
+}
+
+// SharingData is the sharing page's state.
+type SharingData struct {
+	SharedWithMe []SharedWithMeRow
+	SharedByMe   []SharedByMeRow
+	LoadErr      error
+	ActionErr    string
+}
+
+// BoardSharePanelData is the owner's Share panel on one board page.
+type BoardSharePanelData struct {
+	BoardID   int64
+	BoardName string
+	Error     string
+	Success   string
+}
+
+// Sharing lists both directions of the caller's board shares.
+templ Sharing(data components.LayoutData, d SharingData) {
+	@components.Layout(data) {
+		<div class="space-y-4">
+			<h1 class="text-2xl font-bold">Sharing</h1>
+			if d.LoadErr != nil {
+				<div role="alert" class="alert alert-error">
+					<span>Could not load your shares. Try again.</span>
+				</div>
+			}
+			if d.ActionErr != "" {
+				<div role="alert" class="alert alert-error">
+					<span>{ d.ActionErr }</span>
+				</div>
+			}
+			@SharedWithMeSection(d.SharedWithMe, "")
+			@SharedByMeSection(d.SharedByMe, "")
+		</div>
+	}
+}
+
+// SharedWithMeSection is the "Shared with me" list, also the fragment a
+// recipient's remove swaps in place.
+templ SharedWithMeSection(rows []SharedWithMeRow, actionErr string) {
+	<section id="shared-with-me" class="card bg-base-100 border border-base-300 shadow-sm mb-4">
+		<div class="card-body">
+			<h2 class="card-title text-base">Shared with me</h2>
+			if actionErr != "" {
+				<div role="alert" class="alert alert-error">
+					<span>{ actionErr }</span>
+				</div>
+			}
+			if len(rows) == 0 {
+				<p class="text-base-content/70">Nothing is shared with you. When someone shares a board with your sign-in email, it appears here.</p>
+			} else {
+				<div class="overflow-x-auto">
+					<table class="table table-zebra">
+						<thead>
+							<tr>
+								<th>Board</th>
+								<th>Shared by</th>
+								<th>Access</th>
+								<th>Since</th>
+								<th></th>
+							</tr>
+						</thead>
+						<tbody>
+							for _, row := range rows {
+								<tr>
+									<td>
+										<a href={ templ.URL(fmt.Sprintf("/boards/%d", row.BoardID)) } class="link link-hover">{ row.BoardName }</a>
+									</td>
+									<td>{ row.OwnerDisplayName }</td>
+									<td>
+										if row.ViewOnly {
+											<span class="badge badge-neutral">View only</span>
+										}
+									</td>
+									<td>{ row.Since }</td>
+									<td class="text-right">
+										<form
+											method="post"
+											action={ templ.URL(fmt.Sprintf("/shares/%d/remove", row.BoardShareID)) }
+											hx-post={ fmt.Sprintf("/shares/%d/remove", row.BoardShareID) }
+											hx-target="#shared-with-me"
+											hx-swap="outerHTML"
+											hx-confirm={ fmt.Sprintf("Remove %s from your shared boards? You lose access immediately.", row.BoardName) }
+										>
+											<button type="submit" class="btn btn-ghost btn-sm text-error">Remove</button>
+										</form>
+									</td>
+								</tr>
+							}
+						</tbody>
+					</table>
+				</div>
+			}
+		</div>
+	</section>
+}
+
+// SharedByMeSection is the "Shared by me" list, also the fragment an owner's
+// withdraw swaps in place.
+templ SharedByMeSection(rows []SharedByMeRow, actionErr string) {
+	<section id="shared-by-me" class="card bg-base-100 border border-base-300 shadow-sm">
+		<div class="card-body">
+			<h2 class="card-title text-base">Shared by me</h2>
+			if actionErr != "" {
+				<div role="alert" class="alert alert-error">
+					<span>{ actionErr }</span>
+				</div>
+			}
+			if len(rows) == 0 {
+				<p class="text-base-content/70">You have not shared any boards. Open one of your boards and use its Share action.</p>
+			} else {
+				<div class="overflow-x-auto">
+					<table class="table table-zebra">
+						<thead>
+							<tr>
+								<th>Board</th>
+								<th>Shared with</th>
+								<th>Access</th>
+								<th>Since</th>
+								<th></th>
+							</tr>
+						</thead>
+						<tbody>
+							for _, row := range rows {
+								<tr>
+									<td>
+										<a href={ templ.URL(fmt.Sprintf("/boards/%d", row.BoardID)) } class="link link-hover">{ row.BoardName }</a>
+									</td>
+									<td>{ row.RecipientDisplayName }</td>
+									<td>
+										if row.ViewOnly {
+											<span class="badge badge-neutral">View only</span>
+										}
+									</td>
+									<td>{ row.Since }</td>
+									<td class="text-right">
+										<form
+											method="post"
+											action={ templ.URL(fmt.Sprintf("/shares/%d/withdraw", row.BoardShareID)) }
+											hx-post={ fmt.Sprintf("/shares/%d/withdraw", row.BoardShareID) }
+											hx-target="#shared-by-me"
+											hx-swap="outerHTML"
+											hx-confirm={ fmt.Sprintf("Withdraw %s from %s? They lose access immediately.", row.BoardName, row.RecipientDisplayName) }
+										>
+											<button type="submit" class="btn btn-ghost btn-sm text-error">Withdraw</button>
+										</form>
+									</td>
+								</tr>
+							}
+						</tbody>
+					</table>
+				</div>
+			}
+		</div>
+	</section>
+}
+
+// BoardSharePanel is the owner's Share action on one board page: enter the
+// recipient's exact sign-in email, with what a friend will and will not see.
+templ BoardSharePanel(data BoardSharePanelData) {
+	<div id="board-share-panel" class="card bg-base-100 border border-base-300 shadow-sm mb-4">
+		<div class="card-body">
+			<h2 class="card-title text-base">Share this board</h2>
+			<p class="text-sm text-base-content/70">
+				Share { data.BoardName } view-only with one person. They can see its sensors, latest readings and reading history. They cannot change anything or see its location, configuration, wiring, firmware or your email.
+			</p>
+			if data.Error != "" {
+				<div role="alert" class="alert alert-error">
+					<span>{ data.Error }</span>
+				</div>
+			}
+			if data.Success != "" {
+				<div role="status" class="alert alert-success">
+					<span>{ data.Success }</span>
+				</div>
+			}
+			<form
+				method="post"
+				action={ templ.URL(fmt.Sprintf("/boards/%d/share", data.BoardID)) }
+				hx-post={ fmt.Sprintf("/boards/%d/share", data.BoardID) }
+				hx-target="#board-share-panel"
+				hx-swap="outerHTML"
+				class="flex flex-col gap-2"
+			>
+				<label class="label" for="share-recipient-email">
+					<span class="label-text">Their sign-in email</span>
+				</label>
+				<div class="flex flex-wrap gap-2">
+					<input
+						id="share-recipient-email"
+						name="recipient_email"
+						type="email"
+						required
+						placeholder="name@example.com"
+						class="input input-bordered max-w-md flex-1"
+					/>
+					<button type="submit" class="btn btn-primary">Share view-only</button>
+				</div>
+				<p class="text-sm text-base-content/70">Use the exact email they sign in to LeafLab with.</p>
+			</form>
+		</div>
+	</div>
+}

@@ -54,6 +54,9 @@ type BoardPageData struct {
 	Firmware *leaflabapipb.GetBoardFirmwareStatusResponse
 	// A refused approval.
 	ActionErr string
+	// Owner only: the Share action's outcome carried back in the query.
+	ShareErr     string
+	ShareSuccess string
 
 	// Overview.
 	// ShowAll lists inactive and retired sensors too (?sensors=all).
@@ -129,6 +132,14 @@ templ BoardPage(page BoardPageData) {
 					@boardLiveRegion(page)
 					@boardEditTab(page)
 				default:
+					if page.Detail.GetOwnedByCaller() {
+						@BoardSharePanel(BoardSharePanelData{
+							BoardID:   page.Detail.GetBoardId(),
+							BoardName: boardDisplayName(page.Detail.GetBoardName(), page.Detail.GetDeviceId()),
+							Error:     page.ShareErr,
+							Success:   page.ShareSuccess,
+						})
+					}
 					@boardLiveRegion(page)
 			}
 		}

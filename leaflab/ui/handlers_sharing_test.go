@@ -1,0 +1,443 @@
+package main
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	leaflabapipb "github.com/whale-net/everything/leaflab/api/proto"
+)
+
+// sharingHandlerFake is a stateful stand-in for the ListShares, ShareBoard,
+// EndBoardShare and GetBoardDetail RPCs the sharing handlers use.
+type sharingHandlerFake struct {
+	leaflabapipb.LeafLabAPIClient
+
+	sharedWithMe []*leaflabapipb.SharedWithMeShare
+	sharedByMe   []*leaflabapipb.SharedByMeShare
+	listErr      error
+
+	shareBoardErr  error
+	shareBoardReqs []*leaflabapipb.ShareBoardRequest
+
+	endShareErr  error
+	endShareReqs []*leaflabapipb.EndBoardShareRequest
+
+	boardDetailResp *leaflabapipb.GetBoardDetailResponse
+	boardDetailErr  error
+}
+
+func (f *sharingHandlerFake) ListShares(context.Context, *leaflabapipb.ListSharesRequest, ...grpc.CallOption) (*leaflabapipb.ListSharesResponse, error) {
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
+	return &leaflabapipb.ListSharesResponse{
+		SharedWithMe: append([]*leaflabapipb.SharedWithMeShare(nil), f.sharedWithMe...),
+		SharedByMe:   append([]*leaflabapipb.SharedByMeShare(nil), f.sharedByMe...),
+	}, nil
+}
+
+func (f *sharingHandlerFake) ShareBoard(_ context.Context, in *leaflabapipb.ShareBoardRequest, _ ...grpc.CallOption) (*leaflabapipb.ShareBoardResponse, error) {
+	f.shareBoardReqs = append(f.shareBoardReqs, in)
+	if f.shareBoardErr != nil {
+		return nil, f.shareBoardErr
+	}
+	return &leaflabapipb.ShareBoardResponse{BoardShareId: 99}, nil
+}
+
+func (f *sharingHandlerFake) EndBoardShare(_ context.Context, in *leaflabapipb.EndBoardShareRequest, _ ...grpc.CallOption) (*leaflabapipb.EndBoardShareResponse, error) {
+	f.endShareReqs = append(f.endShareReqs, in)
+	if f.endShareErr != nil {
+		return nil, f.endShareErr
+	}
+	id := in.GetBoardShareId()
+	f.sharedWithMe = removeSharedWithMeID(f.sharedWithMe, id)
+	f.sharedByMe = removeSharedByMeID(f.sharedByMe, id)
+	return &leaflabapipb.EndBoardShareResponse{}, nil
+}
+
+func (f *sharingHandlerFake) GetBoardDetail(context.Context, *leaflabapipb.GetBoardDetailRequest, ...grpc.CallOption) (*leaflabapipb.GetBoardDetailResponse, error) {
+	if f.boardDetailErr != nil {
+		return nil, f.boardDetailErr
+	}
+	return f.boardDetailResp, nil
+}
+
+func removeSharedWithMeID(rows []*leaflabapipb.SharedWithMeShare, id int64) []*leaflabapipb.SharedWithMeShare {
+	out := rows[:0]
+	for _, r := range rows {
+		if r.GetBoardShareId() != id {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+func removeSharedByMeID(rows []*leaflabapipb.SharedByMeShare, id int64) []*leaflabapipb.SharedByMeShare {
+	out := rows[:0]
+	for _, r := range rows {
+		if r.GetBoardShareId() != id {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+func newSharingApp(fake *sharingHandlerFake) *App {
+	return &App{api: &LeafLabClient{api: fake}}
+}
+
+func newShareBoardRequest(boardID, email string, htmx bool) *http.Request {
+	form := url.Values{"recipient_email": {email}}
+	req := httptest.NewRequest(http.MethodPost, "/boards/"+boardID+"/share", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if htmx {
+		req.Header.Set("HX-Request", "true")
+	}
+	req.SetPathValue("board_id", boardID)
+	return req
+}
+
+func newEndShareRequest(action, shareID string, htmx bool) *http.Request {
+	req := httptest.NewRequest(http.MethodPost, "/shares/"+shareID+"/"+action, nil)
+	if htmx {
+		req.Header.Set("HX-Request", "true")
+	}
+	req.SetPathValue("share_id", shareID)
+	return req
+}
+
+func shareSince() *timestamppb.Timestamp {
+	return timestamppb.New(time.Date(2026, 5, 4, 12, 0, 0, 0, time.UTC))
+}
+
+// TestHandleSharing_ListsBothDirections covers the page's happy path: both
+// sections show the API's rows with links, names, view-only badges, dates and
+// their in-place remove/withdraw forms.
+func TestHandleSharing_ListsBothDirections(t *testing.T) {
+	fake := &sharingHandlerFake{
+		sharedWithMe: []*leaflabapipb.SharedWithMeShare{{
+			BoardShareId: 11, BoardId: 5, BoardName: "Mint Hill",
+			OwnerDisplayName: "Alice", ViewOnly: true, Since: shareSince(),
+		}},
+		sharedByMe: []*leaflabapipb.SharedByMeShare{{
+			BoardShareId: 22, BoardId: 7, BoardName: "Garden Shed",
+			RecipientDisplayName: "Bob", ViewOnly: true, Since: shareSince(),
+		}},
+	}
+	app := newSharingApp(fake)
+
+	rec := httptest.NewRecorder()
+	app.handleSharing(rec, httptest.NewRequest(http.MethodGet, "/sharing", nil))
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /sharing status = %d, want %d", rec.Code, http.StatusOK)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		`id="shared-with-me"`, `id="shared-by-me"`,
+		"Shared with me", "Shared by me",
+		"Mint Hill", "Alice", "Garden Shed", "Bob",
+		"View only", "2026-05-04",
+		`action="/shares/11/remove"`, `action="/shares/22/withdraw"`,
+		`hx-target="#shared-with-me"`, `hx-target="#shared-by-me"`,
+		"hx-confirm", "Remove", "Withdraw",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("GET /sharing body missing %q", want)
+		}
+	}
+}
+
+// TestHandleSharing_ListErrorRendersAlert covers a non-Unathenticated
+// ListShares failure: the page still renders inside the shell with an alert.
+func TestHandleSharing_ListErrorRendersAlert(t *testing.T) {
+	fake := &sharingHandlerFake{listErr: status.Error(codes.Internal, "boom")}
+	app := newSharingApp(fake)
+
+	rec := httptest.NewRecorder()
+	app.handleSharing(rec, httptest.NewRequest(http.MethodGet, "/sharing", nil))
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
+	}
+	if !strings.Contains(rec.Body.String(), "Could not load your shares") {
+		t.Errorf("expected load-error alert, got %q", rec.Body.String())
+	}
+}
+
+// TestHandleShareBoard_Success_SwapsPanel covers the owner's Share action
+// happy path: it calls ShareBoard with the trimmed email and returns the
+// refreshed panel fragment with the success notice.
+func TestHandleShareBoard_Success_SwapsPanel(t *testing.T) {
+	fake := &sharingHandlerFake{boardDetailResp: &leaflabapipb.GetBoardDetailResponse{
+		BoardId: 7, DeviceId: "leaflab-0007", BoardName: "Garden Shed", OwnedByCaller: true,
+	}}
+	app := newSharingApp(fake)
+
+	rec := httptest.NewRecorder()
+	app.handleShareBoard(rec, newShareBoardRequest("7", " friend@example.com ", true))
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
+	}
+	if len(fake.shareBoardReqs) != 1 {
+		t.Fatalf("ShareBoard calls = %d, want 1", len(fake.shareBoardReqs))
+	}
+	if got := fake.shareBoardReqs[0]; got.GetBoardId() != 7 || got.GetRecipientEmail() != "friend@example.com" {
+		t.Errorf("ShareBoard request = %+v, want board_id 7 and trimmed email", got)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		`id="board-share-panel"`, "alert-success",
+		"Board shared view-only with friend@example.com.", "Garden Shed",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("panel fragment missing %q", want)
+		}
+	}
+	if strings.Contains(body, "alert-error") {
+		t.Errorf("successful share must not show an error, got %q", body)
+	}
+}
+
+// TestHandleShareBoard_RefusalShowsSingleMessage proves the API's single
+// refusal message for every bad recipient email is shown verbatim.
+func TestHandleShareBoard_RefusalShowsSingleMessage(t *testing.T) {
+	const refusal = "that email did not match one verified LeafLab account; check the email and have that person sign in on the web once"
+	fake := &sharingHandlerFake{
+		boardDetailResp: &leaflabapipb.GetBoardDetailResponse{BoardId: 7, DeviceId: "leaflab-0007", BoardName: "Garden Shed", OwnedByCaller: true},
+		shareBoardErr:   status.Error(codes.InvalidArgument, refusal),
+	}
+	app := newSharingApp(fake)
+
+	rec := httptest.NewRecorder()
+	app.handleShareBoard(rec, newShareBoardRequest("7", "nobody@example.com", true))
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "alert-error") || !strings.Contains(body, refusal) {
+		t.Errorf("expected the refusal message in an error alert, got %q", body)
+	}
+	if strings.Contains(body, "alert-success") {
+		t.Errorf("refused share must not show a success notice")
+	}
+}
+
+// TestHandleShareBoard_NonOwnerRefused covers a non-owner share attempt: the
+// API's PermissionDenied renders a clear owner-only message, not internal IDs.
+func TestHandleShareBoard_NonOwnerRefused(t *testing.T) {
+	fake := &sharingHandlerFake{
+		boardDetailResp: &leaflabapipb.GetBoardDetailResponse{BoardId: 7, DeviceId: "leaflab-0007", BoardName: "Garden Shed"},
+		shareBoardErr:   status.Error(codes.PermissionDenied, "caller does not own this board"),
+	}
+	app := newSharingApp(fake)
+
+	rec := httptest.NewRecorder()
+	app.handleShareBoard(rec, newShareBoardRequest("7", "friend@example.com", true))
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "Only the board&#39;s owner can share it.") && !strings.Contains(body, "Only the board's owner can share it.") {
+		t.Errorf("expected the owner-only refusal, got %q", body)
+	}
+	if strings.Contains(body, "caller does not own") {
+		t.Errorf("raw API refusal must not leak, got %q", body)
+	}
+}
+
+// TestHandleShareBoard_NonHTMXRedirectsWithOutcome covers the no-JS form
+// post: success and refusal both redirect back to the board page carrying
+// their message in the query.
+func TestHandleShareBoard_NonHTMXRedirectsWithOutcome(t *testing.T) {
+	successFake := &sharingHandlerFake{}
+	rec := httptest.NewRecorder()
+	newSharingApp(successFake).handleShareBoard(rec, newShareBoardRequest("7", "friend@example.com", false))
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("success redirect status = %d, want %d", rec.Code, http.StatusSeeOther)
+	}
+	if got := rec.Header().Get("Location"); !strings.HasPrefix(got, "/boards/7?share_success=") {
+		t.Errorf("success Location = %q, want board page with share_success", got)
+	}
+
+	refuseFake := &sharingHandlerFake{shareBoardErr: status.Error(codes.InvalidArgument, "check the email")}
+	rec = httptest.NewRecorder()
+	newSharingApp(refuseFake).handleShareBoard(rec, newShareBoardRequest("7", "nobody@example.com", false))
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("refusal redirect status = %d, want %d", rec.Code, http.StatusSeeOther)
+	}
+	if got := rec.Header().Get("Location"); !strings.HasPrefix(got, "/boards/7?share_error=") || !strings.Contains(got, "check+the+email") {
+		t.Errorf("refusal Location = %q, want board page with share_error", got)
+	}
+}
+
+// TestHandleWithdrawShare_Success_SwapsSharedByMe covers the owner ending a
+// share they granted: EndBoardShare is called and the fresh "Shared by me"
+// fragment no longer lists that share.
+func TestHandleWithdrawShare_Success_SwapsSharedByMe(t *testing.T) {
+	fake := &sharingHandlerFake{
+		sharedByMe: []*leaflabapipb.SharedByMeShare{
+			{BoardShareId: 22, BoardId: 7, BoardName: "Garden Shed", RecipientDisplayName: "Bob", ViewOnly: true, Since: shareSince()},
+			{BoardShareId: 23, BoardId: 8, BoardName: "Orchard", RecipientDisplayName: "Carol", ViewOnly: true, Since: shareSince()},
+		},
+	}
+	app := newSharingApp(fake)
+
+	rec := httptest.NewRecorder()
+	app.handleWithdrawShare(rec, newEndShareRequest("withdraw", "22", true))
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
+	}
+	if len(fake.endShareReqs) != 1 || fake.endShareReqs[0].GetBoardShareId() != 22 {
+		t.Fatalf("EndBoardShare requests = %+v, want one for share 22", fake.endShareReqs)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, `id="shared-by-me"`) || !strings.Contains(body, "Orchard") {
+		t.Errorf("expected refreshed shared-by-me fragment with remaining row, got %q", body)
+	}
+	if strings.Contains(body, "/shares/22/withdraw") || strings.Contains(body, "Garden Shed") {
+		t.Errorf("withdrawn share must be gone from the fragment, got %q", body)
+	}
+}
+
+// TestHandleWithdrawShare_NonOwnerRefusedShowsErrorAndKeepsRows covers a
+// caller trying to withdraw a share they did not grant: the API's
+// PermissionDenied keeps the fresh rows and shows an inline refusal.
+func TestHandleWithdrawShare_NonOwnerRefusedShowsErrorAndKeepsRows(t *testing.T) {
+	fake := &sharingHandlerFake{
+		sharedByMe: []*leaflabapipb.SharedByMeShare{{
+			BoardShareId: 22, BoardId: 7, BoardName: "Garden Shed", RecipientDisplayName: "Bob", ViewOnly: true, Since: shareSince(),
+		}},
+		endShareErr: status.Error(codes.PermissionDenied, "caller does not own this share"),
+	}
+	app := newSharingApp(fake)
+
+	rec := httptest.NewRecorder()
+	app.handleWithdrawShare(rec, newEndShareRequest("withdraw", "22", true))
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{`id="shared-by-me"`, `alert-error`, "You cannot end this share.", "Garden Shed"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("fragment missing %q, got %q", want, body)
+		}
+	}
+	if strings.Contains(body, "caller does not own") {
+		t.Errorf("raw API refusal must not leak, got %q", body)
+	}
+}
+
+// TestHandleRemoveShare_Success_SwapsSharedWithMe covers the recipient ending
+// a share granted to them: the row is gone and the empty state appears.
+func TestHandleRemoveShare_Success_SwapsSharedWithMe(t *testing.T) {
+	fake := &sharingHandlerFake{
+		sharedWithMe: []*leaflabapipb.SharedWithMeShare{{
+			BoardShareId: 11, BoardId: 5, BoardName: "Mint Hill", OwnerDisplayName: "Alice", ViewOnly: true, Since: shareSince(),
+		}},
+	}
+	app := newSharingApp(fake)
+
+	rec := httptest.NewRecorder()
+	app.handleRemoveShare(rec, newEndShareRequest("remove", "11", true))
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
+	}
+	if len(fake.endShareReqs) != 1 || fake.endShareReqs[0].GetBoardShareId() != 11 {
+		t.Fatalf("EndBoardShare requests = %+v, want one for share 11", fake.endShareReqs)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, `id="shared-with-me"`) || !strings.Contains(body, "Nothing is shared with you") {
+		t.Errorf("expected refreshed shared-with-me empty state, got %q", body)
+	}
+	if strings.Contains(body, "/shares/11/remove") || strings.Contains(body, "Mint Hill") {
+		t.Errorf("removed share must be gone from the fragment, got %q", body)
+	}
+}
+
+// TestHandleRemoveShare_NotOwnedShowsErrorAndKeepsRows covers a caller who
+// tries to remove a share that is not theirs: the API's NotFound keeps the
+// fragment's fresh rows and shows an inline error.
+func TestHandleRemoveShare_NotOwnedShowsErrorAndKeepsRows(t *testing.T) {
+	fake := &sharingHandlerFake{
+		sharedWithMe: []*leaflabapipb.SharedWithMeShare{{
+			BoardShareId: 11, BoardId: 5, BoardName: "Mint Hill", OwnerDisplayName: "Alice", ViewOnly: true, Since: shareSince(),
+		}},
+		endShareErr: status.Error(codes.NotFound, "board share 11 not found"),
+	}
+	app := newSharingApp(fake)
+
+	rec := httptest.NewRecorder()
+	app.handleRemoveShare(rec, newEndShareRequest("remove", "11", true))
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{`id="shared-with-me"`, "alert-error", "That share is no longer open.", "Mint Hill"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("fragment missing %q, got %q", want, body)
+		}
+	}
+}
+
+// TestHandleEndShare_NonHTMXRedirectsToSharing covers the no-JS fallback for
+// withdraw and remove: both redirect back to /sharing, carrying an error in
+// the query when the call failed.
+func TestHandleEndShare_NonHTMXRedirectsToSharing(t *testing.T) {
+	rec := httptest.NewRecorder()
+	newSharingApp(&sharingHandlerFake{}).handleWithdrawShare(rec, newEndShareRequest("withdraw", "22", false))
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/sharing" {
+		t.Errorf("withdraw redirect = %d %q, want 303 /sharing", rec.Code, rec.Header().Get("Location"))
+	}
+
+	rec = httptest.NewRecorder()
+	failFake := &sharingHandlerFake{endShareErr: status.Error(codes.NotFound, "board share 11 not found")}
+	newSharingApp(failFake).handleRemoveShare(rec, newEndShareRequest("remove", "11", false))
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("remove failure redirect = %d, want 303", rec.Code)
+	}
+	if got := rec.Header().Get("Location"); !strings.HasPrefix(got, "/sharing?error=") {
+		t.Errorf("remove failure Location = %q, want /sharing?error=...", got)
+	}
+}
+
+// TestHandleSharing_MalformedIDsNotFound guards the path-value parse for the
+// three share routes.
+func TestHandleSharing_MalformedIDsNotFound(t *testing.T) {
+	app := newSharingApp(&sharingHandlerFake{})
+
+	rec := httptest.NewRecorder()
+	app.handleShareBoard(rec, newShareBoardRequest("not-a-number", "friend@example.com", true))
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("malformed board_id status = %d, want 404", rec.Code)
+	}
+
+	rec = httptest.NewRecorder()
+	app.handleWithdrawShare(rec, newEndShareRequest("withdraw", "not-a-number", true))
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("malformed share_id withdraw status = %d, want 404", rec.Code)
+	}
+
+	rec = httptest.NewRecorder()
+	app.handleRemoveShare(rec, newEndShareRequest("remove", "not-a-number", true))
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("malformed share_id remove status = %d, want 404", rec.Code)
+	}
+}

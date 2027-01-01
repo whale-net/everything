@@ -496,6 +496,12 @@ func (app *App) setupRoutes(mux routeRegistrar) {
 	mux.HandleFunc("/boards", app.auth.RequireAuthFunc(app.withAccessToken(app.handleBoards)))
 	// handleBoardDetail (#1503: FR6, FR7) -- every sensor on one board.
 	mux.HandleFunc("/boards/{board_id}", app.auth.RequireAuthFunc(app.withAccessToken(app.handleBoardDetail)))
+	// Board sharing (handlers_sharing.go): both directions on /sharing, the
+	// owner's Share action on a board page, and withdraw/remove by share id.
+	mux.HandleFunc("GET /sharing", app.auth.RequireAuthFunc(app.withAccessToken(app.handleSharing)))
+	mux.HandleFunc("POST /boards/{board_id}/share", app.auth.RequireAuthFunc(app.withAccessToken(app.handleShareBoard)))
+	mux.HandleFunc("POST /shares/{share_id}/withdraw", app.auth.RequireAuthFunc(app.withAccessToken(app.handleWithdrawShare)))
+	mux.HandleFunc("POST /shares/{share_id}/remove", app.auth.RequireAuthFunc(app.withAccessToken(app.handleRemoveShare)))
 	// The event stream skips WithAccessToken: a stream cannot take a redirect,
 	// so the token is re-acquired on each delivery.
 	mux.HandleFunc("GET /boards/{board_id}/events", app.auth.RequireAuthFunc(app.handleBoardEvents))

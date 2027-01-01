@@ -93,6 +93,8 @@ func (app *App) handleBoardDetail(w http.ResponseWriter, r *http.Request) {
 		page.RetireErr = q.Get("retire_error")
 		if page.Detail.GetOwnedByCaller() {
 			page.ActionErr = q.Get("firmware_error")
+			page.ShareErr = q.Get("share_error")
+			page.ShareSuccess = q.Get("share_success")
 		}
 	}
 	page.SetupHelpControl = app.boardOffersSetupHelpLink(r.Context(), user, page.Detail)
