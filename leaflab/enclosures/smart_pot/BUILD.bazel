@@ -43,7 +43,7 @@ scad_sim_test(
     srcs = ["pot_fit.scad"],
     deps = [":smart_pot_parts"],
     params = {
-        "check": ['"liner"', '"growth"', '"parts"', '"collisions"'],
+        "check": ['"liner"', '"growth"', '"parts"', '"rail"', '"collisions"'],
         "liner_base_d": ["75", "90", "95"],
         "liner_top_d": ["105", "120", "145"],
         "liner_h": ["80", "100", "130"],

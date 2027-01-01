@@ -40,6 +40,28 @@ module drain_cut() {
     translate([0, 0, -eps]) cylinder(d = drain_d, h = floor_t + 2*eps);
 }
 
+module rail_grown(grow) {
+    // Rail dovetail and shank grown outward by `grow`.
+    linear_extrude(height = mount_rail_h)
+        offset(delta = grow) union() {
+            polygon(rail_profile());
+            translate([-mount_embed, -mount_rail_neck/2])
+                square([mount_embed, mount_rail_neck]);
+        };
+}
+
+module shelf_probe() {
+    // Point that must sit inside the rail's stop shelf 18 mm below the rim.
+    // Use the rail opposite the mux bay so the bay cannot stand in for it.
+    rz = liner_h - 18;
+    a = mount_angles[len(mount_angles) - 1];
+    r = r_crest(rz);
+    translate([r * cos(a), r * sin(a), rz])
+        rotate([0, 0, a])
+            translate([0.5, -0.5, -mount_stop_t + 0.5])
+                cube([2, 1, 1]);
+}
+
 module floor_collisions() {
     // Bay, rail shelf, drain, sockets and standoffs must not intrude on each
     // other. Each pair is a union so any overlap renders non-empty.
@@ -75,6 +97,19 @@ if (check == "liner") {
     intersection() {
         translate([0, 0, 0.01]) // hair gap above the stop shelf
             sensor_clip(mount_angles[0]);
+        smart_pot();
+    }
+    // A rail grown to just under its designed clearance still fits the clip's
+    // dovetail channel, so the clearance is not silently zeroed.
+    intersection() {
+        sensor_clip(mount_angles[0]);
+        mount_at(mount_angles[0]) rail_grown(0.30);
+    }
+} else if (check == "rail") {
+    // The rail's stop shelf rides 18 mm below the rim at every liner size, so
+    // the pot and the clip agree on the mount height.
+    difference() {
+        shelf_probe();
         smart_pot();
     }
 } else if (check == "collisions") {
