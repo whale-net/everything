@@ -68,3 +68,17 @@ func TestBrowserFlashScriptForgetsStickerPasswordOnErase(t *testing.T) {
 		t.Errorf("erase flag must clear the old password before a result's password is shown (erased=%d shown=%d)", erased, shown)
 	}
 }
+
+// A shown sticker password must hide the "not shown" notice left from an earlier check.
+func TestBrowserFlashScriptHidesWithheldNoticeWhenPasswordShown(t *testing.T) {
+	js := string(browserFlashAdapterJS)
+	body := regexp.MustCompile(`(?s)function renderStickerPanel\(\) \{(.*?)\n\}\n`).FindStringSubmatch(js)
+	if body == nil {
+		t.Fatal("renderStickerPanel is missing from the served script")
+	}
+	shown := strings.Index(body[1], `show("browser-flash-sticker-password")`)
+	hidden := strings.Index(body[1], `hide("browser-flash-sticker-withheld")`)
+	if shown < 0 || hidden < 0 {
+		t.Fatal("renderStickerPanel must both show the password and hide the withheld notice")
+	}
+}

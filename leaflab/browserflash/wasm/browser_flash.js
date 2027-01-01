@@ -590,6 +590,8 @@ function renderStickerPanel() {
     ? `Board ${pendingSticker.deviceID}. Its hotspot name is the same as its device ID.`
     : "This board's hotspot name is the same as its device ID.";
   setText("browser-flash-sticker-board", board);
+  // A password on screen makes the "not shown" notice from an earlier check contradictory.
+  hide("browser-flash-sticker-withheld");
   show("browser-flash-sticker-password");
   setLeaveGuard("sticker", true);
   updateStickerDone();
@@ -991,6 +993,7 @@ const outcomeVariants = { succeeded: "success", refused: "warning", failed: "err
 
 // renderOutcomeView shows how a connect or flash ended. Its retry button is never
 // disabled by setBoardControlsBusy, so a stalled attempt can always be retried.
+// The wrapper div is hidden, not the button: daisyUI's .btn display overrides the hidden attribute.
 function renderOutcomeView(outcome) {
   setAlertStyle("browser-flash-outcome-alert", outcomeVariants[outcome.outcome] || "error");
   setText("browser-flash-outcome-headline", outcome.headline || "");
@@ -999,8 +1002,11 @@ function renderOutcomeView(outcome) {
   setText("browser-flash-outcome-next", outcome.what_to_try || "");
   const retry = byId("browser-flash-outcome-retry");
   if (retry) {
-    retry.hidden = !outcome.retry;
     retry.disabled = !outcome.retry;
+  }
+  const retryWrap = byId("browser-flash-outcome-retry-wrap");
+  if (retryWrap) {
+    retryWrap.hidden = !outcome.retry;
   }
   show("browser-flash-outcome");
 }
