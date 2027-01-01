@@ -340,21 +340,96 @@ function startCheckInPolling(deviceID, flashedBuild, sinceSeconds) {
   pollCheckIn(deviceID, flashedBuild, sinceSeconds, generation);
 }
 
-function hideStickerPassword() {
-  hide("browser-flash-sticker-password");
-  setText("browser-flash-sticker-password-value", "");
+// Every reason that must keep the page open (a sticker password not yet
+// confirmed, a write in progress) registers here; one listener warns while any is set.
+const leaveGuardReasons = new Set();
+
+function setLeaveGuard(reason, on) {
+  if (on) {
+    leaveGuardReasons.add(reason);
+  } else {
+    leaveGuardReasons.delete(reason);
+  }
 }
 
-// renderStickerView shows the stored sticker password or the reason it is withheld.
+window.addEventListener("beforeunload", (event) => {
+  if (leaveGuardReasons.size === 0) {
+    return;
+  }
+  event.preventDefault();
+  event.returnValue = "";
+});
+
+// pendingSticker keeps a shown sticker password on screen through errors,
+// retries and reconnects of the same board until the owner confirms it or a different board connects.
+let pendingSticker = null;
+
+function rememberSticker(deviceID, password) {
+  if (!password) {
+    return;
+  }
+  if (pendingSticker && pendingSticker.deviceID === deviceID && pendingSticker.password === password) {
+    return;
+  }
+  pendingSticker = { deviceID: deviceID || "", password };
+}
+
+function stickerStatus(text) {
+  setText("browser-flash-sticker-status", text);
+}
+
+function updateStickerDone() {
+  const box = byId("browser-flash-sticker-recorded");
+  const button = byId("browser-flash-sticker-done");
+  if (button) {
+    button.disabled = !pendingSticker || !(box && box.checked);
+  }
+}
+
+function renderStickerPanel() {
+  if (!pendingSticker) {
+    hide("browser-flash-sticker-password");
+    setText("browser-flash-sticker-password-value", "");
+    setText("browser-flash-sticker-board", "");
+    const box = byId("browser-flash-sticker-recorded");
+    if (box) {
+      box.checked = false;
+    }
+    setLeaveGuard("sticker", false);
+    updateStickerDone();
+    return;
+  }
+  setText("browser-flash-sticker-password-value", pendingSticker.password);
+  const board = pendingSticker.deviceID
+    ? `Board ${pendingSticker.deviceID}. Its hotspot name is the same as its device ID.`
+    : "This board's hotspot name is the same as its device ID.";
+  setText("browser-flash-sticker-board", board);
+  show("browser-flash-sticker-password");
+  setLeaveGuard("sticker", true);
+  updateStickerDone();
+}
+
+// forgetSticker drops the pending password: the owner confirmed it, or a different board connected.
+function forgetSticker() {
+  pendingSticker = null;
+  stickerStatus("");
+  renderStickerPanel();
+}
+
+// renderStickerView shows the stored sticker password, or the reason it is withheld
+// when nothing is pending for this board.
 function renderStickerView(view) {
-  hideStickerPassword();
   hide("browser-flash-sticker-withheld");
   if (!view || view.state !== "sticker") {
     return;
   }
   if (view.shown && view.sticker_password) {
-    setText("browser-flash-sticker-password-value", view.sticker_password);
-    show("browser-flash-sticker-password");
+    rememberSticker(view.device_id || activeDeviceID, view.sticker_password);
+    renderStickerPanel();
+    return;
+  }
+  if (pendingSticker) {
+    renderStickerPanel();
     return;
   }
   setText("browser-flash-sticker-withheld-message", view.message || "");
@@ -364,8 +439,52 @@ function renderStickerView(view) {
 
 function showStickerPassword(state) {
   if (state && state.sticker_password_available && state.sticker_password) {
-    setText("browser-flash-sticker-password-value", state.sticker_password);
-    show("browser-flash-sticker-password");
+    rememberSticker(state.device_id || activeDeviceID, state.sticker_password);
+    renderStickerPanel();
+  }
+}
+
+async function copyStickerPassword() {
+  if (!pendingSticker) {
+    return;
+  }
+  try {
+    if (!navigator.clipboard || typeof navigator.clipboard.writeText !== "function") {
+      throw new Error("no clipboard");
+    }
+    await navigator.clipboard.writeText(pendingSticker.password);
+    stickerStatus("Copied to the clipboard.");
+  } catch (err) {
+    stickerStatus("Your browser would not copy it. Select the password above and copy it by hand.");
+  }
+}
+
+async function downloadStickerFile() {
+  if (!pendingSticker) {
+    return;
+  }
+  try {
+    const file = await callFlash("stickerFile", pendingSticker.deviceID, pendingSticker.password);
+    if (file.state !== "sticker_file") {
+      throw new Error(file.message || "Could not build the sticker file.");
+    }
+    const url = URL.createObjectURL(new Blob([file.content], { type: "text/plain" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = file.name;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    stickerStatus(`Download started: ${file.name}.`);
+  } catch (err) {
+    stickerStatus(`Could not save the file. ${err && err.message ? err.message : ""}`.trim());
+  }
+}
+
+function confirmStickerRecorded() {
+  if (pendingSticker) {
+    forgetSticker();
   }
 }
 
@@ -628,8 +747,10 @@ async function handleConnect() {
       return;
     }
     const preview = await callFlash("preview");
-    if (preview.device_id && preview.device_id !== activeDeviceID) {
-      hideStickerPassword();
+    if (pendingSticker && preview.device_id && pendingSticker.deviceID !== preview.device_id) {
+      forgetSticker();
+    }
+    if (preview.device_id) {
       activeDeviceID = preview.device_id;
     }
     renderState(preview);
@@ -675,6 +796,22 @@ function init() {
   const writeButton = byId("browser-flash-write");
   if (writeButton) {
     writeButton.addEventListener("click", handleWrite);
+  }
+  const copyButton = byId("browser-flash-sticker-copy");
+  if (copyButton) {
+    copyButton.addEventListener("click", copyStickerPassword);
+  }
+  const downloadButton = byId("browser-flash-sticker-download");
+  if (downloadButton) {
+    downloadButton.addEventListener("click", downloadStickerFile);
+  }
+  const recordedBox = byId("browser-flash-sticker-recorded");
+  if (recordedBox) {
+    recordedBox.addEventListener("change", updateStickerDone);
+  }
+  const doneButton = byId("browser-flash-sticker-done");
+  if (doneButton) {
+    doneButton.addEventListener("click", confirmStickerRecorded);
   }
   const retryButton = byId("browser-flash-retry");
   if (retryButton) {
