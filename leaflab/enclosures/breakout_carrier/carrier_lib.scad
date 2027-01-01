@@ -9,13 +9,12 @@
 // bus holes at the left end of the board.
 include <../breakout_box/box_lib.scad>
 
+// Board dimensions and the hole grid live in perfboard.scad.
+perfboard_embedded = true;
+include <perfboard.scad>
+
 /* [Quality] */
 $fn = 64;
-
-/* [Perfboard] keep in sync with perfboard.scad */
-board_w = 20;
-board_l = 80;
-board_t = 1.6;
 
 /* [Terminal blocks] KF301 4-way, 5.08 mm */
 tb_pitch = 5.08;
@@ -25,8 +24,8 @@ tb_depth = 10.0;
 tb_height = 10.2;
 
 /* [Enclosure] */
-inner_x = 92;
-inner_y = 40;
+inner_x = board_l + 12;
+inner_y = board_w + 20;
 inner_h = 22;
 seat_z = floor_t + 4.0;            // board underside above the floor
 
@@ -40,6 +39,8 @@ in_hole_y = 0;
 
 /* [Derived layout] */
 post = 5;
+post_x = board_l/2 - 6;
+post_y = board_w/2 - 5;
 corner_clr = 0.4;
 block_cxs = [-21.59, 21.59];       // two blocks per long edge
 block_sides = [-1, 1];             // -Y and +Y block rows
@@ -78,7 +79,7 @@ module carrier_body() {
         }
         // Support posts under the board's free half.
         for (sx = [-1, 1], sy = [-1, 1])
-            translate([sx * 34 - post/2, sy * 5 - post/2, 0])
+            translate([sx * post_x - post/2, sy * post_y - post/2, 0])
                 cube([post, post, seat_z]);
         // Corner guides capturing all four board corners.
         for (sx = [-1, 1], sy = [-1, 1]) {

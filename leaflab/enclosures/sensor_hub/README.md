@@ -35,6 +35,21 @@ V / GND / SCL / SDA wires clamp from outside.
 | `family.scad` | Preview layout | — | Body with boards, wire runs, and the lids (`-D show_lids=false` / `-D show_wires=false`) |
 | `family_terminal.scad` | Terminal preview layout | — | Same with the terminal block mock and the clamp-then-jumper wire run |
 
+## Parameters
+
+All dimensions in mm. The mux bay dimensions come from
+`../breakout_box/mux_dims.scad`, so the bay and its lid share the same board
+size and fixed 4.5 × 4.6 mm cavity clearance. The SHT31-D and BH1750 pods are
+fixed size.
+
+| Model(s) | Variable | Default | Range `[min:step:max]` | Meaning |
+| --- | --- | --- | --- | --- |
+| `hub_body`, `hub_body_terminal`, `hub_lid_mux` | `mux_board_l` | 31.5 | `24:0.1:40` | TCA9548A board length (long edge) |
+| `hub_body`, `hub_body_terminal`, `hub_lid_mux` | `mux_board_w` | 21.4 | `20.5:0.1:30` | TCA9548A board width (short edge) |
+| `hub_body`, `hub_body_terminal` | `mux_hole_inset` | 4.5 | `3:0.5:6` | Board mounting hole inset from each corner |
+
+`hub_lid_humid` has no adjustable size.
+
 ## Wiring layout
 
 1. **In:** the main bus (VIN GND SCL SDA) passes through the Ø6 hole in the

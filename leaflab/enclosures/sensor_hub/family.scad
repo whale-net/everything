@@ -12,8 +12,8 @@ show_wires = true;
 
 // Mux board origin and header row geometry (matches sensors/tca9548a.scad).
 mux_z = floor_t + mux_boss_h;
-mux_pin_y = -mux_board_l/2 + 1.27;              // main-bus row, -Y side
-mux_pin_x = function(i) -mux_board_w/2 + 1.78 + i * 2.54;
+mux_pin_y = -mux_board_w/2 + 1.27;              // main-bus row, -Y side
+mux_pin_x = function(i) -mux_board_l/2 + 1.78 + i * 2.54;
 mux_pin_z = mux_z + 1.6 + 7.8;
 
 // Sensor header rows (both boards turned -90 deg, header row on the -X side).
@@ -32,7 +32,7 @@ module wire(pts, r = 0.55) {
 
 color("lightsteelblue") hub_body();
 
-translate([-mux_board_w/2, -mux_board_l/2, mux_z])
+translate([-mux_board_l/2, -mux_board_w/2, mux_z])
     tca9548a_board(pins = true);
 translate([sht_ox, sht_oy, floor_t]) rotate([0, 0, -90])
     sht31d_board(pins = true);

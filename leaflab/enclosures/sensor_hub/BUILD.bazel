@@ -5,7 +5,10 @@ load("//tools/openscad:sim.bzl", "scad_sim_test")
 scad_library(
     name = "hub_lib",
     srcs = ["hub_lib.scad"],
-    deps = ["//leaflab/enclosures/breakout_box:box_lib"],
+    deps = [
+        "//leaflab/enclosures/breakout_box:box_lib",
+        "//leaflab/enclosures/breakout_box:mux_dims",
+    ],
 )
 
 scad_object(
@@ -40,6 +43,11 @@ scad_sim_test(
         "//leaflab/enclosures/breakout_box:box_lib",
         "//leaflab/enclosures/breakout_box:mux_dims",
     ],
+    params = {
+        "mux_board_l": ["24", "31.5", "40"],
+        "mux_board_w": ["20.5", "21.4", "30"],
+        "mux_hole_inset": ["3", "4.5", "6"],
+    },
 )
 
 build_test(

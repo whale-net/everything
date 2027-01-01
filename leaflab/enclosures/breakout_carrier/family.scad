@@ -4,7 +4,6 @@
 //
 //   -D show_lids=false   open view
 //   -D show_wires=false  no cables
-use <perfboard.scad>
 include <carrier_lib.scad>
 
 show_lids = true;

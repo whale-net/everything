@@ -24,13 +24,27 @@ holes at the left end of the board. Unused ports take the friction-fit blank.
 
 | File | Part | Notes |
 | --- | --- | --- |
-| `perfboard.scad` | Parametric strip-perfboard generator | 6 drilled rows, 26 drilled columns + one pad column at each short end, 2.54 mm pitch; edit the top parameters for a different batch |
-| `carrier_body.scad` | Carrier enclosure body | 92 × 40 × 22 inside, four board posts + corner guides, four 18 × 8 cable ports (two per long wall), Ø6 ESP32 lead entry |
+| `perfboard.scad` | Parametric strip-perfboard generator | 6 drilled rows, even column count following `board_l` (26 drilled columns + one pad column at each short end at 80 mm), 2.54 mm pitch; edit the top parameters for a different batch |
+| `carrier_body.scad` | Carrier enclosure body | 92 × 40 × 22 inside at the default board (derived from board length + 12, width + 20), four board posts + corner guides, four 18 × 8 cable ports (two per long wall), Ø6 ESP32 lead entry |
 | `carrier_lid.scad` | Friction-fit lid | Plain lid, plug up for printing |
 | `port_blank.scad` | Cable-port blanking lid | Friction-fit; print one per unused port |
 | `carrier_lib.scad` | Shared library | Dimensions, `carrier_body()`, `port_blank()`, bus-row constants |
 | `family.scad` | Assembly preview | Body, perfboard, block mocks, cables, lid and blanks (`-D show_lids=false` / `-D show_wires=false`) |
 | `wiring.scad` | Bottom wiring diagram | Solder-side view of the perfboard with the bus rails, column jumpers and ESP32 lead |
+
+## Parameters
+
+All dimensions in mm. The board size lives in `perfboard.scad` and is shared by
+the perfboard, carrier body and lid; posts, guides, ears and the cavity follow
+it. The perfboard always has six hole rows and an even column count so the
+blocks stay on holes; ports and blanks are fixed size.
+
+| Model(s) | Variable | Default | Range `[min:step:max]` | Meaning |
+| --- | --- | --- | --- | --- |
+| `perfboard`, `carrier_body`, `carrier_lid` | `board_l` | 80 | `73.5:0.5:100` | Perfboard length along the columns |
+| `perfboard`, `carrier_body`, `carrier_lid` | `board_w` | 20 | `16:0.5:30` | Perfboard width across the six hole rows |
+
+`port_blank` has no adjustable size.
 
 ## Layout
 

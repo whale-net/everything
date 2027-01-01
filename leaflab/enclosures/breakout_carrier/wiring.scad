@@ -5,7 +5,6 @@
 // middle hole rows (V +3.81, GND +1.27, SDA -1.27, SCL -3.81). Each block pin
 // drops a short jumper down its own column to its rail, and the ESP32 lead
 // solders into the four rail holes at the left end (x = -31.75).
-use <perfboard.scad>
 include <carrier_lib.scad>
 
 $fn = 48;

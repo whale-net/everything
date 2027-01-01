@@ -5,7 +5,10 @@ load("//tools/openscad:sim.bzl", "scad_sim_test")
 scad_library(
     name = "carrier_lib",
     srcs = ["carrier_lib.scad"],
-    deps = ["//leaflab/enclosures/breakout_box:box_lib"],
+    deps = [
+        ":perfboard_lib",
+        "//leaflab/enclosures/breakout_box:box_lib",
+    ],
 )
 
 scad_library(
@@ -44,6 +47,10 @@ scad_sim_test(
         ":carrier_lib",
         ":perfboard_lib",
     ],
+    params = {
+        "board_l": ["73.5", "80", "100"],
+        "board_w": ["16", "20", "30"],
+    },
 )
 
 build_test(

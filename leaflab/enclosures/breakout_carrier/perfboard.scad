@@ -9,28 +9,30 @@
 // at the board centre.
 
 /* [Board] */
-board_w = 20;          // Y, across the six hole rows
-board_l = 80;          // X, along the columns
+board_w = 20;          // [16:0.5:30] Y, across the six hole rows
+board_l = 80;          // [73.5:0.5:100] X, along the columns
 board_t = 1.6;
-corner_r = 1.0;
+board_corner_r = 1.0;
 
 /* [Hole grid] */
 pitch = 2.54;
 hole_rows = 6;         // always six rows across the width
-hole_cols = 26;        // through-hole columns between the pad ends
 hole_d = 1.0;
 
 /* [Surface pads] */
 pad_cols = 2;          // one pad column at each short end, no drill
 pad_d = 2.2;
 pad_t = 0.1;           // copper thickness drawn on the pad face
+pad_margin = 5.0;      // about the board end to the outermost column centre
 
 /* [Detail] */
 $fn = 32;
 
 eps = 0.05;
 
-total_cols = hole_cols + pad_cols;
+// Even column count so the carrier's blocks at x = +/-21.59 stay on holes.
+total_cols = 2 * floor((board_l/2 - pad_margin) / pitch + 0.5 + 1e-6);
+hole_cols = total_cols - pad_cols;
 col_xs = [for (c = [0 : total_cols - 1]) (c - (total_cols - 1)/2) * pitch];
 pad_xs = [for (c = [0 : total_cols - 1]) if (c < pad_cols/2 || c > total_cols - 1 - pad_cols/2) col_xs[c]];
 hole_xs = [for (c = [0 : total_cols - 1]) if (c >= pad_cols/2 && c <= total_cols - 1 - pad_cols/2) col_xs[c]];
@@ -38,9 +40,9 @@ hole_ys = [for (r = [0 : hole_rows - 1]) (r - (hole_rows - 1)/2) * pitch];
 
 module board_2d() {
     hull()
-        for (x = [-board_l/2 + corner_r, board_l/2 - corner_r],
-             y = [-board_w/2 + corner_r, board_w/2 - corner_r])
-            translate([x, y]) circle(r = corner_r);
+        for (x = [-board_l/2 + board_corner_r, board_l/2 - board_corner_r],
+             y = [-board_w/2 + board_corner_r, board_w/2 - board_corner_r])
+            translate([x, y]) circle(r = board_corner_r);
 }
 
 module perfboard() {
@@ -61,4 +63,6 @@ module perfboard() {
     }
 }
 
-perfboard();
+// Skip the standalone render when the carrier includes this file as a library.
+if (is_undef(perfboard_embedded))
+    perfboard();
