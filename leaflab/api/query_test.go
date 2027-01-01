@@ -140,6 +140,58 @@ func (q *queryFakeRepo) regionOwner(regionID int64) int64 {
 	return queryDefaultOwner
 }
 
+func (q *queryFakeRepo) Access(_ context.Context, userID int64, thing Thing) (AccessAnswer, error) {
+	ans := AccessAnswer{UserID: userID, Thing: thing, Level: AccessNone}
+	if userID == 0 {
+		return ans, nil
+	}
+	ownerAnswer := func(thing Thing, from time.Time) AccessAnswer {
+		a := AccessAnswer{
+			UserID: userID, Thing: thing, MaySee: true, MayChange: true,
+			Level: AccessChange, Disclose: allFieldClasses(),
+			Grant: &GrantRef{Kind: GrantOwner},
+		}
+		if !from.IsZero() {
+			a.Earliest = from
+			a.ReadingLimit = &ReadingLimit{From: from}
+		}
+		return a
+	}
+	switch thing.Kind {
+	case ThingBoard:
+		candidate := false
+		if _, ok := q.boardOwners[thing.ID]; ok {
+			candidate = true
+		}
+		if _, ok := q.knownBoards[thing.ID]; ok {
+			candidate = true
+		}
+		for _, s := range q.sensors {
+			if s.BoardID == thing.ID {
+				candidate = true
+			}
+		}
+		if owner := q.boardOwner(thing.ID); candidate && owner != 0 && owner == userID {
+			return ownerAnswer(thing, q.boardHistoryFrom[thing.ID]), nil
+		}
+	case ThingSensor:
+		sensor, ok := q.sensors[thing.ID]
+		if !ok || q.hiddenSensors[thing.ID] {
+			return ans, nil
+		}
+		if owner := q.boardOwner(sensor.BoardID); owner != 0 && owner == userID {
+			return ownerAnswer(thing, q.boardHistoryFrom[sensor.BoardID]), nil
+		}
+	case ThingRegion:
+		if _, ok := q.regionRows[thing.ID]; ok {
+			if owner := q.regionOwner(thing.ID); owner != 0 && owner == userID {
+				return ownerAnswer(thing, time.Time{}), nil
+			}
+		}
+	}
+	return ans, nil
+}
+
 func (q *queryFakeRepo) ListVisibleBoards(_ context.Context, userID int64) (map[int64]VisibleBoard, error) {
 	out := map[int64]VisibleBoard{}
 	if userID == 0 {

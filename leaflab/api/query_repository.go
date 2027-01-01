@@ -578,21 +578,39 @@ func (r *Repository) VisibleSensorTypeNames(ctx context.Context, userID int64, n
 	if userID == 0 || len(names) == 0 {
 		return nil, nil
 	}
+	visibleBoards, err := r.ListVisibleBoards(ctx, userID)
+	if err != nil {
+		return nil, fmt.Errorf("visible sensor type names: %w", err)
+	}
+	if len(visibleBoards) == 0 {
+		return nil, nil
+	}
+	hidden, err := r.HiddenSensorIDs(ctx, userID)
+	if err != nil {
+		return nil, fmt.Errorf("visible sensor type names: %w", err)
+	}
+	boardIDs := make([]int64, 0, len(visibleBoards))
+	historyFrom := make([]*time.Time, 0, len(visibleBoards))
+	for id, board := range visibleBoards {
+		boardIDs = append(boardIDs, id)
+		if board.HistoryFrom.IsZero() {
+			historyFrom = append(historyFrom, nil)
+		} else {
+			from := board.HistoryFrom
+			historyFrom = append(historyFrom, &from)
+		}
+	}
+	hiddenIDs := make([]int64, 0, len(hidden))
+	for id := range hidden {
+		hiddenIDs = append(hiddenIDs, id)
+	}
 	rows, err := r.db.Query(ctx, `
 		SELECT DISTINCT st.name
 		FROM sensor s
-		JOIN board_owner_history boh
-		  ON boh.board_id = s.board_id AND boh.valid_to IS NULL AND boh.leaflab_user_id = $1
-		JOIN sensor_type st ON st.name = ANY($2::text[])
-		WHERE NOT (
-			NOT boh.full_history AND EXISTS (
-				SELECT 1
-				FROM sensor_retirement_history srh
-				WHERE srh.sensor_id = s.sensor_id
-				  AND srh.valid_to IS NULL
-				  AND srh.valid_from < boh.valid_from
-			)
-		)
+		JOIN unnest($1::bigint[], $2::timestamptz[]) AS vb(board_id, history_from)
+		  ON vb.board_id = s.board_id
+		JOIN sensor_type st ON st.name = ANY($3::text[])
+		WHERE NOT (s.sensor_id = ANY($4::bigint[]))
 		  AND (
 			st.sensor_type_id = s.sensor_type_id
 			OR EXISTS (
@@ -600,11 +618,11 @@ func (r *Repository) VisibleSensorTypeNames(ctx context.Context, userID int64, n
 				FROM sensor_measure_history smh
 				WHERE smh.sensor_id = s.sensor_id
 				  AND smh.sensor_type_id = st.sensor_type_id
-				  AND (boh.full_history OR smh.valid_to IS NULL OR smh.valid_to > boh.valid_from)
+				  AND (vb.history_from IS NULL OR smh.valid_to IS NULL OR smh.valid_to > vb.history_from)
 			)
 		  )
 		ORDER BY st.name
-	`, userID, names)
+	`, boardIDs, historyFrom, names, hiddenIDs)
 	if err != nil {
 		return nil, fmt.Errorf("visible sensor type names: %w", err)
 	}

@@ -154,6 +154,7 @@ erDiagram
         text        display_name
         text        time_zone
         boolean     setup_agent_changes_enabled
+        boolean     email_verified
         timestamptz created_at
         timestamptz last_seen_at
     }
@@ -164,6 +165,17 @@ erDiagram
         bigint      leaflab_user_id FK
         timestamptz valid_from
         timestamptz valid_to
+    }
+
+    board_share {
+        bigserial   board_share_id PK
+        bigint      board_id FK
+        bigint      recipient_leaflab_user_id FK
+        bigint      board_owner_history_id FK
+        timestamptz valid_from
+        timestamptz valid_to
+        bigint      created_by_leaflab_user_id FK
+        bigint      ended_by_leaflab_user_id FK
     }
 
     board_region_history {
@@ -250,6 +262,9 @@ erDiagram
     sensor_type      ||--o{ sensor_chip_type     : "produced by"
     board            ||--o{ board_owner_history  : "ownership history"
     leaflab_user     ||--o{ board_owner_history  : "owns"
+    board            ||--o{ board_share          : "granted shares"
+    board_owner_history ||--o{ board_share       : "made under"
+    leaflab_user     ||--o{ board_share          : "receives"
     leaflab_user     |o--o{ region               : "current owner"
     leaflab_user     ||--o{ leaflab_user_role    : "role grant history"
     board            |o--o{ region               : "recorded region"
@@ -304,6 +319,14 @@ zone setting or environment variable.
 setup-agent change setting, `FALSE` by default for existing and new users.
 Only the signed-in user can set it on `/settings`; `leaflab-api` reads it on
 every check via `setupAgentChangesAllowed`.
+
+`board_share` (migration 044) is an SCD2 grant of a board from the ownership
+period it was made under (`board_owner_history_id`) to one recipient user.
+Ended shares keep their closed row; closing the ownership period ends the
+board's open shares in the same transaction, and no share is ever reopened.
+No rows are backfilled, so after upgrade no board is visible to anyone but
+its owner. `leaflab_user.email_verified` (migration 044) records whether the
+user's sign-in email was verified, `FALSE` by default.
 
 `leaflab_user_role` (FR10, migration 016) is leaflab-local role storage --
 it is never read from OIDC `realm_access.roles`. It is SCD2-shaped like
