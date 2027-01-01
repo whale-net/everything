@@ -134,6 +134,16 @@ func (app *App) handleBoardEvents(w http.ResponseWriter, r *http.Request) {
 	htmxsse.Handler(app.liveHub, []string{sensorchange.BoardEventTopic(boardID)}, fragment)(w, r)
 }
 
+// handleSupportViewBoardEvents streams a board page's status region under a
+// support access at GET /support/{access_id}/boards/{board_id}/events. Every
+// delivery attaches the support-access metadata alongside the reacquired token.
+func (app *App) handleSupportViewBoardEvents(w http.ResponseWriter, r *http.Request) {
+	if _, ok := supportAccessIDFromPath(w, r); !ok {
+		return
+	}
+	supportViewNotImplemented(w)
+}
+
 // loadBoardForStream reads the board as the caller, so NotFound means the
 // caller cannot see it.
 func (app *App) loadBoardForStream(r *http.Request, cancel context.CancelFunc, boardID int64) (*leaflabapipb.GetBoardDetailResponse, error) {
