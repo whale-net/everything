@@ -62,8 +62,8 @@ RUN set -eux; \
     emcmake cmake -S /src -B /build \
         -DINSTALL_PKGCONFIG_DIR=/emsdk/upstream/emscripten/cache/sysroot/lib/pkgconfig/ \
         -DZLIB_BUILD_SHARED=OFF -DZLIB_BUILD_STATIC=ON \
-        -DZLIB_BUILD_TESTING=OFF; \
-    cmake --build /build -j"$(nproc)"; cmake --install /build
+        -DZLIB_BUILD_TESTING=OFF -DZLIB_BUILD_EXAMPLES=OFF; \
+    cmake --build /build --target zlibstatic -j"$(nproc)"; cmake --install /build
 
 FROM toolchain AS gmp
 ARG GMP_SHA256
