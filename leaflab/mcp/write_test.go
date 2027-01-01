@@ -23,6 +23,7 @@ var knownReadTools = []string{
 	"list_boards", "get_board", "list_chip_types", "list_sensor_changes", "get_sensor_change",
 	"get_sensor_wiring_history", "get_enrolment_code_status",
 	"list_board_types", "get_board_description", "get_wiring", "troubleshoot_board",
+	"diagnose_board",
 }
 
 const (

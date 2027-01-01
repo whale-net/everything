@@ -51,6 +51,7 @@ var claimToolAllowlist = map[string]bool{
 	"get_board_description":     true,
 	"get_wiring":                true,
 	"troubleshoot_board":        true,
+	"diagnose_board":            true,
 }
 
 // claimSecretTools are tools that accept or return a password, credential or
