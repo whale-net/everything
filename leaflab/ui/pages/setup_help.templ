@@ -145,7 +145,33 @@ func setupHelpTextParts(text string) []SetupHelpTextPart {
 	return parts
 }
 
+// setupHelpSummaryFenceLang is the fenced code block language a setup help
+// reply uses for the copyable help summary.
+const setupHelpSummaryFenceLang = "help-summary"
+
+// SetupHelpReplyBlock is one piece of a reply: plain text or a help-summary
+// fenced block the user can copy in one action.
+type SetupHelpReplyBlock struct {
+	Summary bool
+	Text    string
+}
+
+// setupHelpReplyBlocks splits a reply on help-summary fences.
+func setupHelpReplyBlocks(text string) []SetupHelpReplyBlock {
+	return []SetupHelpReplyBlock{{Text: text}}
+}
+
 templ setupHelpMessageText(text string) {
+	for _, block := range setupHelpReplyBlocks(text) {
+		if block.Summary {
+			@setupHelpSummaryBlock(block.Text)
+		} else {
+			@setupHelpTextLinks(block.Text)
+		}
+	}
+}
+
+templ setupHelpTextLinks(text string) {
 	for _, part := range setupHelpTextParts(text) {
 		if part.URL != "" {
 			<a class="link" href={ templ.SafeURL(part.URL) } target="_blank" rel="noopener noreferrer">{ part.URL }</a>
@@ -153,4 +179,12 @@ templ setupHelpMessageText(text string) {
 			{ part.Text }
 		}
 	}
+}
+
+// setupHelpSummaryBlock is the help-summary block with its copy control.
+templ setupHelpSummaryBlock(text string) {
+	<div class="setup-help-summary" data-setup-help-summary>
+		<pre class="whitespace-pre-wrap font-mono text-sm">{ text }</pre>
+		<button type="button" class="btn btn-sm" data-setup-help-summary-copy>Copy summary</button>
+	</div>
 }
