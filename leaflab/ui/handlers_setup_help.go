@@ -183,6 +183,7 @@ func (app *App) handleSetupHelpPage(w http.ResponseWriter, r *http.Request) {
 	info := htmxauth.GetUser(r.Context())
 	user := app.setupHelpUser(r.Context(), info)
 	data := app.loadSetupHelpState(r.Context(), user, app.setupHelpBaseData(info, ""))
+	data.PendingProposals = app.setupHelpPendingProposals(r.Context())
 	if err := RenderTempl(w, r, data.Title, pages.SetupHelpPage(data)); err != nil {
 		app.log().Error("failed to render setup help page", "err", err)
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
