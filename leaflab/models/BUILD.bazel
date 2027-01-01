@@ -1,0 +1,67 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+load("//tools/openscad:openscad.bzl", "scad_package")
+
+scad_package(
+    name = "packaged",
+    objects = [
+        "//leaflab/enclosures/breakout_box:mux_box",
+        "//leaflab/enclosures/breakout_box:mux_lid",
+        "//leaflab/enclosures/breakout_box:sensor_box",
+        "//leaflab/enclosures/breakout_box:sensor_lid",
+        "//leaflab/enclosures/breakout_carrier:perfboard",
+        "//leaflab/enclosures/breakout_carrier:carrier_body",
+        "//leaflab/enclosures/breakout_carrier:carrier_lid",
+        "//leaflab/enclosures/breakout_carrier:port_blank",
+        "//leaflab/enclosures/sensor_hub:hub_body",
+        "//leaflab/enclosures/sensor_hub:hub_body_terminal",
+        "//leaflab/enclosures/sensor_hub:hub_lid_mux",
+        "//leaflab/enclosures/sensor_hub:hub_lid_humid",
+        "//leaflab/enclosures/smart_pot:smart_pot",
+        "//leaflab/enclosures/smart_pot:sensor_clip",
+        "//leaflab/enclosures/smart_pot:feet",
+    ],
+)
+
+go_library(
+    name = "models",
+    srcs = [
+        "catalog.go",
+        "embed.go",
+    ],
+    embedsrcs = [":packaged"],
+    importpath = "github.com/whale-net/everything/leaflab/models",
+    visibility = ["//leaflab:__subpackages__"],
+)
+
+go_test(
+    name = "catalog_test",
+    size = "small",
+    srcs = ["catalog_test.go"],
+    data = [
+        "//leaflab/enclosures/breakout_box:models_catalog_test_sources",
+        "//leaflab/enclosures/breakout_box:mux_box",
+        "//leaflab/enclosures/breakout_box:mux_lid",
+        "//leaflab/enclosures/breakout_box:sensor_box",
+        "//leaflab/enclosures/breakout_box:sensor_lid",
+        "//leaflab/enclosures/breakout_carrier:carrier_body",
+        "//leaflab/enclosures/breakout_carrier:carrier_lid",
+        "//leaflab/enclosures/breakout_carrier:models_catalog_test_sources",
+        "//leaflab/enclosures/breakout_carrier:perfboard",
+        "//leaflab/enclosures/breakout_carrier:port_blank",
+        "//leaflab/enclosures/sensor_hub:hub_body",
+        "//leaflab/enclosures/sensor_hub:hub_body_terminal",
+        "//leaflab/enclosures/sensor_hub:hub_lid_humid",
+        "//leaflab/enclosures/sensor_hub:hub_lid_mux",
+        "//leaflab/enclosures/sensor_hub:models_catalog_test_sources",
+        "//leaflab/enclosures/sensors:models_catalog_test_sources",
+        "//leaflab/enclosures/smart_pot:feet",
+        "//leaflab/enclosures/smart_pot:models_catalog_test_sources",
+        "//leaflab/enclosures/smart_pot:sensor_clip",
+        "//leaflab/enclosures/smart_pot:smart_pot",
+    ],
+    embed = [":models"],
+    deps = [
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+    ],
+)

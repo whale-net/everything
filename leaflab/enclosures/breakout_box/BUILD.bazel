@@ -9,24 +9,40 @@ scad_library(
 
 scad_object(
     name = "mux_box",
+    visibility = [
+        "//leaflab/enclosures:__subpackages__",
+        "//leaflab/models:__pkg__",
+    ],
     srcs = ["mux_box.scad"],
     deps = [":box_lib"],
 )
 
 scad_object(
     name = "mux_lid",
+    visibility = [
+        "//leaflab/enclosures:__subpackages__",
+        "//leaflab/models:__pkg__",
+    ],
     srcs = ["mux_lid.scad"],
     deps = [":box_lib"],
 )
 
 scad_object(
     name = "sensor_box",
+    visibility = [
+        "//leaflab/enclosures:__subpackages__",
+        "//leaflab/models:__pkg__",
+    ],
     srcs = ["sensor_box.scad"],
     deps = [":box_lib"],
 )
 
 scad_object(
     name = "sensor_lid",
+    visibility = [
+        "//leaflab/enclosures:__subpackages__",
+        "//leaflab/models:__pkg__",
+    ],
     srcs = ["sensor_lid.scad"],
     deps = [":box_lib"],
 )
@@ -39,4 +55,15 @@ build_test(
         ":sensor_box",
         ":sensor_lid",
     ],
+)
+
+filegroup(
+    name = "models_catalog_test_sources",
+    srcs = glob(["*.scad"]) + glob(["*.stl"], allow_empty = True) + ["BUILD.bazel"],
+    visibility = ["//leaflab/models:__pkg__"],
+)
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//leaflab/models:__pkg__"],
 )
