@@ -8,6 +8,7 @@ go_library(
         "cost.go",
         "pricing.go",
         "response_contract.go",
+        "speech.go",
     ],
     importpath = "github.com/whale-net/everything/whagent_net/llm",
     visibility = ["//visibility:public"],
@@ -17,6 +18,14 @@ go_library(
         "@com_github_openai_openai_go_v2//packages/param",
         "@com_github_openai_openai_go_v2//shared",
         "@io_opentelemetry_go_contrib_instrumentation_net_http_otelhttp//:otelhttp",
+    ],
+)
+
+filegroup(
+    name = "speech_samples",
+    srcs = [
+        "testdata/speech/sample.m4a",
+        "testdata/speech/sample.webm",
     ],
 )
 
@@ -30,7 +39,16 @@ go_test(
         "cost_test.go",
         "pricing_test.go",
         "response_contract_test.go",
+        "speech_test.go",
     ],
+    data = [":speech_samples"],
     embed = [":llm"],
-    deps = ["@com_github_openai_openai_go_v2//option"],
+    deps = [
+        "@com_github_openai_openai_go_v2//option",
+        "@io_opentelemetry_go_contrib_instrumentation_net_http_otelhttp//:otelhttp",
+        "@io_opentelemetry_go_otel//:otel",
+        "@io_opentelemetry_go_otel_sdk//trace",
+        "@io_opentelemetry_go_otel_sdk//trace/tracetest",
+        "@rules_go//go/runfiles",
+    ],
 )
