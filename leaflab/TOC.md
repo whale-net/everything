@@ -35,7 +35,7 @@ Plant and environment monitoring firmware and data pipeline.
 - [mcp/ENV.md](mcp/ENV.md) — `leaflab-mcp` environment variables (addr, Postgres store, `leaflab-api` URL, OIDC discovery, OTEL exporter)
 - [emulator/README.md](emulator/README.md) — `leaflab-emulator`: dev-only board simulator; read when doing local dev without physical hardware, or exercising the MQTT write (config push) path
 - [emulator/ENV.md](emulator/ENV.md) — `leaflab-emulator` environment variables (MQTT broker, scenario dir, `EMULATOR_BOARDS`, publish interval, random seed)
-- [boards/README.md](boards/README.md) — Board knowledge data package: per-board-type YAML descriptions under `boards/data`, loaded for board lookup and troubleshooting
+- [boards/README.md](boards/README.md) — Board knowledge data package: per-board-type YAML descriptions under `boards/data`, including per-part wiring tables, loaded for board lookup, wiring lookup, completeness validation and troubleshooting
 
 ## Related Docs
 

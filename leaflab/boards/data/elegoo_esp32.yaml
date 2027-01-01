@@ -221,4 +221,141 @@ troubleshooting:
     cause: "The board is not in provisioning mode, it has no sticker password stored, or provisioning mode timed out. The hotspot is named leaflab-<device ID> and only runs while the board is in provisioning mode."
     next_step: "Hold BOOT for 5 seconds or more while the board is running and look for a light change to an even, fast blink, then look for the network named leaflab-<device ID> on your phone. Enter the sticker password shown on the LeafLab flash page; if the board has no sticker password it opens no hotspot and returns to normal at once, so set it up with the LeafLab flash page instead. Re-enter provisioning mode if it timed out after 10 minutes with no phone joined or 30 minutes in total."
 
-wiring: []
+wiring:
+  - part: SHT3x
+    aliases:
+      - SHT31-D
+      - SHT31
+      - SHT30
+      - SHT35
+      - GY-SHT31-D
+    unplug_first: "Unplug the board's USB cable before you connect, move or disconnect any wire."
+    supply_voltage: "3.3 V from the board's 3.3 V pin."
+    pins:
+      - sensor_pin: VIN
+        board_pin: 3.3V
+        note: "Power for the sensor."
+      - sensor_pin: GND
+        board_pin: GND
+        note: "Ground."
+      - sensor_pin: SDA
+        board_pin: D21 (GPIO21)
+        note: "Data wire for the sensor link (I2C). Every part on the link shares this wire."
+      - sensor_pin: SCL
+        board_pin: D22 (GPIO22)
+        note: "Clock wire for the sensor link (I2C). Every part on the link shares this wire."
+    i2c_address: "0x44 when ADDR is joined to GND (the default); 0x45 when ADDR is joined to 3.3 V."
+    address_select: "The ADDR pin sets the address, which is the number the board uses to find this part on the sensor link. Join ADDR to GND for 0x44, or to 3.3 V for 0x45. A 4-pin SHT31-D board has no ADDR pin and uses 0x44."
+    pull_ups: "SDA and SCL each need a pull-up resistor: a small resistor from the wire to 3.3 V, 4.7 kΩ, that holds the wire high so the signal reads cleanly. Many breakout boards have these fitted; if yours does not, add one from SDA to 3.3 V and one from SCL to 3.3 V, once for the whole link."
+  - part: BH1750
+    aliases:
+      - GY-302
+      - GY302
+      - BH1750FVI
+    unplug_first: "Unplug the board's USB cable before you connect, move or disconnect any wire."
+    supply_voltage: "3.3 V from the board's 3.3 V pin."
+    pins:
+      - sensor_pin: VCC
+        board_pin: 3.3V
+        note: "Power for the sensor."
+      - sensor_pin: GND
+        board_pin: GND
+        note: "Ground."
+      - sensor_pin: SDA
+        board_pin: D21 (GPIO21)
+        note: "Data wire for the sensor link (I2C). Every part on the link shares this wire."
+      - sensor_pin: SCL
+        board_pin: D22 (GPIO22)
+        note: "Clock wire for the sensor link (I2C). Every part on the link shares this wire."
+      - sensor_pin: ADD
+        board_pin: GND
+        note: "Address pin: joined to GND it selects address 0x23; joined to 3.3 V it selects 0x5C."
+    i2c_address: "0x23 when ADD is joined to GND (the default); 0x5C when ADD is joined to 3.3 V."
+    address_select: "The ADD pin sets the address, which is the number the board uses to find this part on the sensor link. Join ADD to GND for 0x23, or to 3.3 V for 0x5C."
+    pull_ups: "SDA and SCL each need a pull-up resistor: a small resistor from the wire to 3.3 V, 4.7 kΩ, that holds the wire high so the signal reads cleanly. Many breakout boards have these fitted; if yours does not, add one from SDA to 3.3 V and one from SCL to 3.3 V, once for the whole link."
+  - part: CCS811
+    aliases:
+      - CJMCU-811
+      - CJMCU811
+    unplug_first: "Unplug the board's USB cable before you connect, move or disconnect any wire."
+    supply_voltage: "3.3 V from the board's 3.3 V pin."
+    pins:
+      - sensor_pin: VCC
+        board_pin: 3.3V
+        note: "Power for the sensor."
+      - sensor_pin: GND
+        board_pin: GND
+        note: "Ground."
+      - sensor_pin: SDA
+        board_pin: D21 (GPIO21)
+        note: "Data wire for the sensor link (I2C). Every part on the link shares this wire."
+      - sensor_pin: SCL
+        board_pin: D22 (GPIO22)
+        note: "Clock wire for the sensor link (I2C). Every part on the link shares this wire."
+    i2c_address: "0x5A when ADDR is joined to GND (the default); 0x5B when ADDR is joined to 3.3 V."
+    address_select: "The ADDR pin sets the address, which is the number the board uses to find this part on the sensor link. Join ADDR to GND for 0x5A, or to 3.3 V for 0x5B. A 6-pin CJMCU-811 board has no ADDR pin and uses 0x5A."
+    pull_ups: "SDA and SCL each need a pull-up resistor: a small resistor from the wire to 3.3 V, 4.7 kΩ, that holds the wire high so the signal reads cleanly. Many breakout boards have these fitted; if yours does not, add one from SDA to 3.3 V and one from SCL to 3.3 V, once for the whole link."
+    chip_specific_pins:
+      - sensor_pin: WAK (WAKE)
+        board_pin: GND
+        note: "The WAKE pin wakes the sensor for a reading. Join WAK to GND so the sensor stays awake and can answer the board."
+  - part: TCA9548A
+    aliases:
+      - HW-617
+      - HW617
+      - TCA9548A multiplexer
+      - I2C multiplexer
+      - multiplexer
+      - mux
+    unplug_first: "Unplug the board's USB cable before you connect, move or disconnect any wire."
+    supply_voltage: "3.3 V from the board's 3.3 V pin."
+    pins:
+      - sensor_pin: VIN
+        board_pin: 3.3V
+        note: "Power for the multiplexer."
+      - sensor_pin: GND
+        board_pin: GND
+        note: "Ground."
+      - sensor_pin: SDA
+        board_pin: D21 (GPIO21)
+        note: "Data wire from the board to the multiplexer's main link input."
+      - sensor_pin: SCL
+        board_pin: D22 (GPIO22)
+        note: "Clock wire from the board to the multiplexer's main link input."
+      - sensor_pin: A0
+        board_pin: GND
+        note: "Address pin: joined to GND for address 0x70."
+      - sensor_pin: A1
+        board_pin: GND
+        note: "Address pin: joined to GND for address 0x70."
+      - sensor_pin: A2
+        board_pin: GND
+        note: "Address pin: joined to GND for address 0x70."
+    i2c_address: "0x70 when A0, A1 and A2 are all joined to GND (the default); up to 0x77 when A0, A1 or A2 is joined to 3.3 V."
+    address_select: "The A0, A1 and A2 pins set the multiplexer's address, which is the number the board uses to find it on the sensor link. Join all three to GND for 0x70."
+    pull_ups: "SDA and SCL each need a pull-up resistor: a small resistor from the wire to 3.3 V, 4.7 kΩ, that holds the wire high so the signal reads cleanly. Many breakout boards have these fitted; if yours does not, add one from SDA to 3.3 V and one from SCL to 3.3 V, once for the whole link."
+    chip_specific_pins:
+      - sensor_pin: "SD0 and SC0"
+        board_pin: "channel 0"
+        note: "Channel 0's data pin (SD0) and clock pin (SC0) go to a sensor's SDA and SCL."
+      - sensor_pin: "SD1 and SC1"
+        board_pin: "channel 1"
+        note: "Channel 1's data pin (SD1) and clock pin (SC1) go to a sensor's SDA and SCL."
+      - sensor_pin: "SD2 and SC2"
+        board_pin: "channel 2"
+        note: "Channel 2's data pin (SD2) and clock pin (SC2) go to a sensor's SDA and SCL."
+      - sensor_pin: "SD3 and SC3"
+        board_pin: "channel 3"
+        note: "Channel 3's data pin (SD3) and clock pin (SC3) go to a sensor's SDA and SCL."
+      - sensor_pin: "SD4 and SC4"
+        board_pin: "channel 4"
+        note: "Channel 4's data pin (SD4) and clock pin (SC4) go to a sensor's SDA and SCL."
+      - sensor_pin: "SD5 and SC5"
+        board_pin: "channel 5"
+        note: "Channel 5's data pin (SD5) and clock pin (SC5) go to a sensor's SDA and SCL."
+      - sensor_pin: "SD6 and SC6"
+        board_pin: "channel 6"
+        note: "Channel 6's data pin (SD6) and clock pin (SC6) go to a sensor's SDA and SCL."
+      - sensor_pin: "SD7 and SC7"
+        board_pin: "channel 7"
+        note: "Channel 7's data pin (SD7) and clock pin (SC7) go to a sensor's SDA and SCL."
