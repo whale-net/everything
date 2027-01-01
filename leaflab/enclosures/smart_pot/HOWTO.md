@@ -13,7 +13,9 @@ sensor housing. Read it once before printing, then follow the steps in order.
 
 **Hardware:**
 
-- 90/120 mm tapered dark nursery pot liner (or the matching size you measured)
+- 90/120 mm tapered dark nursery pot liner, or one you measured: outside
+  bottom diameter (`liner_base_d`, 75–95 mm), outside top diameter
+  (`liner_top_d`, 105–145 mm) and outside height (`liner_h`, 80–130 mm)
 - TCA9548A I2C mux breakout (HW-617, 2×12 header) and 4 × M3 screws
 - SHT31-D temperature/humidity breakout
 - BH1750 light-sensor breakout
@@ -40,6 +42,10 @@ the pot shell so it slides onto the fluted wall without scraping.
 
 ![Underside: dished base, drain hole, and the four optional foot sockets](smart-pot-bottom.png)
 
+0. If your liner is not the default 90/120 × 100 mm pot, measure it across the
+   outside at the flat base, across the outside at the rim, and from base to
+   rim, then re-render both the pot and the clip with those values (see the
+   parameter table in [README.md](README.md#customizing-the-liner-size)).
 1. Drop the nursery pot liner straight into the shell. Its base should rest on
    the four interior standoffs, leaving a 6 mm air and water gap under it. The
    shell's bottom drain hole lines up under the center.

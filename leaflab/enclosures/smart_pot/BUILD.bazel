@@ -1,9 +1,16 @@
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("//tools/openscad:openscad.bzl", "scad_library", "scad_object")
+load("//tools/openscad:sim.bzl", "scad_sim_test")
 
 scad_library(
     name = "mount",
     srcs = ["mount.scad"],
+)
+
+scad_library(
+    name = "smart_pot_parts",
+    srcs = ["smart_pot.scad", "sensor_clip.scad"],
+    deps = [":mount"],
 )
 
 scad_object(
@@ -42,6 +49,19 @@ build_test(
     name = "smart_pot_build_test",
     targets = [":smart_pot", ":sensor_clip", ":feet"],
 )
+
+scad_sim_test(
+    name = "pot_fit_test",
+    srcs = ["pot_fit.scad"],
+    deps = [":smart_pot_parts"],
+    params = {
+        "check": ['"liner"', '"growth"', '"parts"', '"rail"', '"collisions"'],
+        "liner_base_d": ["75", "90", "95"],
+        "liner_top_d": ["105", "120", "145"],
+        "liner_h": ["80", "100", "130"],
+    },
+)
+
 
 filegroup(
     name = "models_catalog_test_sources",
