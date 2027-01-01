@@ -438,3 +438,32 @@ func TestSettingsErrorOutcomeWording(t *testing.T) {
 		})
 	}
 }
+
+// TestProvisioningChangesRejectsOverLongValueAsSettingsError checks an over-long Wi-Fi password is a named settings error before any enrolment code is requested.
+func TestProvisioningChangesRejectsOverLongValueAsSettingsError(t *testing.T) {
+	board := Board{HasStoredWifi: true}
+	_, err := ProvisioningChanges(board, ModeRoutine, ProvisioningInput{
+		WiFiPassword: strings.Repeat("p", 5000),
+	})
+	var settingsErr *SettingsError
+	if !errors.As(err, &settingsErr) {
+		t.Fatalf("err = %v, want a SettingsError", err)
+	}
+	if !strings.Contains(settingsErr.Message, "Wi-Fi password") || !strings.Contains(settingsErr.Message, "too long") {
+		t.Fatalf("message = %q, want it to name the Wi-Fi password and say it is too long", settingsErr.Message)
+	}
+
+	_, err = ProvisioningChanges(board, ModeRoutine, ProvisioningInput{
+		Overrides: ProvisioningOverrides{APIHost: OptionalSetting{Value: strings.Repeat("h", 5000)}},
+	})
+	if !errors.As(err, &settingsErr) || !strings.Contains(settingsErr.Message, "api_host") {
+		t.Fatalf("override err = %v, want a SettingsError naming api_host", err)
+	}
+
+	changes, err := ProvisioningChanges(board, ModeRoutine, ProvisioningInput{
+		WiFiPassword: strings.Repeat("p", 63),
+	})
+	if err != nil || changes[KeyWiFiPassword] == nil {
+		t.Fatalf("63-character password: changes=%v err=%v, want accepted", changes, err)
+	}
+}

@@ -430,8 +430,11 @@ func TestFlashFailureAtEachSegmentThenRetrySucceeds(t *testing.T) {
 			if !first.BoardMayNotRun {
 				t.Fatalf("failed flash did not warn the board may not run: %+v", first)
 			}
-			if first.Message != FailureMessage {
-				t.Fatalf("failure message = %q, want %q", first.Message, FailureMessage)
+			if first.FailedStep != StepWrite {
+				t.Fatalf("failed write named step %q, want %q", first.FailedStep, StepWrite)
+			}
+			if first.Message != WriteFailureReason(StepWrite) {
+				t.Fatalf("failure message = %q, want %q", first.Message, WriteFailureReason(StepWrite))
 			}
 			if first.FailedSegment == "" {
 				t.Fatalf("failed flash did not name the failed segment: %+v", first)
@@ -500,6 +503,61 @@ func TestStickerPasswordKeptAcrossFailureAndRetry(t *testing.T) {
 	}
 	if retry.StickerPassword != first.StickerPassword {
 		t.Fatalf("retry sticker password %q != first %q", retry.StickerPassword, first.StickerPassword)
+	}
+}
+
+// TestWriteFailureNamesStepAndReason checks each write-plan failure names its step and a plain reason.
+func TestWriteFailureNamesStepAndReason(t *testing.T) {
+	nvs := boardWithIdentity(t)
+	blankIdentity := bytes.Repeat([]byte{0xFF}, IdentityPartitionSize)
+	ctx := context.Background()
+	routineGuard := WriteGuard{Allowed: true, Existing: true, DefaultMode: ModeRoutine, DisplayName: "Board"}
+	newBoardGuard := WriteGuard{Allowed: true, Existing: false, DefaultMode: ModeNewBoard, DisplayName: "Fresh board"}
+	reenrolGuard := WriteGuard{Allowed: true, Existing: true, DefaultMode: ModeRoutine, DisplayName: "Board"}
+
+	cases := []struct {
+		name     string
+		mode     Mode
+		guard    WriteGuard
+		inject   func(f *guardTestFlasher)
+		wantStep FlowStep
+	}{
+		{"erase fails", ModeReenrol, reenrolGuard, func(f *guardTestFlasher) { f.eraseShouldNot = true }, StepErase},
+		{"write fails", ModeNewBoard, newBoardGuard, func(f *guardTestFlasher) { f.failWriteAt = 1 }, StepWrite},
+		{"read-back differs", ModeRoutine, routineGuard, func(f *guardTestFlasher) { f.corruptRead = true }, StepVerify},
+		{"read-back errors", ModeRoutine, routineGuard, func(f *guardTestFlasher) { f.readErr = true }, StepVerify},
+		{"final verify fails", ModeRoutine, routineGuard, func(f *guardTestFlasher) { f.failVerify = true }, StepVerify},
+	}
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			f := guardTestFlasherFor(t, nvs, blankIdentity)
+			tc.inject(f)
+			res, err := RunGuardedFlash(ctx, f, tc.guard, testFlashSet(), PlanOptions{NVS: nvs}, tc.mode, true)
+			if err != nil {
+				t.Fatalf("RunGuardedFlash: %v", err)
+			}
+			if res.Verified || !res.BoardMayNotRun {
+				t.Fatalf("failed write result = %+v, want unverified and board may not run", res)
+			}
+			if res.FailedStep != tc.wantStep {
+				t.Fatalf("FailedStep = %q, want %q", res.FailedStep, tc.wantStep)
+			}
+			if res.Message != WriteFailureReason(tc.wantStep) {
+				t.Fatalf("Message = %q, want %q", res.Message, WriteFailureReason(tc.wantStep))
+			}
+			if res.Detail == "" {
+				t.Fatal("failed write kept no technical detail for the console")
+			}
+			for _, leak := range []string{"browserflash:", "injected", "0x"} {
+				if strings.Contains(res.Message, leak) {
+					t.Fatalf("page message %q leaks technical text %q", res.Message, leak)
+				}
+			}
+			if tc.wantStep == StepErase && (len(f.writes) != 0 || f.erases != 1) {
+				t.Fatalf("erase failure wrote %d segments after %d erases; want no writes", len(f.writes), f.erases)
+			}
+		})
 	}
 }
 
@@ -575,4 +633,86 @@ func TestIdentityImageDiscardedOnlyAfterVerifiedEnrolment(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestPreWriteFailureNamesCheckStepAndWritesNothing checks a failure before any erase or write names the check step, says nothing was written, and never says the board may not run.
+func TestPreWriteFailureNamesCheckStepAndWritesNothing(t *testing.T) {
+	nvs := boardWithIdentity(t)
+	blankIdentity := bytes.Repeat([]byte{0xFF}, IdentityPartitionSize)
+	routineGuard := WriteGuard{Allowed: true, Existing: true, DefaultMode: ModeRoutine, DisplayName: "Board"}
+	ctx := context.Background()
+
+	fullNVS := func(t *testing.T) []byte {
+		t.Helper()
+		var records []nvsRecord
+		for i := 0; i < 190; i++ {
+			key := fmt.Sprintf("k%03d", i)
+			u, err := strEntries(1, key, "v")
+			if err != nil {
+				t.Fatalf("strEntries: %v", err)
+			}
+			records = append(records, nvsRecord{ns: 1, key: key, entries: u})
+		}
+		board, err := buildNVS(map[int]string{1: "creds"}, records)
+		if err != nil {
+			t.Fatalf("buildNVS: %v", err)
+		}
+		return board
+	}
+	shortFlashSet := testFlashSet()
+	shortFlashSet.Parts = shortFlashSet.Parts[:1]
+
+	cases := []struct {
+		name     string
+		nvs      []byte
+		set      FlashSet
+		settings Changes
+		wantErr  error
+		wantText string
+	}{
+		{"over-long value", nvs, testFlashSet(), Changes{KeyWiFiPassword: strPtr(strings.Repeat("p", 5000))}, ErrInvalidNVS, "could not be prepared"},
+		{"settings storage full", fullNVS(t), testFlashSet(), Changes{"new_key": strPtr("x")}, ErrNoSpace, "settings storage is full"},
+		{"flash set missing a part", nvs, shortFlashSet, Changes{KeyAPIHost: strPtr("h")}, nil, "could not be prepared"},
+	}
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			f := guardTestFlasherFor(t, nvs, blankIdentity)
+			res, err := RunGuardedFlash(ctx, f, routineGuard, tc.set, PlanOptions{NVS: tc.nvs, Settings: tc.settings}, ModeRoutine, true)
+			if err == nil {
+				t.Fatal("RunGuardedFlash returned no error for a pre-write failure")
+			}
+			if tc.wantErr != nil && !errors.Is(err, tc.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tc.wantErr)
+			}
+			if !res.NothingWritten || res.Verified || res.BoardMayNotRun {
+				t.Fatalf("result = %+v, want nothing written and not verified", res)
+			}
+			if res.FailedStep != StepCheckBoard {
+				t.Fatalf("FailedStep = %q, want %q", res.FailedStep, StepCheckBoard)
+			}
+			if !strings.Contains(res.Message, tc.wantText) || !strings.Contains(res.Message, "nothing was written") {
+				t.Fatalf("Message = %q, want it to say %q and that nothing was written", res.Message, tc.wantText)
+			}
+			if res.Message == FailureMessage || strings.Contains(res.Message, "may not run") {
+				t.Fatalf("Message = %q claims the board may not run", res.Message)
+			}
+			if res.Outcome.Step != StepCheckBoard || !res.Outcome.SafeToUnplug || strings.Contains(res.Outcome.WhatToTry, "cable") {
+				t.Fatalf("Outcome = %+v, want check-step ending, safe to unplug, no cable advice", res.Outcome)
+			}
+			if res.Detail == "" {
+				t.Fatal("pre-write failure kept no technical detail for the console")
+			}
+			if len(f.writes) != 0 || f.erases != 0 {
+				t.Fatalf("pre-write failure touched the board: %d writes, %d erases", len(f.writes), f.erases)
+			}
+		})
+	}
+
+	t.Run("settings storage full tells the owner to re-enrol", func(t *testing.T) {
+		res := PreWriteOutcome(ErrNoSpace)
+		if !strings.Contains(res.WhatToTry, "Re-enrol from scratch") || res.Retry {
+			t.Fatalf("no-space outcome = %+v, want re-enrol advice and no retry", res)
+		}
+	})
 }

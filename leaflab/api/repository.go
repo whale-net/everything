@@ -1031,6 +1031,13 @@ type sensorConfigEvidence struct {
 	Wiring      configcompose.InventorySensor
 	CurrentName string
 	Names       []string // current and past names
+	// PendingNames are names on name and add changes, accepted or not, which
+	// the board may have acked without reporting back.
+	PendingNames []string
+	// WiringHistory is every recorded wiring with a known address, current included.
+	WiringHistory []configcompose.InventorySensor
+	// WiringUnknown is set when the current wiring or a past period has no recorded address.
+	WiringUnknown bool
 }
 
 // ListSensorConfigEvidenceForBoard returns evidence for every sensor on boardID.
@@ -1081,9 +1088,127 @@ func (r *Repository) ListSensorConfigEvidenceForBoard(ctx context.Context, board
 		}
 		ev.CurrentName = currentName
 		ev.Names = append(historyNames, currentName)
+		ev.WiringUnknown = !ev.HasWiring
 		out = append(out, ev)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := r.addSensorWiringHistory(ctx, boardID, out); err != nil {
+		return nil, err
+	}
+	if err := r.addPendingConfigNames(ctx, boardID, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// addSensorWiringHistory fills each evidence's WiringHistory and WiringUnknown from sensor_hw_history.
+func (r *Repository) addSensorWiringHistory(ctx context.Context, boardID int64, out []sensorConfigEvidence) error {
+	rows, err := r.db.Query(ctx, `
+		SELECT h.sensor_id, h.i2c_address, h.mux_path
+		FROM sensor_hw_history h
+		JOIN sensor s ON s.sensor_id = h.sensor_id
+		WHERE s.board_id = $1
+	`, boardID)
+	if err != nil {
+		return fmt.Errorf("list sensor wiring history for board %d: %w", boardID, err)
+	}
+	defer rows.Close()
+
+	byID := make(map[int64]int, len(out))
+	for i, ev := range out {
+		byID[ev.SensorID] = i
+	}
+	for rows.Next() {
+		var (
+			sensorID    int64
+			i2cAddress  *int32
+			muxPathJSON []byte
+		)
+		if err := rows.Scan(&sensorID, &i2cAddress, &muxPathJSON); err != nil {
+			return fmt.Errorf("scan sensor wiring history row: %w", err)
+		}
+		i, ok := byID[sensorID]
+		if !ok {
+			continue
+		}
+		if i2cAddress == nil {
+			out[i].WiringUnknown = true
+			continue
+		}
+		hops, err := parseMuxPath(muxPathJSON)
+		if err != nil {
+			return fmt.Errorf("sensor %d: %w", sensorID, err)
+		}
+		out[i].WiringHistory = append(out[i].WiringHistory, configcompose.InventorySensor{
+			SensorID: sensorID, I2CAddress: uint32(*i2cAddress), MuxPath: hops,
+		})
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for i := range out {
+		if out[i].HasWiring {
+			out[i].WiringHistory = append(out[i].WiringHistory, out[i].Wiring)
+		}
+	}
+	return nil
+}
+
+// addPendingConfigNames fills PendingNames from name and add changes on the board. A change
+// with no sensor_id is attributed to every sensor whose recorded wiring matches it, or whose
+// wiring is not fully recorded.
+func (r *Repository) addPendingConfigNames(ctx context.Context, boardID int64, out []sensorConfigEvidence) error {
+	rows, err := r.db.Query(ctx, `
+		SELECT sensor_id, value::text
+		FROM sensor_desired_change
+		WHERE board_id = $1 AND field IN ('name', 'add')
+	`, boardID)
+	if err != nil {
+		return fmt.Errorf("list pending name changes for board %d: %w", boardID, err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var (
+			sensorID  *int64
+			valueJSON string
+		)
+		if err := rows.Scan(&sensorID, &valueJSON); err != nil {
+			return fmt.Errorf("scan pending name change row: %w", err)
+		}
+		var entry configpb.SensorConfig
+		if err := protojson.Unmarshal([]byte(valueJSON), &entry); err != nil {
+			return fmt.Errorf("unmarshal pending name change on board %d: %w", boardID, err)
+		}
+		name := entry.GetName()
+		if name == "" {
+			continue
+		}
+		for i := range out {
+			if sensorID != nil {
+				if out[i].SensorID == *sensorID {
+					out[i].PendingNames = append(out[i].PendingNames, name)
+				}
+				continue
+			}
+			if out[i].WiringUnknown || wiringHistoryMatches(out[i].WiringHistory, &entry) {
+				out[i].PendingNames = append(out[i].PendingNames, name)
+			}
+		}
+	}
+	return rows.Err()
+}
+
+// wiringHistoryMatches reports whether any recorded wiring of a sensor is the entry's hardware.
+func wiringHistoryMatches(history []configcompose.InventorySensor, entry *configpb.SensorConfig) bool {
+	for _, w := range history {
+		if sameConfigHardware(w, entry) {
+			return true
+		}
+	}
+	return false
 }
 
 // sensorTypeFromName is the inverse of leaflab/processor's

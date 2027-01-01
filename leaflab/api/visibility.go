@@ -296,8 +296,10 @@ func filterDeviceConfigForCaller(cfg *configpb.DeviceConfig, evidence []sensorCo
 // configEntryHidden reports whether a config entry belongs to a hidden sensor,
 // attributing it by name in this order:
 //  1. a visible sensor whose current name is the entry's, at the entry's wiring;
-//  2. a hidden sensor that ever held the name;
-//  3. a visible sensor that ever held the name, renamed without the rename accepted.
+//  2. a visible sensor that held the name and sits at the entry's wiring, when no
+//     hidden sensor was ever wired there;
+//  3. a hidden sensor that ever held the name, in its history or in a pending change;
+//  4. a visible sensor that ever held the name, renamed without the rename accepted.
 //
 // A sensor's entry is named from its name history, so an entry no sensor has
 // ever held is an accepted add the board has not reported yet. It is hidden
@@ -313,7 +315,13 @@ func configEntryHidden(sc *configpb.SensorConfig, evidence []sensorConfigEvidenc
 		}
 	}
 	for _, ev := range evidence {
-		if hidden[ev.SensorID] && holdsConfigName(ev, name) {
+		if !hidden[ev.SensorID] && holdsConfigName(ev, name) && sameConfigHardware(ev.Wiring, sc) && ev.HasWiring &&
+			!hiddenEverWiredAt(evidence, hidden, sc) {
+			return false
+		}
+	}
+	for _, ev := range evidence {
+		if hidden[ev.SensorID] && (holdsConfigName(ev, name) || holdsPendingConfigName(ev, name)) {
 			return true
 		}
 	}
@@ -330,9 +338,42 @@ func configEntryHidden(sc *configpb.SensorConfig, evidence []sensorConfigEvidenc
 	return false
 }
 
+// hiddenEverWiredAt reports whether a hidden sensor was ever at sc's hardware, or
+// its past wiring is not fully recorded, so the position cannot be ruled out.
+func hiddenEverWiredAt(evidence []sensorConfigEvidence, hidden map[int64]bool, sc *configpb.SensorConfig) bool {
+	for _, ev := range evidence {
+		if !hidden[ev.SensorID] {
+			continue
+		}
+		if ev.WiringUnknown {
+			return true
+		}
+		if ev.HasWiring && sameConfigHardware(ev.Wiring, sc) {
+			return true
+		}
+		for _, w := range ev.WiringHistory {
+			if sameConfigHardware(w, sc) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // holdsConfigName reports whether the sensor has ever held name.
 func holdsConfigName(ev sensorConfigEvidence, name string) bool {
 	for _, n := range ev.Names {
+		if n == name {
+			return true
+		}
+	}
+	return false
+}
+
+// holdsPendingConfigName reports whether a name or add change on the sensor
+// carried name, accepted or not. The board may have acked it without reporting it back.
+func holdsPendingConfigName(ev sensorConfigEvidence, name string) bool {
+	for _, n := range ev.PendingNames {
 		if n == name {
 			return true
 		}

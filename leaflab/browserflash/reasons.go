@@ -41,3 +41,23 @@ func PlainFailureReason(subject string, err error) string {
 func PlainBoardReason(subject string) string {
 	return subject + " Check the cable and that the board is switched on, then try again."
 }
+
+// PreWriteReason words a failure found before any erase or write. Nothing was written to the board.
+func PreWriteReason(err error) string {
+	if errors.Is(err, ErrNoSpace) {
+		return "The board's settings storage is full, so nothing was written to the board."
+	}
+	return "The firmware or board data could not be prepared, so nothing was written to the board."
+}
+
+// PreWriteOutcome is the ending for a failure found before any erase or write. The board is unchanged.
+func PreWriteOutcome(err error) OutcomeReport {
+	report := OutcomeFor(OutcomeFailed, StepCheckBoard, PreWriteReason(err))
+	if errors.Is(err, ErrNoSpace) {
+		report.Retry = false
+		report.WhatToTry = "Choose Re-enrol from scratch in the danger zone below, then flash again. That erases the whole board, including its sticker password and stored settings."
+	} else {
+		report.WhatToTry = "Press Flash board again. If it fails the same way, the browser console has the technical detail for LeafLab to check."
+	}
+	return report
+}

@@ -79,6 +79,17 @@ type EnrolmentCodeIssuer interface {
 	IssueEnrolmentCode(ctx context.Context) (EnrolmentCode, error)
 }
 
+// settingTooLong reports whether value cannot be stored as one NVS string in a single page.
+func settingTooLong(key, value string) bool {
+	entries, err := strEntries(1, key, value)
+	return err != nil || len(entries)/NVSEntrySize+1 > NVSMaxEntries
+}
+
+// settingTooLongError names the form field whose value is too long for the board's settings storage.
+func settingTooLongError(label string) error {
+	return &SettingsError{Message: fmt.Sprintf("The %s is too long to store on the board. Shorten it, then click Flash board again.", label)}
+}
+
 // WiFiRequired reports whether the form must ask for Wi-Fi: the board has no
 // stored network, or the flash re-enrols it from scratch.
 func WiFiRequired(board Board, mode Mode) bool {
@@ -133,9 +144,15 @@ func ProvisioningChanges(board Board, mode Mode, input ProvisioningInput) (Chang
 		}
 	}
 	if ssid != "" {
+		if settingTooLong(KeyWiFiSSID, ssid) {
+			return nil, settingTooLongError("Wi-Fi network name (SSID)")
+		}
 		changes[KeyWiFiSSID] = &ssid
 	}
 	if password != "" {
+		if settingTooLong(KeyWiFiPassword, password) {
+			return nil, settingTooLongError("Wi-Fi password")
+		}
 		changes[KeyWiFiPassword] = &password
 	}
 
@@ -159,6 +176,9 @@ func ProvisioningChanges(board Board, mode Mode, input ProvisioningInput) (Chang
 			continue
 		}
 		if value != "" {
+			if settingTooLong(override.key, value) {
+				return nil, settingTooLongError(override.key)
+			}
 			changes[override.key] = &value
 		}
 	}

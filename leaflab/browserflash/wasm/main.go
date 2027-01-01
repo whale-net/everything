@@ -840,7 +840,7 @@ func writeFlow(call flowCall, args []js.Value) map[string]any {
 	if err != nil {
 		// The guarded write reports its own plain wording; the raw error stays on the console.
 		logFlowDetail("The guarded flash stopped.", err)
-		message := browserflash.FailureMessage
+		message := browserflash.PreWriteReason(err)
 		if result.Message != "" {
 			message = result.Message
 		}
@@ -849,6 +849,10 @@ func writeFlow(call flowCall, args []js.Value) map[string]any {
 			"message":           message,
 			"verified":          false,
 			"board_may_not_run": result.BoardMayNotRun,
+		}
+		if result.NothingWritten {
+			out["step"] = string(result.FailedStep)
+			out["outcome"] = result.Outcome
 		}
 		markErasedSticker(out, erased)
 		if sticker != "" {
@@ -868,6 +872,7 @@ func writeFlow(call flowCall, args []js.Value) map[string]any {
 	if !result.Verified {
 		out := map[string]any{
 			"state":             "failed",
+			"step":              string(result.FailedStep),
 			"message":           result.Message,
 			"verified":          false,
 			"board_may_not_run": result.BoardMayNotRun,

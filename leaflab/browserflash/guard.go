@@ -99,9 +99,27 @@ type WriteResult struct {
 	StickerPasswordAvailable bool
 	BoardMayNotRun           bool
 	FailedSegment            string
-	Message                  string
+	// FailedStep is the erase, write or verify step that stopped a failed write,
+	// or the check step for a failure found before any erase or write.
+	FailedStep FlowStep
+	Message    string
+	// NothingWritten is set for a failure found before any erase or write.
+	NothingWritten bool
+	// Outcome is the page ending for a NothingWritten failure.
+	Outcome OutcomeReport
 	// Detail is the underlying serial error of a failed write.
 	Detail string
+}
+
+// preWriteFailure reports a failure found before any erase or write, so the board is unchanged.
+func preWriteFailure(err error) (WriteResult, error) {
+	return WriteResult{
+		NothingWritten: true,
+		FailedStep:     StepCheckBoard,
+		Message:        PreWriteReason(err),
+		Outcome:        PreWriteOutcome(err),
+		Detail:         err.Error(),
+	}, err
 }
 
 func readBoardPartition(ctx context.Context, flasher SerialFlasher, offset, size uint32, name string, report ProgressReporter) ([]byte, error) {
@@ -342,6 +360,41 @@ func (e *segmentVerifyError) Error() string {
 	return fmt.Sprintf("browserflash: verify segment %s at 0x%x: %s", e.Name, e.Offset, e.Detail)
 }
 
+// planStepError tags a write-plan failure with the step that produced it.
+type planStepError struct {
+	Step FlowStep
+	Err  error
+}
+
+func (e *planStepError) Error() string { return e.Err.Error() }
+
+func (e *planStepError) Unwrap() error { return e.Err }
+
+// failedStep names the step a write-plan error came from; untagged errors are writes.
+func failedStep(err error) FlowStep {
+	var ps *planStepError
+	if errors.As(err, &ps) {
+		return ps.Step
+	}
+	var sv *segmentVerifyError
+	if errors.As(err, &sv) {
+		return StepVerify
+	}
+	return StepWrite
+}
+
+// WriteFailureReason names the cause of a failed write step in plain words, without technical detail.
+func WriteFailureReason(step FlowStep) string {
+	switch step {
+	case StepErase:
+		return "The board could not be erased completely."
+	case StepVerify:
+		return "The board could not be read back, or what was read back did not match what was written."
+	default:
+		return "The firmware could not be sent to the board."
+	}
+}
+
 func failedSegmentName(err error) string {
 	var sw *segmentWriteError
 	if errors.As(err, &sw) {
@@ -356,13 +409,13 @@ func failedSegmentName(err error) string {
 
 func writePlanSegments(ctx context.Context, flasher SerialFlasher, plan WritePlan, written func(Segment), report ProgressReporter) error {
 	if flasher == nil {
-		return fmt.Errorf("browserflash: no serial flasher to write to")
+		return &planStepError{Step: StepWrite, Err: fmt.Errorf("browserflash: no serial flasher to write to")}
 	}
 	byteFlasher, hasBytes := flasher.(ByteProgressFlasher)
 	if plan.EraseAll {
 		report.Step(StepErase)
 		if err := flasher.EraseAll(ctx); err != nil {
-			return fmt.Errorf("browserflash: erase all: %w", err)
+			return &planStepError{Step: StepErase, Err: fmt.Errorf("browserflash: erase all: %w", err)}
 		}
 	}
 
@@ -424,7 +477,7 @@ func writePlanSegments(ctx context.Context, flasher SerialFlasher, plan WritePla
 		verifyErr = flasher.Verify(ctx)
 	}
 	if verifyErr != nil {
-		return fmt.Errorf("browserflash: verify written flash: %w", verifyErr)
+		return &planStepError{Step: StepVerify, Err: fmt.Errorf("browserflash: verify written flash: %w", verifyErr)}
 	}
 	checks.finish(size)
 	return nil
@@ -488,7 +541,7 @@ func RunGuardedFlashWithProgress(ctx context.Context, flasher SerialFlasher, gua
 				fmt.Errorf("browserflash: an existing board cannot use the new-board mode")
 		}
 	default:
-		return WriteResult{}, fmt.Errorf("browserflash: unknown mode %q", mode)
+		return preWriteFailure(fmt.Errorf("browserflash: unknown mode %q", mode))
 	}
 
 	var newStickerPassword string
@@ -506,14 +559,14 @@ func RunGuardedFlashWithProgress(ctx context.Context, flasher SerialFlasher, gua
 		if len(opts.Identity) == 0 {
 			img, err := NewIdentityImage()
 			if err != nil {
-				return WriteResult{}, err
+				return preWriteFailure(err)
 			}
 			opts.Identity = img.Image
 			newStickerPassword = img.StickerPassword
 		} else if newStickerPassword == "" {
 			pw, ok, err := stickerPasswordFromIdentity(opts.Identity)
 			if err != nil {
-				return WriteResult{}, err
+				return preWriteFailure(err)
 			}
 			if ok {
 				newStickerPassword = pw
@@ -523,15 +576,15 @@ func RunGuardedFlashWithProgress(ctx context.Context, flasher SerialFlasher, gua
 
 	plan, err := Plan(mode, flashSet, opts)
 	if err != nil {
-		return WriteResult{}, err
+		return preWriteFailure(err)
 	}
 	if mode == ModeRoutine {
 		if plan.EraseAll {
-			return WriteResult{}, fmt.Errorf("browserflash: routine re-flash must not erase the whole board")
+			return preWriteFailure(fmt.Errorf("browserflash: routine re-flash must not erase the whole board"))
 		}
 		for _, seg := range plan.Segments {
 			if seg.Offset < IdentityPartitionOffset+IdentityPartitionSize && seg.Offset+uint32(len(seg.Data)) > IdentityPartitionOffset {
-				return WriteResult{}, fmt.Errorf("browserflash: routine re-flash must not write the identity partition")
+				return preWriteFailure(fmt.Errorf("browserflash: routine re-flash must not write the identity partition"))
 			}
 		}
 	}
@@ -548,7 +601,8 @@ func RunGuardedFlashWithProgress(ctx context.Context, flasher SerialFlasher, gua
 		result.Verified = false
 		result.BoardMayNotRun = true
 		result.FailedSegment = failedSegmentName(err)
-		result.Message = FailureMessage
+		result.FailedStep = failedStep(err)
+		result.Message = WriteFailureReason(result.FailedStep)
 		result.Detail = err.Error()
 		if identityWritten && newStickerPassword != "" {
 			result.StickerPassword = newStickerPassword

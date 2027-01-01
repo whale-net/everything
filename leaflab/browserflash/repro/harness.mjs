@@ -25,11 +25,17 @@
 //   settings-error     Wi-Fi network name left empty on Flash; the form stays visible with
 //                      a refused outcome naming the field and no Try again, nothing is
 //                      written, and a corrected second Flash click writes and verifies.
+//   long-wifi-password  a 5000-character Wi-Fi password on Flash; the form stays, the password
+//                      field is named as too long, no enrolment code is requested, nothing is erased or written.
 //   incompatible-release  release listing refuses the board's chip; a refused outcome names
 //                      the release step, gives a plain reason, shows no Try again, and writes nothing.
 //   reenrol-twice      enrol board A, re-enrol it without reload: the second sticker password
 //                      differs and the board holds it; reconnect and a routine re-flash leave it
 //                      unchanged; a failed new-board write on board B then retry reuses its identity.
+//   verify-readback    a new-board flash writes, then the app read-back differs; the write-failure panel
+//                      names the verify step and a plain reason, and says not to unplug.
+//   reenrol-erase-throw  a re-enrol whose whole-board erase throws; the panel names the erase step,
+//                      and no write reaches the board.
 
 import http from "node:http";
 import { spawn } from "node:child_process";
@@ -46,7 +52,7 @@ const WASM_EXEC_PATH = process.env.WASM_EXEC_JS;
 const ADAPTER_PATH = process.env.ADAPTER_JS;
 const CHROME = process.env.CHROME_BIN || "/usr/bin/google-chrome";
 const LATE_MS = Number(process.env.REPRO_LATE_MS || 45000);
-const SCENARIOS = ["stall-retry", "reenrol-swap", "normal", "stall-then-flash", "release-502", "part-502", "enrol-502", "connect-network", "connect-not-found", "reenrol-erase-fail", "settings-error", "incompatible-release", "reenrol-twice"];
+const SCENARIOS = ["stall-retry", "reenrol-swap", "normal", "stall-then-flash", "release-502", "part-502", "enrol-502", "connect-network", "connect-not-found", "reenrol-erase-fail", "settings-error", "long-wifi-password", "incompatible-release", "reenrol-twice", "verify-readback", "reenrol-erase-throw"];
 
 if (!SCENARIOS.includes(scenario) || !WASM_PATH || !WASM_EXEC_PATH || !ADAPTER_PATH) {
   console.error(`usage: BROWSERFLASH_WASM, WASM_EXEC_JS and ADAPTER_JS must be set; scenario is one of ${SCENARIOS.join(", ")}`);
@@ -420,6 +426,64 @@ async function runReenrolEraseFail() {
     !(await cdp.eval(shown("browser-flash-sticker-password"))) && !(await cdp.eval(pageHasPassword(oldPassword))));
 }
 
+// writeFailurePanel returns the write-failure panel's text.
+const writeFailurePanel = `(document.getElementById('browser-flash-write-failure-message')||{}).textContent||''`;
+
+// runVerifyReadback: a new-board flash writes every part, then the app read-back differs.
+// The write-failure panel must name the verify step and a plain reason, with no technical text.
+async function runVerifyReadback() {
+  cfg.delayMs = 0;
+  await plug("A", "unknown");
+  await connectBoard();
+  await cdp.eval("window.__fake.corruptReadAt = 0x10000");
+  await enterFormAndWrite("new-board");
+  await waitFor(shown("browser-flash-write-failure"), 90000, "the write-failure panel");
+  await sleep(500);
+  const log = await fullLog();
+  const wf = await cdp.eval(writeFailurePanel);
+  const writes = log.filter((e) => e.op === "writeFlash" && e.board === "A").length;
+  check("the flash wrote the board before the read-back", writes >= 4, `writeFlash calls=${writes}`);
+  check("the panel names the verify step", /^Failed while reading back and verifying the written parts\./.test(wf.trim()), `message=${JSON.stringify(wf)}`);
+  check("the panel gives the plain reason", /did not match what was written/.test(wf), `message=${JSON.stringify(wf)}`);
+  check("the panel is not safe to unplug", /Not safe to unplug/.test(wf));
+  check("the panel offers repeating the whole flash", /Repeat the whole flash/.test(wf) && !/Try again|Retry/.test(wf));
+  check("the panel shows no technical text", !/injected|browserflash:|0x[0-9a-f]/i.test(wf), `message=${JSON.stringify(wf)}`);
+}
+
+// runReenrolEraseThrow: an owned board is re-enrolled, and its whole-board erase throws.
+// The panel must name the erase step, and no write may reach the board after the erase fails.
+async function runReenrolEraseThrow() {
+  cfg.delayMs = 0;
+  await plug("A", "unknown");
+  await connectBoard();
+  await enterFormAndWrite("new-board");
+  await waitFor(`${badge} === 'Written and verified'`, 90000, "the Written and verified badge");
+  await waitFor(shown("browser-flash-sticker-password"), 10000, "the new sticker password panel");
+  await tick("browser-flash-sticker-recorded");
+  await waitFor(enabled("browser-flash-sticker-done"), 5000, "the Done button");
+  await click("browser-flash-sticker-done");
+  await waitFor(`!(${shown("browser-flash-sticker-password")})`, 5000, "the sticker panel to clear");
+
+  cfg.boardCheck = BOARD_CHECKS.caller;
+  await waitFor(enabled("browser-flash-connect"), 10000, "the Connect button");
+  await click("browser-flash-connect");
+  await waitFor(shown("browser-flash-mode-panel"), 60000, "the mode panel for the owned board");
+
+  await cdp.eval("window.__fake.failErase = true");
+  const mark = (await fullLog()).length;
+  await enterFormAndWrite("reenrol");
+  await waitFor(shown("browser-flash-write-failure"), 90000, "the write-failure panel");
+  await sleep(500);
+  const log = await fullLog();
+  const after = log.slice(mark);
+  check("the re-enrol erase was attempted and threw", after.some((e) => e.op === "eraseFlash.failed" && e.board === "A"));
+  check("no write reached the board after the erase failed", after.filter((e) => e.op === "writeFlash" || e.op === "writeFlash.failed").length === 0, `ops=${JSON.stringify(ops(after.filter(CALL_OPS)))}`);
+  const wf = await cdp.eval(writeFailurePanel);
+  check("the panel names the erase step", /^Failed while erasing the board\./.test(wf.trim()), `message=${JSON.stringify(wf)}`);
+  check("the panel gives the plain reason", /could not be erased completely/.test(wf), `message=${JSON.stringify(wf)}`);
+  check("the panel shows no technical text", !/injected|browserflash:/i.test(wf), `message=${JSON.stringify(wf)}`);
+}
+
 // ---- reenrol-twice helpers ----------------------------------------------------------
 const IDENTITY_OFFSET = 0x3d0000;
 const IDENTITY_SIZE = 0x20000;
@@ -652,6 +716,38 @@ async function runSettingsError() {
   await verifyReleaseOnA();
 }
 
+// runLongWifiPassword fills a 5000-character Wi-Fi password on a new board. The form must
+// stay, the password must be named as too long, and no enrolment code or erase or write may run.
+async function runLongWifiPassword() {
+  const reason = `(document.getElementById('browser-flash-outcome-reason')||{}).textContent||''`;
+  const next = `(document.getElementById('browser-flash-outcome-next')||{}).textContent||''`;
+  const headline = `(document.getElementById('browser-flash-outcome-headline')||{}).textContent||''`;
+  cfg.delayMs = 0;
+  await plug("A", "unknown");
+  await connectBoard();
+  await fill("browser-flash-wifi-ssid", "HarnessNet");
+  await fill("browser-flash-wifi-password", "p".repeat(5000));
+  await waitFor(enabled("browser-flash-write"), 10000, "the Flash button to enable");
+  await click("browser-flash-write");
+  await waitFor(shown("browser-flash-outcome"), 60000, "the settings outcome");
+  await sleep(1000);
+  const h = await cdp.eval(headline);
+  const r = await cdp.eval(reason);
+  const n = await cdp.eval(next);
+  const pageText = await cdp.eval("document.body.innerText");
+  const log = await fullLog();
+  check("the outcome is refused while checking the settings", /^Refused while checking the settings/.test(h), `headline=${JSON.stringify(h)}`);
+  check("the reason names the Wi-Fi password and says it is too long", r.includes("Wi-Fi password") && /too long/.test(r), `reason=${JSON.stringify(r)}`);
+  check("the page never says the board may not run", !/may not run/.test(pageText));
+  check("the next step asks to shorten the value and Flash again", /Flash board again/.test(n) && !/cable|Try again|Retry/i.test(n), `next=${JSON.stringify(n)}`);
+  check("the mode panel stays visible", await cdp.eval(shown("browser-flash-mode-panel")));
+  check("no Try again is shown", !(await cdp.eval(visible("browser-flash-outcome-retry"))));
+  check("the password stays in the form", (await cdp.eval(`document.getElementById('browser-flash-wifi-password').value.length`)) === 5000);
+  check("no enrolment code is requested before the settings are checked", cfg.enrolRequests === 0, `enrolment requests=${cfg.enrolRequests}`);
+  const mutating = log.filter((e) => CALL_OPS(e) && MUTATING(e));
+  check("an over-long value erases and writes nothing", mutating.length === 0, `erase/write calls=${mutating.length}`);
+}
+
 // runReenrolTwice enrols board A, re-enrols it without reloading the page, and checks
 // that each enrolment gets its own password. Reconnect and a routine re-flash must leave
 // the board's identity unchanged. A failed new-board write on board B must retry with the
@@ -759,8 +855,11 @@ async function main() {
       "connect-not-found": () => runConnectError("NotFoundError", "No port was selected."),
       "reenrol-erase-fail": runReenrolEraseFail,
       "settings-error": runSettingsError,
+      "long-wifi-password": runLongWifiPassword,
       "incompatible-release": runIncompatibleRelease,
       "reenrol-twice": runReenrolTwice,
+      "verify-readback": runVerifyReadback,
+      "reenrol-erase-throw": runReenrolEraseThrow,
     };
     await runners[scenario]();
     const failed = results.filter((r) => !r.ok);
