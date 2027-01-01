@@ -3,18 +3,222 @@
 type: elegoo_esp32
 name: Elegoo ESP32
 
-identifying_features: []
+identifying_features:
+  - "A small rectangular board with two rows of metal header pins along its long sides."
+  - "A USB socket at one end for power and USB flashing."
+  - "A small push button marked BOOT (sometimes marked IO0) near the USB socket."
+  - "A small light on the board beside the USB socket."
+  - "The Elegoo brand printed on the board."
+  - "A black aerial section at the far end from the USB socket."
 
-pins: []
+pins:
+  - name: "BOOT button"
+    gpio: "GPIO0"
+    function: "Mode button: press and release to restart, or hold to choose a mode."
+  - name: "Status light"
+    gpio: "GPIO2"
+    function: "Onboard light that shows the board's current mode."
+  - name: "I2C data (SDA)"
+    gpio: "GPIO21"
+    function: "Data line for sensors connected over I2C."
+  - name: "I2C clock (SCL)"
+    gpio: "GPIO22"
+    function: "Clock line for sensors connected over I2C."
 
-button_led: []
+button_led:
+  - title: "BOOT button"
+    summary: "The BOOT button chooses what the board does. It only acts while the board is running normally; holding it while the board powers on or resets enters download mode instead."
+    steps:
+      - do: "Press and release the BOOT button within 5 seconds."
+        check: "The board restarts and its light goes back to one short flash every 3 seconds."
+      - do: "While the board is running, press and hold the BOOT button."
+        check: "After about 5 seconds the light changes to an even, fast blink, which means provisioning mode has started."
+      - do: "Hold the BOOT button down, reset or power the board, then release it."
+        check: "The light no longer shows its normal pattern; the board is waiting in download mode for a USB flash."
+  - title: "Status light"
+    summary: "The onboard light on GPIO2 shows the board's mode. Provisioning mode takes priority over dev-update mode when both are set."
+    steps:
+      - do: "Watch the light for about 10 seconds while the board runs normally."
+        check: "One short flash every 3 seconds means normal running."
+      - do: "Enter provisioning mode by holding BOOT for 5 seconds or more."
+        check: "An even, fast blink (about two and a half flashes a second) means provisioning mode."
+      - do: "Turn on dev-update mode from the board's setup page."
+        check: "A double flash every 1.5 seconds means dev-update mode is on."
 
-modes: []
+modes:
+  - title: "Normal mode"
+    summary: "The board connects to Wi-Fi, reads its sensors and sends readings to LeafLab."
+    steps:
+      - do: "Power the board with its stored Wi-Fi network available."
+        check: "The light gives one short flash every 3 seconds."
+      - do: "Open the board's page in LeafLab."
+        check: "The board is shown as online with recent readings."
+  - title: "Provisioning mode"
+    summary: "Provisioning mode lets you set the board's Wi-Fi network and enrolment code, and see its last results, over a hotspot the board creates. The board enters provisioning mode when you hold BOOT for 5 seconds or more while it is running, or at power-on when it has no Wi-Fi network stored."
+    steps:
+      - do: "Hold the BOOT button for 5 seconds or more while the board is running."
+        check: "The light changes to an even, fast blink at the 5 second mark."
+      - do: "Look for a Wi-Fi network named leaflab-<device ID> on your phone."
+        check: "The setup hotspot appears and asks for the sticker password."
+      - do: "Leave the hotspot idle after working on it."
+        check: "The board returns to normal after 10 minutes with no phone joined and no request, or 30 minutes after entering provisioning mode. A short press of BOOT restarts it sooner."
+      - do: "Check whether the board has a sticker password."
+        check: "A board with no sticker password opens no hotspot and returns to normal at once; set it up with the LeafLab flash page instead."
+  - title: "Download mode"
+    summary: "Download mode is the board's built-in state for accepting a USB flash. A board normally enters it by itself during a LeafLab USB flash, and you can enter it by hand."
+    steps:
+      - do: "Hold the BOOT button down, reset or power the board, then release the button."
+        check: "The light stops its normal pattern, and the board appears as a USB port when you connect it on the LeafLab flash page."
+  - title: "Dev-update mode"
+    summary: "Dev-update mode is for operators. It lets the board take test firmware updates and is set on the board's setup page."
+    steps:
+      - do: "Set dev-update mode to on from the board's setup page or the LeafLab flash page."
+        check: "The light gives a double flash every 1.5 seconds."
 
-flashing: []
+flashing:
+  - title: "Before you flash: browser, cable and driver"
+    summary: "LeafLab flashes a board over USB from a web browser. No flashing program is needed."
+    steps:
+      - do: "Open the LeafLab flash page on a desktop computer in current Chrome or Edge on Windows, macOS or Linux."
+        check: "The page shows the board connection controls. Firefox and Safari cannot reach a USB port, so the page explains why they cannot flash."
+      - do: "Use a USB data cable to plug the board into the computer. A charge-only cable will not work."
+        check: "The board lights up, and its USB port appears in the page's port list."
+      - do: "If no port is listed, follow the driver, port permission and port-in-use fixes the page shows, then unplug the board and plug it back in."
+        check: "The board's USB port now appears in the list."
+  - title: "Choose what the flash does"
+    summary: "The flash page offers three options. Choose the one that matches what you need; the page always shows what will be kept and what will be replaced before anything is written."
+    steps:
+      - do: "Choose Routine re-flash (the default for an existing board)."
+        check: "The page says the firmware is replaced and the device credential, anti-rollback mark, sticker password, pushed sensor settings and dev-update mode are kept."
+      - do: "Choose New board for a board that has never been set up."
+        check: "The page says the board is written with firmware and a new identity, the device credential, sticker password and stored settings are replaced, and the new sticker password is shown once at the end."
+      - do: "Choose Re-enrol from scratch only when a routine re-flash cannot solve the problem."
+        check: "The page shows a danger-zone confirmation saying this erases the device credential, anti-rollback mark, sticker password and all stored settings before writing a new identity."
+  - title: "Flash the board"
+    summary: "A flash writes the firmware over the USB cable. The page checks everything written before it reports success."
+    steps:
+      - do: "Connect the board on the LeafLab flash page and choose the flash option. If the board cannot enter download mode by itself, hold BOOT, reset or power the board, release BOOT and connect again."
+        check: "The page lists the board's chip type and flash size and shows a release that can be installed. If it says nothing can be installed, there is no complete release for this board right now; nothing is written."
+      - do: "Tick the confirmation and start the flash. While it writes, do not close the page, unplug the board or let the computer sleep."
+        check: "The page shows a progress bar and a plain-words label for each step. When it finishes it verifies the write and reports succeeded."
+      - do: "Wait after the flash while the page checks whether the board came back."
+        check: "Within 5 minutes the page says the board is connected running the build you flashed. If it does not, the page says the board has not connected in 5 minutes and lists what to try."
+  - title: "If the flash does not succeed"
+    summary: "A failed or stalled flash shows an outcome panel that names the step, the reason, whether the board is safe to unplug, and what to try next."
+    steps:
+      - do: "Read the outcome panel and check whether it says the board is safe to unplug."
+        check: "The panel names the failed step and gives the next action. Use Retry to reconnect and try again."
 
-provisioning: []
+provisioning:
+  - title: "Where the sticker password is"
+    summary: "Every board has a sticker password that guards its setup hotspot. LeafLab keeps no copy of it."
+    steps:
+      - do: "Connect the board on the LeafLab flash page."
+        check: "The page shows the stored sticker password for a board you own, with Copy and Download controls, and the hotspot name is the board's device ID. The page keeps showing it through retries and reconnects of the same board until you tick that you have recorded it."
+      - do: "Save the sticker password somewhere safe before you leave the page."
+        check: "You have a copy of the password and know it belongs to the hotspot named after the board's device ID."
+      - do: "If the sticker password was never saved, connect the board on the LeafLab flash page and choose Re-enrol from scratch."
+        check: "The page warns that this erases the device credential, anti-rollback mark, sticker password and all stored settings, then writes a new identity and shows the new sticker password once. Use this only when a routine re-flash cannot solve the problem, since a routine re-flash keeps the old identity and password."
+  - title: "Set up with the board's hotspot"
+    summary: "Use the board's own setup page when you want to set Wi-Fi and the enrolment code without the LeafLab flash page. Do every hotspot step before your phone leaves the board's hotspot, because saving restarts the board and closes the hotspot."
+    steps:
+      - do: "Before you start, have the board's sticker password, the name and password of a 2.4 GHz Wi-Fi network, and a one-time enrolment code from LeafLab ready."
+        check: "The Wi-Fi network is 2.4 GHz only; the board does not join 5 GHz networks. The enrolment code is written down where you can read it while your phone is on the board's hotspot."
+      - do: "Enter provisioning mode: hold BOOT for 5 seconds or more while the board is running."
+        check: "The light gives an even, fast blink."
+      - do: "On your phone, join the Wi-Fi network named leaflab-<device ID> and enter the sticker password."
+        check: "The phone joins the hotspot and the board's setup page opens by itself. If it does not open, browse to 192.168.4.1."
+      - do: "On the setup page, check the Device ID, the last enrolment and connection results, and whether each secret is set. Then set the Wi-Fi network name, Wi-Fi password and enrolment code."
+        check: "The page shows the values you entered and says the secrets are set; it never shows a saved secret's value."
+      - do: "Choose Set for the settings you entered and save, then keep the phone on the hotspot until the page says it is saving."
+        check: "The board restarts to apply the settings and the hotspot closes."
+      - do: "Rejoin your home Wi-Fi on the phone, then open the board's page in LeafLab."
+        check: "The board shows as online and its last connection result on the setup page reads succeeded on the next visit."
+  - title: "Set up with the LeafLab flash page"
+    summary: "You can also enter the Wi-Fi network and enrolment code while flashing from LeafLab. This needs no hotspot."
+    steps:
+      - do: "On the LeafLab flash page, choose Routine re-flash (or New board for a new board) and enter the Wi-Fi network name, Wi-Fi password and enrolment code."
+        check: "The page says Wi-Fi is required when the board has no stored network. Use a 2.4 GHz network; 5 GHz networks are not supported."
+      - do: "Flash the board and wait for the page to check whether it came back."
+        check: "The page says the board is connected running the flashed build, or lists what to try if it has not connected in 5 minutes."
 
-troubleshooting: []
+troubleshooting:
+  - symptom: "no network"
+    aliases:
+      - "Last connection failed: no network"
+      - "failed: no network"
+      - "board not joining Wi-Fi"
+      - "wrong Wi-Fi password"
+      - "5 GHz network"
+      - "network out of range"
+    cause: "The board could not join the Wi-Fi network. The board records only one result for this, so it cannot say which of these happened: the Wi-Fi password is wrong; the network uses 5 GHz or another setting the board does not support (the board only joins 2.4 GHz networks); or the board is out of range of the router."
+    next_step: "Reopen the board's setup mode (hold BOOT for 5 seconds) and read the Last connection result on its setup page. Check each possibility in turn: join the same network from a phone to confirm the password; make sure the network is 2.4 GHz (a phone hotspot set to 2.4 GHz can be used for a check); move the board closer to the router. Save the Wi-Fi settings again, then check the board in LeafLab."
+  - symptom: "server unreachable"
+    aliases:
+      - "Last connection failed: server unreachable"
+      - "failed: server unreachable"
+    cause: "The board joined Wi-Fi but could not reach LeafLab's server. The Wi-Fi network may have no internet access, or the server address stored on the board may be wrong."
+    next_step: "Reopen the board's setup mode and read the Last connection result. Check the Server address on the setup page (it is a built-in default unless someone changed it). Join the same Wi-Fi on a phone and open LeafLab to check the internet works. Save again and watch the result; if it persists, check that nothing on the network blocks the board's connection to LeafLab."
+  - symptom: "server error"
+    aliases:
+      - "Last connection failed: server error"
+      - "Last enrolment failed: server error"
+      - "failed: server error"
+    cause: "The board reached LeafLab's server, but the server could not finish the request."
+    next_step: "Wait a minute and let the board try again. If the error stays, check whether LeafLab is reachable from a phone or computer, then reopen the board's setup mode and read the last result again after the board retries."
+  - symptom: "code refused"
+    aliases:
+      - "failed: code refused (wrong or expired)"
+      - "enrolment code refused"
+    cause: "The enrolment code was wrong or has expired. Enrolment codes are one-time and time-limited."
+    next_step: "Get a fresh one-time enrolment code from LeafLab and enter it on the board's setup page or the LeafLab flash page, then save or flash again. Check the enrollment result on the setup page reads succeeded."
+  - symptom: "credential refused"
+    aliases:
+      - "Last enrolment failed: credential refused"
+      - "Last connection failed: credential refused"
+      - "failed: credential refused"
+    cause: "The board's stored device credential was rejected by LeafLab, usually because the board's record was replaced or removed."
+    next_step: "First do a routine re-flash from the LeafLab flash page, which keeps the board's identity and can issue a fresh enrolment code when the board cannot keep its credential, then check the result on the setup page. If it is still refused, re-enrol from scratch on the LeafLab flash page; that erases the device credential, anti-rollback mark, sticker password and all stored settings and writes a new identity and sticker password, so do it only when a routine re-flash cannot solve it."
+  - symptom: "broker failure"
+    aliases:
+      - "Last connection failed: broker connection"
+      - "failed: broker connection"
+    cause: "The board reached LeafLab's server but could not connect to the message service that carries its readings, or the board's stored message service settings are wrong."
+    next_step: "Reopen the board's setup mode and read the Last connection result. Check any message service address and port you changed on the setup page; leave them blank to use the built-in defaults. Save again and watch the result, then check in LeafLab that readings arrive."
+  - symptom: "port not listed"
+    aliases:
+      - "no USB port"
+      - "board not shown as a port"
+      - "USB port not listed"
+      - "cannot select a port"
+      - "port not listed"
+    cause: "The computer cannot see the board's USB port. Usually the cable is charge-only, the USB serial driver is missing for the board's USB chip, the computer's user lacks permission to open serial ports, or another program is holding the port open."
+    next_step: "Check the cable is a data cable and plug it directly into the computer. If the port still is not listed, follow the driver, port permission and port-in-use fixes shown on the LeafLab flash page, then unplug the board and plug it back in."
+  - symptom: "flash error"
+    aliases:
+      - "flash failed"
+      - "flash error"
+      - "nothing was written"
+      - "write failed"
+      - "no complete release"
+    cause: "The USB flash could not finish writing or checking the board. A serial error interrupted the write, the board left download mode, or there is no complete release that matches this board's chip type and flash size."
+    next_step: "Read the flash page's outcome panel: it names the failed step, whether the board is safe to unplug and what to try. If the board was not in download mode, hold BOOT, reset or power the board, release BOOT and reconnect. If the page says no complete release can be installed, nothing is written until one is available."
+  - symptom: "LED pattern"
+    aliases:
+      - "unexpected light pattern"
+      - "no light"
+      - "status light"
+      - "LED pattern"
+    cause: "The board's light shows its current mode, or the board has no power."
+    next_step: "Match the pattern: one short flash every 3 seconds is normal; an even, fast blink (about two and a half flashes a second) is provisioning mode; a double flash every 1.5 seconds is dev-update mode. No light at all means the board has no power: try another USB cable and socket, then check the light again."
+  - symptom: "hotspot not visible"
+    aliases:
+      - "no hotspot"
+      - "setup network not showing"
+      - "hotspot missing"
+      - "hotspot not visible"
+      - "cannot find setup hotspot"
+    cause: "The board is not in provisioning mode, it has no sticker password stored, or provisioning mode timed out. The hotspot is named leaflab-<device ID> and only runs while the board is in provisioning mode."
+    next_step: "Hold BOOT for 5 seconds or more while the board is running and look for a light change to an even, fast blink, then look for the network named leaflab-<device ID> on your phone. Enter the sticker password shown on the LeafLab flash page; if the board has no sticker password it opens no hotspot and returns to normal at once, so set it up with the LeafLab flash page instead. Re-enter provisioning mode if it timed out after 10 minutes with no phone joined or 30 minutes in total."
 
 wiring: []

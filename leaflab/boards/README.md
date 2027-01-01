@@ -21,6 +21,11 @@ type is listed and served with no Go change.
 - `troubleshooting`: lists of `{symptom, aliases: [], cause, next_step}`
 - `wiring`: per-part wiring tables (empty where LeafLab has no wiring)
 
+`Description.WiringEntries` returns the board's wiring tables, or
+`NoWiringAnswer` ("LeafLab has no wiring for this.") when there are none,
+never invented pins. `MuxPlanningAnswer` is the current answer to a
+multiplexer layout request: not yet offered, none proposed.
+
 An unknown board type returns a typed error (`ErrUnsupportedBoardType`, or
 `UnsupportedBoardTypeError` with the requested type) and no other board's
 facts.

@@ -63,6 +63,14 @@ type Description struct {
 	Wiring              []map[string]any  `yaml:"wiring,omitempty"`
 }
 
+// NoWiringAnswer is the explicit answer for a board with no wiring entries.
+// LeafLab never invents pin assignments.
+const NoWiringAnswer = "LeafLab has no wiring for this."
+
+// MuxPlanningAnswer is the answer while multiplexer layout planning is not
+// offered; no layout is proposed.
+const MuxPlanningAnswer = "Multiplexer layout planning is not yet offered."
+
 // ErrUnsupportedBoardType reports a board type that has no description loaded.
 var ErrUnsupportedBoardType = errors.New("unsupported board type")
 
@@ -78,6 +86,15 @@ func (e *UnsupportedBoardTypeError) Error() string {
 // Is lets errors.Is(err, ErrUnsupportedBoardType) match.
 func (e *UnsupportedBoardTypeError) Is(target error) bool {
 	return target == ErrUnsupportedBoardType
+}
+
+// WiringEntries returns the board's wiring entries, or NoWiringAnswer when the
+// board has none.
+func (d Description) WiringEntries() ([]map[string]any, string) {
+	if len(d.Wiring) == 0 {
+		return nil, NoWiringAnswer
+	}
+	return d.Wiring, ""
 }
 
 // ErrSymptomNotFound reports a symptom with no troubleshooting entry.
