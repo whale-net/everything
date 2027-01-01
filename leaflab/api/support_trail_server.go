@@ -53,23 +53,6 @@ func supportViewKindToProto(kind SupportViewKind) pb.SupportViewKind {
 	}
 }
 
-func supportAccessToProto(a SupportAccess) *pb.SupportAccess {
-	out := &pb.SupportAccess{
-		SupportAccessId:   a.SupportAccessID,
-		AdminUserId:       a.AdminUserID,
-		AdminDisplayName:  a.AdminDisplayName,
-		TargetUserId:      a.TargetUserID,
-		TargetDisplayName: a.TargetDisplayName,
-		Reason:            a.Reason,
-		StartedAt:         timestamppb.New(a.StartedAt),
-		ExpiresAt:         timestamppb.New(a.ExpiresAt),
-	}
-	if a.EndedAt != nil {
-		out.EndedAt = timestamppb.New(*a.EndedAt)
-	}
-	return out
-}
-
 func supportTrailEntryToProto(entry SupportTrailEntry) *pb.SupportTrailEntry {
 	out := &pb.SupportTrailEntry{
 		SupportAccess: supportAccessToProto(entry.Access),
