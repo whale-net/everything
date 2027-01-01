@@ -59,6 +59,7 @@ type Description struct {
 	Modes               []Entry           `yaml:"modes"`
 	Flashing            []Entry           `yaml:"flashing"`
 	Provisioning        []Entry           `yaml:"provisioning"`
+	FirstReading        []Entry           `yaml:"first_reading"`
 	Troubleshooting     []Troubleshooting `yaml:"troubleshooting"`
 	Wiring              []WiringEntry     `yaml:"wiring,omitempty"`
 }

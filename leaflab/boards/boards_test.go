@@ -27,7 +27,7 @@ func boardKnowledgeReturnedContent(desc Description) []string {
 		add(pin.GPIO)
 		add(pin.Function)
 	}
-	for _, entries := range [][]Entry{desc.ButtonLED, desc.Modes, desc.Flashing, desc.Provisioning} {
+	for _, entries := range [][]Entry{desc.ButtonLED, desc.Modes, desc.Flashing, desc.Provisioning, desc.FirstReading} {
 		for _, entry := range entries {
 			add(entry.Title)
 			add(entry.Summary)
@@ -109,6 +109,9 @@ func TestBoardTypesListAndDescriptionLookup(t *testing.T) {
 	if len(desc.Provisioning) == 0 {
 		t.Error("no provisioning guidance")
 	}
+	if len(desc.FirstReading) == 0 {
+		t.Error("no first reading guidance")
+	}
 	if len(desc.Troubleshooting) == 0 {
 		t.Error("no troubleshooting entries")
 	}
@@ -151,6 +154,8 @@ func TestTroubleshootBoardCoversRequiredSymptoms(t *testing.T) {
 		"flash error",
 		"LED pattern",
 		"hotspot not visible",
+		"sensor not detected",
+		"sensor not reading",
 	}
 	for _, symptom := range required {
 		entry, err := TroubleshootBoard("elegoo_esp32", symptom)
@@ -251,7 +256,7 @@ func TestReturnedContentHasNoRepositoryCommandsDeveloperToolsOrDatabases(t *test
 
 func TestEverythingHasCheckedStepsAndPlainStructure(t *testing.T) {
 	desc := requireElegooBoardDescription(t)
-	for _, entries := range [][]Entry{desc.ButtonLED, desc.Modes, desc.Flashing, desc.Provisioning} {
+	for _, entries := range [][]Entry{desc.ButtonLED, desc.Modes, desc.Flashing, desc.Provisioning, desc.FirstReading} {
 		for _, entry := range entries {
 			if strings.TrimSpace(entry.Title) == "" {
 				t.Errorf("entry with empty title")
@@ -358,6 +363,69 @@ func TestElegooFactsCoverRequirements(t *testing.T) {
 	for _, want := range wants {
 		if !strings.Contains(text, want) {
 			t.Errorf("Elegoo description is missing required fact %q", want)
+		}
+	}
+}
+
+func TestEveryReEnrolSuggestionWarnsWhatItErasesAndOnlyAfterRoutineReflash(t *testing.T) {
+	desc := requireElegooBoardDescription(t)
+	var blocks []string
+	for _, entries := range [][]Entry{desc.ButtonLED, desc.Modes, desc.Flashing, desc.Provisioning, desc.FirstReading} {
+		for _, entry := range entries {
+			blocks = append(blocks, boardKnowledgeEntryText(entry))
+		}
+	}
+	for _, ts := range desc.Troubleshooting {
+		blocks = append(blocks, ts.Symptom+"\n"+ts.Cause+"\n"+ts.NextStep)
+	}
+	mentions := 0
+	for _, block := range blocks {
+		if !strings.Contains(strings.ToLower(block), "re-enrol from scratch") {
+			continue
+		}
+		mentions++
+		lower := strings.ToLower(block)
+		for _, want := range []string{"erases", "device credential", "sticker password", "all stored settings", "routine re-flash", "cannot solve"} {
+			if !strings.Contains(lower, want) {
+				t.Errorf("re-enrol suggestion missing %q: %q", want, block)
+			}
+		}
+		if !strings.Contains(lower, "keeps") {
+			t.Errorf("re-enrol suggestion does not say a routine re-flash keeps the erased items: %q", block)
+		}
+	}
+	if mentions == 0 {
+		t.Fatal("no re-enrol from scratch guidance found to check")
+	}
+}
+
+func TestFirstReadingNamesLeafLabPagesAndManualAdd(t *testing.T) {
+	desc := requireElegooBoardDescription(t)
+	text := strings.ToLower(strings.Join(boardKnowledgeReturnedContent(desc), "\n"))
+	for _, want := range []string{
+		"overview tab", "waiting for a first reading", "last 7 days", "last reading", "reporting badge",
+		"edit tab", "add a sensor chip", "add chip", "chip type",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("first reading guidance missing LeafLab page fact %q", want)
+		}
+	}
+	if len(desc.FirstReading) == 0 {
+		t.Error("no first reading guidance")
+	}
+}
+
+func TestSensorTroubleshootingCoversCausesAndLeafLabConfirmation(t *testing.T) {
+	for _, symptom := range []string{"sensor not detected", "sensor not reading"} {
+		entry, err := TroubleshootBoard("elegoo_esp32", symptom)
+		if err != nil {
+			t.Fatalf("TroubleshootBoard(%q): %v", symptom, err)
+		}
+		text := strings.ToLower(entry.Cause + " " + entry.NextStep)
+		for _, want := range []string{"channel", "address", "sda", "scl", "pull-up", "power cycle", "leaflab", "overview"} {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s guidance missing %q", symptom, want)
+			}
 		}
 	}
 }
@@ -507,6 +575,7 @@ func TestValidateNamesBoardTypeAndEachMissingPart(t *testing.T) {
 		{"button and LED behaviour", func(d *Description) { d.ButtonLED = nil }},
 		{"flashing", func(d *Description) { d.Flashing = nil }},
 		{"provisioning", func(d *Description) { d.Provisioning = nil }},
+		{"first reading", func(d *Description) { d.FirstReading = nil }},
 		{"troubleshooting", func(d *Description) { d.Troubleshooting = nil }},
 	}
 	for _, tc := range stripped {
@@ -570,6 +639,7 @@ func TestSecondDescriptionFromTestDataServesItsOwnWiring(t *testing.T) {
 	b.WriteString("button_led:\n  - title: Button\n    steps:\n      - do: Press the button\n        check: The light blinks\n")
 	b.WriteString("flashing:\n  - title: Flash\n    steps:\n      - do: Connect the board\n        check: The page shows the port\n")
 	b.WriteString("provisioning:\n  - title: Setup\n    steps:\n      - do: Open the page\n        check: The page shows a code\n")
+	b.WriteString("first_reading:\n  - title: Reading\n    steps:\n      - do: Open the board page\n        check: A value shows\n")
 	b.WriteString("troubleshooting:\n  - symptom: no light\n    cause: power is off\n    next_step: plug it in\n")
 	b.WriteString("wiring:\n")
 	for i, part := range RequiredWiringParts() {
