@@ -316,6 +316,11 @@ and whose target still owns the board. A support grant is view-only, requested
 only by the web UI's own login client (`GRPC_WEB_CLIENT_ID`) through the
 `x-leaflab-support-access` metadata, reports its access id, and yields only
 what the target currently owns within the target's current ownership window.
+A support grant discloses the same broad classes as ownership (board and owner
+names, sensors, readings, locations, configuration, wiring, changes and
+firmware) but never enrolment codes or owner contact, and it never includes
+content shared with the target. A support view request answers for the target
+only, never mixed with the admin's own boards.
 A friend grant is view-only on the board and its sensors, discloses only the board name, owner
 display name, sensor names/types/units and readings, and uses the owner's
 history window (`full_history` respected, earlier-retired sensors hidden).
