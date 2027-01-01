@@ -66,6 +66,10 @@ func TestModelLicences_PageShowsEveryComponent(t *testing.T) {
 	require.NotEmpty(t, engine.ID)
 	assert.Contains(t, body, engine.Version)
 	assert.Contains(t, body, engine.SHA256)
+	assert.Contains(t, body, engine.SHA256Subject, "page must say which artefact the engine sha256 hashes")
+	assert.Contains(t, body, "served openscad.wasm sha256 "+engine.ServedWASMSHA256)
+	assert.Contains(t, body, ">best-known<", "page must label the unpinned library versions best-known")
+	assert.NotContains(t, body, "openscad-source.tar.gz", "page must not claim the retired source tarball")
 
 	assert.NotContains(t, body, "javascript:")
 	for _, inline := range []*regexp.Regexp{
