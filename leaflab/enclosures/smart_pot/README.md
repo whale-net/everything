@@ -57,14 +57,30 @@ All values are millimetres and live at the top of the relevant file.
 
 | Feature | Default |
 | --- | --- |
-| Liner footprint | 90 bottom → 120 top, 100 tall (conical nursery pot) |
+| Liner footprint | 90 bottom → 120 top, 100 tall (conical nursery pot); customizable 75–95 bottom, 105–145 top, 80–130 tall |
 | Shell | Round conical cavity, 1.5 radial clearance, 12-flute wavy outer extrusion, 3 mm lobe depth, 2.4 minimum wall |
 | Bottom drain + liner standoffs | Ø34 drain, four Ø9 × 6 standoffs on a Ø64 ring |
 | Dished underside | 4 mm raised center so the base never sits flat in runoff; prints upright without supports |
 | Optional feet | Four Ø8 × 2.6 sockets in the dished base for the printable feet |
 | Mux bay | 34 × 38 × 20 inside, for a 21.4 × 31.5 TCA9548A (HW-617) on 4 mm bosses |
-| Mount rails | Dovetail 20 × 4 mm, 14 tall, at angles 0° and 180°, 82–96 above the base |
+| Mount rails | Dovetail 20 × 4 mm, 14 tall, at angles 0° and 180°, bottom fixed 18 mm below the rim (82–96 above the base at the default height) |
 | Sensor clip | 54 wide × 22 tall × 30 deep, clips over either rail |
+
+## Customizing the liner size
+
+Three parameters in `mount.scad` size the liner space, offered on both the pot
+and the clip (both read the same values, so the clip stays fitted):
+
+| Variable | Default | Range | Meaning |
+| --- | --- | --- | --- |
+| `liner_base_d` | 90 | 75–95 | Outside diameter at the liner base |
+| `liner_top_d` | 120 | 105–145 | Outside diameter at the liner rim |
+| `liner_h` | 100 | 80–130 | Outside height of the liner |
+
+Measure the liner's outside bottom and top diameter and its outside height,
+then render both parts with the same values, e.g.
+`openscad -D liner_base_d=80 -D liner_top_d=110 -D liner_h=90 smart_pot.scad`.
+The rail height and mux bay follow the rim automatically.
 
 ## Print and assemble
 
@@ -73,7 +89,7 @@ bazel build //leaflab/enclosures/smart_pot:all
 ```
 
 Or open the `.scad` files directly in OpenSCAD, render (F6), and export. Print
-the pot and clip upright with PETG or PLA, three walls, 0.2 mm layers. Nothing
+the pot and clip upright with PLA or PETG, three walls, 0.2 mm layers. Nothing
 needs supports. If you want extra height off wet surfaces, print the four pegs
 in `feet.scad` and glue them into the underside sockets.
 

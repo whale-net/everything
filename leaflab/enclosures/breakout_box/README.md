@@ -51,7 +51,7 @@ bazel build //leaflab/enclosures/breakout_box:all
 
 Or open the `.scad` files directly and export each STL. Print the boxes
 bottom-down and the lids with the plug pointing up (the lid files are oriented
-that way). Three walls, 0.2 mm layers, no supports.
+that way). Print in PLA or PETG, three walls, 0.2 mm layers, no supports.
 
 1. Screw the TCA9548A onto the four bosses in the mux box (M3 self-tapping into
    the 2.8 mm pilots). Feed the main bus through the Ø6 end and the four

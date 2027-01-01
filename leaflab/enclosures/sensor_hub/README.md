@@ -80,9 +80,9 @@ bazel build //leaflab/enclosures/sensor_hub:all
 ```
 
 Or open the `.scad` files directly and export each STL. Print the body
-bottom-down and the lids plug-up (the lid files are oriented that way). Three
-walls, 0.2 mm layers, no supports: the wire slots are open at the top, so
-there is nothing to bridge.
+bottom-down and the lids plug-up (the lid files are oriented that way). Print in
+PLA or PETG, three walls, 0.2 mm layers, no supports: the wire slots are open at
+the top, so there is nothing to bridge.
 
 1. Screw the mux into the bay, feed the main bus through the Ø6 hole, and lay
    the two channel leads into the slots on their way to the pods.
