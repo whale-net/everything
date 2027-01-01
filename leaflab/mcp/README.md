@@ -31,7 +31,7 @@ Delegated grant consent itself runs in `leaflab-ui` via `libs/go/grpcauth/grantf
 
 ## whagent-net Claim Callers
 
-A bearer issued by whagent-net (a short-lived Claim JWT) is verified against `LEAFLAB_MCP_WHAGENT_JWKS_URL`, `LEAFLAB_MCP_WHAGENT_ISSUER` and `LEAFLAB_MCP_WHAGENT_AUDIENCE` (see [`ENV.md`](ENV.md)), then forwarded to `leaflab-api` as the credential — no grant exchange, no separate consent. Such a caller is restricted to `claimToolAllowlist` (currently the read-only location, sensor, reading, board, chip-type, sensor-change and wiring-history tools): tools outside it are omitted from `tools/list` and refused on `tools/call` with a message to use LeafLab's pages. Change tools and enrolment or re-pair code tools are never offered. When the three variables are unset, every claim is refused. Every claim auth failure and refused claim tool call logs and traces only its cause, never the token, tool arguments or message text.
+A bearer issued by whagent-net (a short-lived Claim JWT) is verified against `LEAFLAB_MCP_WHAGENT_JWKS_URL`, `LEAFLAB_MCP_WHAGENT_ISSUER` and `LEAFLAB_MCP_WHAGENT_AUDIENCE` (see [`ENV.md`](ENV.md)), then forwarded to `leaflab-api` as the credential — no grant exchange, no separate consent. Such a caller is restricted to `claimToolAllowlist` (currently the read-only location, sensor, reading, board, chip-type, sensor-change, wiring-history and board-help tools): tools outside it are omitted from `tools/list` and refused on `tools/call` with a message to use LeafLab's pages. Change tools and enrolment or re-pair code tools are never offered. When the three variables are unset, every claim is refused. Every claim auth failure and refused claim tool call logs and traces only its cause, never the token, tool arguments or message text.
 
 ## Read-Only Tools
 
@@ -67,6 +67,16 @@ These call `leaflab-api` with the agent's own credential, so they see only what 
 | `get_enrolment_code_status` | Whether a code you issued is unused, expired, locked out or used, and by which board. |
 
 I2C addresses are given as numbers, with a hex form alongside in results.
+
+### Board help
+
+These read LeafLab's built-in board knowledge and call no user data.
+
+| Tool | Returns |
+| --- | --- |
+| `list_board_types` | Supported board types and their names. |
+| `get_board_description` | One board's identifying features, pins, button/LED behaviour, modes, flashing, provisioning, wiring and troubleshooting, optionally one section. An unsupported type is reported as unsupported. |
+| `troubleshoot_board` | The cause and next step for a symptom on one board type. |
 
 ## Change Access
 

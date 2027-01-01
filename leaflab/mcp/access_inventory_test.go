@@ -35,6 +35,8 @@ const (
 	accessInventoryRead accessInventoryKind = iota
 	// accessInventoryShared reads the chip catalog, which every caller sees.
 	accessInventoryShared
+	// accessInventoryLocal reads LeafLab's built-in board knowledge and calls no API.
+	accessInventoryLocal
 	// accessInventoryWrite forwards the raw credential and needs change access.
 	accessInventoryWrite
 )
@@ -61,6 +63,9 @@ var toolAccessRules = map[string]toolAccessRule{
 	"get_sensor_wiring_history": {kind: accessInventoryRead, target: "unchanged, own boards, history window"},
 	"get_enrolment_code_status": {kind: accessInventoryRead, target: "issuer, board only while owned"},
 	"list_chip_types":           {kind: accessInventoryShared, target: "unchanged, shared catalog"},
+	"list_board_types":          {kind: accessInventoryLocal, target: "built-in board knowledge, no user data"},
+	"get_board_description":     {kind: accessInventoryLocal, target: "built-in board knowledge, no user data"},
+	"troubleshoot_board":        {kind: accessInventoryLocal, target: "built-in board knowledge, no user data"},
 
 	"push_device_config":    {kind: accessInventoryWrite, target: "board owner, incl. CRED"},
 	"add_sensor_chip":       {kind: accessInventoryWrite, target: "board owner, incl. CRED"},
@@ -127,6 +132,9 @@ func accessInventoryFixtures() map[string]accessInventoryFixture {
 	for _, tc := range readingToolsOwnerCases() {
 		fixtures[tc.tool] = accessInventoryFixture{args: tc.args}
 	}
+	fixtures["list_board_types"] = accessInventoryFixture{args: `{}`}
+	fixtures["get_board_description"] = accessInventoryFixture{args: `{"board_type":"elegoo_esp32"}`}
+	fixtures["troubleshoot_board"] = accessInventoryFixture{args: `{"board_type":"elegoo_esp32","symptom":"no network"}`}
 	return fixtures
 }
 
@@ -267,6 +275,14 @@ func TestAccessInventory_TwoOwnerMatrix(t *testing.T) {
 					assert.True(t, res.IsError, text)
 					assert.Equal(t, noChangeAccessMsg, text)
 					assert.Empty(t, conn.calls, "a refused write must not reach leaflab-api")
+					return
+				}
+				if rule.kind == accessInventoryLocal {
+					require.False(t, res.IsError, text)
+					assert.Empty(t, conn.calls, "built-in board knowledge must not reach leaflab-api")
+					for _, marker := range accessInventoryAliceNames {
+						assert.NotContains(t, text, marker, "another owner's data leaked")
+					}
 					return
 				}
 				require.NotEmpty(t, conn.calls)

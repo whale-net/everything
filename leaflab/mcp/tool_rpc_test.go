@@ -324,7 +324,10 @@ func TestTools_CallTheirRPCWithCredential(t *testing.T) {
 	}
 	got := map[string]string{}
 	for _, tool := range listed.Tools {
-		if slices.Contains([]string{"find_locations", "find_sensors", "reading_summary", "reading_series"}, tool.Name) {
+		if slices.Contains([]string{
+			"find_locations", "find_sensors", "reading_summary", "reading_series",
+			"list_board_types", "get_board_description", "troubleshoot_board",
+		}, tool.Name) {
 			continue
 		}
 		got[tool.Name] = ""

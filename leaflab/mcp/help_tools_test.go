@@ -1,0 +1,341 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"regexp"
+	"strings"
+	"testing"
+	"testing/fstest"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/whale-net/everything/leaflab/boards"
+)
+
+var helpToolNames = []string{"list_board_types", "get_board_description", "troubleshoot_board"}
+
+func newHelpToolsSession(t *testing.T, catalog *boards.Catalog) *mcp.ClientSession {
+	t.Helper()
+	ctx := context.Background()
+	srv := mcp.NewServer(Implementation, nil)
+	registerHelpToolsWithCatalog(srv, catalog)
+
+	clientTransport, serverTransport := mcp.NewInMemoryTransports()
+	serverSession, err := srv.Connect(ctx, serverTransport, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = serverSession.Close() })
+
+	client := mcp.NewClient(&mcp.Implementation{Name: "help-tools-test", Version: "0.1.0"}, nil)
+	session, err := client.Connect(ctx, clientTransport, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = session.Close() })
+	return session
+}
+
+func helpToolsCall(t *testing.T, session *mcp.ClientSession, name, args string) (*mcp.CallToolResult, string) {
+	t.Helper()
+	res, err := session.CallTool(context.Background(), &mcp.CallToolParams{
+		Name:      name,
+		Arguments: json.RawMessage(args),
+	})
+	require.NoError(t, err)
+	var text strings.Builder
+	for _, c := range res.Content {
+		if tc, ok := c.(*mcp.TextContent); ok {
+			text.WriteString(tc.Text)
+		}
+	}
+	return res, text.String()
+}
+
+func helpToolsDecode[T any](t *testing.T, res *mcp.CallToolResult) T {
+	t.Helper()
+	var out T
+	raw, err := json.Marshal(res.StructuredContent)
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal(raw, &out))
+	return out
+}
+
+func helpToolsListedTypes(t *testing.T, session *mcp.ClientSession) []BoardTypeSummary {
+	t.Helper()
+	res, text := helpToolsCall(t, session, "list_board_types", `{}`)
+	require.False(t, res.IsError, text)
+	out := helpToolsDecode[ListBoardTypesOutput](t, res)
+	require.NotEmpty(t, out.BoardTypes)
+	return out.BoardTypes
+}
+
+func TestHelpTools_ListBoardTypesAndFullDescriptionsCoverEverySection(t *testing.T) {
+	session := newHelpToolsSession(t, nil)
+	listed := helpToolsListedTypes(t, session)
+	require.Equal(t, []BoardTypeSummary{{BoardType: "elegoo_esp32", Name: "Elegoo ESP32"}}, listed)
+
+	for _, boardType := range listed {
+		res, text := helpToolsCall(t, session, "get_board_description",
+			`{"board_type":"`+boardType.BoardType+`"}`)
+		require.False(t, res.IsError, text)
+		out := helpToolsDecode[GetBoardDescriptionOutput](t, res)
+
+		assert.Equal(t, boardType.BoardType, out.BoardType)
+		assert.Equal(t, boardType.Name, out.Name)
+		assert.NotEmpty(t, out.IdentifyingFeatures, "identifying features")
+		assert.NotEmpty(t, out.Pins, "pins")
+		assert.NotEmpty(t, out.ButtonLED, "button/LED behaviour")
+		assert.NotEmpty(t, out.Modes, "modes")
+		assert.NotEmpty(t, out.Flashing, "flashing")
+		assert.NotEmpty(t, out.Provisioning, "provisioning")
+		assert.NotEmpty(t, out.Troubleshooting, "troubleshooting")
+		if len(out.Wiring) == 0 {
+			assert.Equal(t, boards.NoWiringAnswer, out.WiringAnswer, "no-wiring answer")
+			assert.Contains(t, strings.ToLower(out.WiringAnswer), "no wiring")
+		}
+		assert.NotEmpty(t, out.MuxPlanningAnswer, "multiplexer planning answer")
+	}
+}
+
+func TestHelpTools_SectionFilterAndWiringAnswers(t *testing.T) {
+	session := newHelpToolsSession(t, nil)
+
+	for _, boardType := range helpToolsListedTypes(t, session) {
+		res, text := helpToolsCall(t, session, "get_board_description",
+			`{"board_type":"`+boardType.BoardType+`","section":"wiring"}`)
+		require.False(t, res.IsError, text)
+		out := helpToolsDecode[GetBoardDescriptionOutput](t, res)
+
+		assert.Empty(t, out.IdentifyingFeatures)
+		assert.Empty(t, out.Pins)
+		assert.Empty(t, out.ButtonLED)
+		assert.Empty(t, out.Modes)
+		assert.Empty(t, out.Flashing)
+		assert.Empty(t, out.Provisioning)
+		assert.Empty(t, out.Troubleshooting)
+		if len(out.Wiring) == 0 {
+			assert.Equal(t, boards.NoWiringAnswer, out.WiringAnswer)
+			assert.Contains(t, strings.ToLower(text), "no wiring")
+		}
+		assert.NotContains(t, strings.ToLower(text), "gpio", "wiring section must not assign pins")
+		assert.NotEmpty(t, out.MuxPlanningAnswer)
+		assert.Contains(t, strings.ToLower(out.MuxPlanningAnswer), "not yet offered")
+		assert.NotContains(t, strings.ToLower(out.MuxPlanningAnswer), "layout:")
+		assert.NotContains(t, strings.ToLower(out.MuxPlanningAnswer), "channel")
+
+		// Section names accept the tool's own spelling variants.
+		aliasRes, aliasText := helpToolsCall(t, session, "get_board_description",
+			`{"board_type":"`+boardType.BoardType+`","section":"Button LED"}`)
+		require.False(t, aliasRes.IsError, aliasText)
+		aliasOut := helpToolsDecode[GetBoardDescriptionOutput](t, aliasRes)
+		assert.NotEmpty(t, aliasOut.ButtonLED)
+		assert.Empty(t, aliasOut.Pins)
+	}
+}
+
+func TestHelpTools_UnsupportedBoardTypeAndNoDefaultBoardType(t *testing.T) {
+	session := newHelpToolsSession(t, nil)
+
+	for _, tool := range []string{"get_board_description", "troubleshoot_board"} {
+		args := `{"board_type":"some_other_board"`
+		if tool == "troubleshoot_board" {
+			args += `,"symptom":"no network"`
+		}
+		args += `}`
+		res, text := helpToolsCall(t, session, tool, args)
+		require.True(t, res.IsError, "%s must reject an unsupported type", tool)
+		assert.Contains(t, strings.ToLower(text), "unsupported board type")
+		assert.NotContains(t, strings.ToLower(text), "elegoo")
+		assert.NotContains(t, strings.ToLower(text), "gpio")
+
+		emptyArgs := `{"board_type":""`
+		if tool == "troubleshoot_board" {
+			emptyArgs += `,"symptom":"no network"`
+		}
+		emptyArgs += `}`
+		emptyRes, emptyText := helpToolsCall(t, session, tool, emptyArgs)
+		require.True(t, emptyRes.IsError, "%s must not default a missing board type", tool)
+		assert.Contains(t, strings.ToLower(emptyText), "board_type is required")
+		assert.NotContains(t, strings.ToLower(emptyText), "elegoo")
+
+		omittedArgs := `{}`
+		if tool == "troubleshoot_board" {
+			omittedArgs = `{"symptom":"no network"}`
+		}
+		omittedRes, omittedText := helpToolsCall(t, session, tool, omittedArgs)
+		require.True(t, omittedRes.IsError, "%s must not default an omitted board type", tool)
+		assert.NotContains(t, strings.ToLower(omittedText), "elegoo")
+	}
+
+	res, text := helpToolsCall(t, session, "get_board_description", `{"board_type":"elegoo_esp32","section":"unknown_section"}`)
+	require.True(t, res.IsError)
+	assert.Contains(t, strings.ToLower(text), "unknown section")
+
+	res, text = helpToolsCall(t, session, "troubleshoot_board", `{"board_type":"elegoo_esp32"}`)
+	require.True(t, res.IsError)
+	assert.Contains(t, strings.ToLower(text), "symptom")
+
+	res, text = helpToolsCall(t, session, "troubleshoot_board", `{"board_type":"elegoo_esp32","symptom":""}`)
+	require.True(t, res.IsError)
+	assert.Contains(t, strings.ToLower(text), "symptom is required")
+
+	res, text = helpToolsCall(t, session, "troubleshoot_board", `{"board_type":"elegoo_esp32","symptom":"totally unknown symptom"}`)
+	require.True(t, res.IsError)
+	assert.Contains(t, strings.ToLower(text), "no troubleshooting entry")
+}
+
+func TestHelpTools_EveryDescriptionHasPlainCheckedStepsAndToolSafety(t *testing.T) {
+	session := newHelpToolsSession(t, nil)
+
+	for _, boardType := range helpToolsListedTypes(t, session) {
+		res, text := helpToolsCall(t, session, "get_board_description",
+			`{"board_type":"`+boardType.BoardType+`"}`)
+		require.False(t, res.IsError, text)
+		out := helpToolsDecode[GetBoardDescriptionOutput](t, res)
+
+		for _, entries := range [][]boards.Entry{out.ButtonLED, out.Modes, out.Flashing, out.Provisioning} {
+			for _, entry := range entries {
+				assert.NotEmpty(t, strings.TrimSpace(entry.Title))
+				require.NotEmpty(t, entry.Steps, "entry %q has no checked steps", entry.Title)
+				for _, step := range entry.Steps {
+					assert.NotEmpty(t, strings.TrimSpace(step.Do), "entry %q step has no instruction", entry.Title)
+					assert.NotEmpty(t, strings.TrimSpace(step.Check), "entry %q step has no check", entry.Title)
+				}
+			}
+		}
+		for _, ts := range out.Troubleshooting {
+			assert.NotEmpty(t, strings.TrimSpace(ts.Symptom))
+			assert.NotEmpty(t, strings.TrimSpace(ts.Cause))
+			assert.NotEmpty(t, strings.TrimSpace(ts.NextStep))
+
+			tr, trText := helpToolsCall(t, session, "troubleshoot_board",
+				`{"board_type":"`+boardType.BoardType+`","symptom":`+mustJSON(t, ts.Symptom)+`}`)
+			require.False(t, tr.IsError, trText)
+			trOut := helpToolsDecode[TroubleshootBoardOutput](t, tr)
+			assert.Equal(t, ts.Symptom, trOut.Symptom)
+			assert.Equal(t, ts.Cause, trOut.Cause)
+			assert.Equal(t, ts.NextStep, trOut.NextStep)
+		}
+	}
+
+	listed, err := session.ListTools(context.Background(), &mcp.ListToolsParams{})
+	require.NoError(t, err)
+	byName := map[string]*mcp.Tool{}
+	for _, tool := range listed.Tools {
+		byName[tool.Name] = tool
+	}
+	for _, name := range helpToolNames {
+		tool, ok := byName[name]
+		require.True(t, ok, "help tool %s must be listed", name)
+		assert.Contains(t, strings.ToLower(tool.Description), "one step and its check before the next",
+			"tool %s description must tell the caller to give one checked step at a time", name)
+	}
+}
+
+// TestHelpTools_ReturnedContentMentionsNoRepoBuildDevToolOrDatabase sweeps every
+// type, section, symptom, alias and error the three help tools can return.
+func TestHelpTools_ReturnedContentMentionsNoRepoBuildDevToolOrDatabase(t *testing.T) {
+	session := newHelpToolsSession(t, nil)
+	var all []string
+
+	collect := func(res *mcp.CallToolResult) {
+		for _, c := range res.Content {
+			if tc, ok := c.(*mcp.TextContent); ok {
+				all = append(all, tc.Text)
+			}
+		}
+		if res.StructuredContent != nil {
+			raw, err := json.Marshal(res.StructuredContent)
+			require.NoError(t, err)
+			all = append(all, string(raw))
+		}
+	}
+
+	listRes, listText := helpToolsCall(t, session, "list_board_types", `{}`)
+	require.False(t, listRes.IsError, listText)
+	collect(listRes)
+	types := helpToolsListedTypes(t, session)
+
+	for _, boardType := range types {
+		bt := boardType.BoardType
+		fullRes, fullText := helpToolsCall(t, session, "get_board_description", `{"board_type":"`+bt+`"}`)
+		require.False(t, fullRes.IsError, fullText)
+		collect(fullRes)
+		full := helpToolsDecode[GetBoardDescriptionOutput](t, fullRes)
+
+		for _, section := range helpSections {
+			res, text := helpToolsCall(t, session, "get_board_description",
+				`{"board_type":"`+bt+`","section":"`+section+`"}`)
+			require.False(t, res.IsError, text)
+			collect(res)
+		}
+
+		for _, ts := range full.Troubleshooting {
+			for _, symptom := range append([]string{ts.Symptom}, ts.Aliases...) {
+				res, text := helpToolsCall(t, session, "troubleshoot_board",
+					`{"board_type":"`+bt+`","symptom":`+mustJSON(t, symptom)+`}`)
+				require.False(t, res.IsError, text)
+				collect(res)
+			}
+		}
+
+		for _, args := range []string{
+			`{}`,
+			`{"board_type":""}`,
+			`{"board_type":"` + bt + `","section":"bogus_section"}`,
+			`{"board_type":"unsupported_board"}`,
+		} {
+			res, _ := helpToolsCall(t, session, "get_board_description", args)
+			collect(res)
+		}
+		for _, args := range []string{
+			`{}`,
+			`{"board_type":"` + bt + `"}`,
+			`{"board_type":"` + bt + `","symptom":"bogus symptom"}`,
+			`{"board_type":"unsupported_board","symptom":"no network"}`,
+		} {
+			res, _ := helpToolsCall(t, session, "troubleshoot_board", args)
+			collect(res)
+		}
+	}
+	require.NotEmpty(t, all)
+
+	banned := regexp.MustCompile(`(?i)(` +
+		`[a-z0-9_./-]+\.(go|yaml|yml|md|ts|tsx|json|bazel|py|sql|proto|sh)\b` +
+		`|//|github\.com|/home/|readme|makefile|repository|\brepo\b` +
+		`|\b(bazel|go build|go test|npm|pnpm|cargo|docker|kubectl|esptool|idf\.py|arduino|platformio|curl|wget|git|bash|shell|terminal|command[- ]line|ssh|vscode|vs code|serial monitor|psql|postgres|database|sql|sudo|script|cli|python|node)\b` +
+		`)`)
+	for _, text := range all {
+		if m := banned.FindString(text); m != "" {
+			t.Errorf("help tool content mentions developer-only reference %q: %q", m, text)
+		}
+	}
+}
+
+func TestHelpTools_AddingDescriptionFileListsItWithoutToolCodeChange(t *testing.T) {
+	catalog, err := boards.Load(fstest.MapFS{
+		"elegoo_esp32.yaml": &fstest.MapFile{Data: []byte("type: elegoo_esp32\nname: Elegoo ESP32\n")},
+		"second_board.yaml": &fstest.MapFile{Data: []byte("type: second_board\nname: Second Board\nidentifying_features:\n  - A blue board\n")},
+	})
+	require.NoError(t, err)
+	session := newHelpToolsSession(t, catalog)
+
+	listed := helpToolsListedTypes(t, session)
+	assert.Equal(t, []BoardTypeSummary{
+		{BoardType: "elegoo_esp32", Name: "Elegoo ESP32"},
+		{BoardType: "second_board", Name: "Second Board"},
+	}, listed)
+
+	res, text := helpToolsCall(t, session, "get_board_description", `{"board_type":"second_board"}`)
+	require.False(t, res.IsError, text)
+	out := helpToolsDecode[GetBoardDescriptionOutput](t, res)
+	assert.Equal(t, "Second Board", out.Name)
+	assert.Equal(t, []string{"A blue board"}, out.IdentifyingFeatures)
+}
+
+func mustJSON(t *testing.T, v any) string {
+	t.Helper()
+	raw, err := json.Marshal(v)
+	require.NoError(t, err)
+	return string(raw)
+}
