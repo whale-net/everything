@@ -61,20 +61,26 @@ func hiddenSensorPage(t *testing.T, api leaflabapipb.LeafLabAPIClient, query str
 	return rec.Body.String()
 }
 
-// A waiting or rejected change shows while the sensor it names is hidden.
-func TestBoardOverviewHandler_ChangeShowsWhileItsSensorIsHidden(t *testing.T) {
+// Overview holds no change list or wiring history; the sensor changes tab does,
+// and a waiting or rejected change shows there while its sensor is hidden.
+func TestBoardOverviewHandler_ChangeShowsOnlyOnSensorChangesTab(t *testing.T) {
 	for label, status := range map[string]leaflabapipb.SensorChangeStatus{
 		"Waiting for the board": leaflabapipb.SensorChangeStatus_SENSOR_CHANGE_STATUS_WAITING,
 		"Rejected":              leaflabapipb.SensorChangeStatus_SENSOR_CHANGE_STATUS_REJECTED,
 	} {
 		t.Run(label, func(t *testing.T) {
-			body := hiddenSensorPage(t, newHiddenSensorFake(status), "")
+			fake := newHiddenSensorFake(status)
 
-			assert.Contains(t, body, listedCanopy)
-			assert.NotContains(t, body, hiddenRootRow)
-			assert.Contains(t, body, "1 sensor hidden")
-			assert.Contains(t, body, label)
-			assert.Contains(t, body, "root-temp")
+			overview := hiddenSensorPage(t, fake, "")
+			assert.Contains(t, overview, listedCanopy)
+			assert.NotContains(t, overview, hiddenRootRow)
+			assert.Contains(t, overview, "1 sensor hidden")
+			assert.NotContains(t, overview, label)
+			assert.NotContains(t, overview, "Wiring history")
+
+			changes := hiddenSensorPage(t, fake, "tab=sensor-history")
+			assert.Contains(t, changes, label)
+			assert.Contains(t, changes, "root-temp")
 		})
 	}
 }

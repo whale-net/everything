@@ -36,10 +36,13 @@ templ boardLiveRegion(page BoardPageData) {
 
 // BoardLive is the content of the live region for the page's tab.
 templ BoardLive(page BoardPageData) {
-	if page.Tab == TabEdit {
-		@boardEditLive(page)
-	} else {
-		@boardOverviewTab(page)
+	switch page.Tab {
+		case TabEdit:
+			@boardEditLive(page)
+		case TabSensorHistory:
+			@boardSensorHistoryLive(page)
+		default:
+			@boardOverviewTab(page)
 	}
 }
 

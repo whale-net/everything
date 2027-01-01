@@ -160,8 +160,8 @@ func withHiddenInputs(body string, form url.Values) url.Values {
 	return out
 }
 
-func TestBoardPage_NonOwnerSeesChangeStatusAndWiringHistory(t *testing.T) {
-	body := chipBoardPage(t, newChipPageFake(false), "")
+func TestBoardPage_SensorChangesTabShowsChangesAndWiringHistory(t *testing.T) {
+	body := chipBoardPage(t, newChipPageFake(true), "sensor-history")
 
 	for _, want := range []string{
 		`id="sensor-changes"`, "Add SHT3X: root-temp", "Rejected", "badge-error",
@@ -170,6 +170,39 @@ func TestBoardPage_NonOwnerSeesChangeStatusAndWiringHistory(t *testing.T) {
 		"0x45", "Direct", "from 2026-01-01 08:00 to 2026-02-01 08:00",
 	} {
 		assert.Contains(t, body, want)
+	}
+}
+
+// The sent confirmation links to the sensor changes tab that tracks it.
+func TestHandleAddChip_SentLinksToSensorChangesTab(t *testing.T) {
+	app := &App{api: &LeafLabClient{api: newChipPageFake(true)}}
+
+	body := postChipForm(t, app.handleAddChip, "board_id", "7", addChipValues())
+
+	assert.Contains(t, body, "Change sent to the board")
+	assert.Contains(t, body, `href="/boards/7?tab=sensor-history"`)
+	assert.Contains(t, body, "Track it on Sensor changes")
+}
+
+// A retired sensor is absent from Overview but its wiring is on the changes tab.
+func TestBoardPage_SensorChangesTabListsRetiredSensorWiring(t *testing.T) {
+	fake := newChipPageFake(true)
+	fake.boardDetailResp.Sensors[0].State = leaflabapipb.SensorState_SENSOR_STATE_RETIRED
+	fake.boardDetailResp.Sensors[0].ReportingState = leaflabapipb.ReportingState_REPORTING_STATE_STALE
+
+	assert.NotContains(t, chipBoardPage(t, fake, ""), "Wiring history")
+
+	changes := chipBoardPage(t, fake, "sensor-history")
+	assert.Contains(t, changes, "canopy-temp")
+	assert.Contains(t, changes, "Wiring history")
+	assert.Contains(t, changes, "Mux 0x70 channel 3")
+}
+
+func TestBoardPage_NonOwnerSensorChangesFallsBackToOverview(t *testing.T) {
+	body := chipBoardPage(t, newChipPageFake(false), "sensor-history")
+
+	for _, unwanted := range []string{`id="sensor-changes"`, "Rejected", "Wiring history", "no device answered at 0x45"} {
+		assert.NotContains(t, body, unwanted)
 	}
 }
 
