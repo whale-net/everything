@@ -179,6 +179,7 @@ go_test(
         "handlers_settings_test.go",
         "handlers_setup_help_test.go",
         "handlers_sharing_test.go",
+        "handlers_support_trail_test.go",
         "handlers_setup_proposals_test.go",
         "access_inventory_test.go",
         "handlers_timeline_test.go",

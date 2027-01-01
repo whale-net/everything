@@ -69,6 +69,7 @@ var uiExcludedRPCs = map[string]string{
 	"DeclineSetupChange":   "user declining setup agent proposals",
 	"ShareBoard":           "web sign-in only share management (refused to credentials)",
 	"EndBoardShare":        "web sign-in only share management (refused to credentials)",
+	"MarkSupportTrailOpened": "web sign-in only support trail visit mark (refused to credentials)",
 }
 
 // uiPageRoutes are registered without a method and change no configuration.

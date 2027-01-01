@@ -160,6 +160,7 @@ go_test(
         "setup_proposals_test.go",
         "sharing_test.go",
         "support_access_test.go",
+        "support_trail_test.go",
         "ui_parity_test.go",
         "units_test.go",
         "user_settings_test.go",
