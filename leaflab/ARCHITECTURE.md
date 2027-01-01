@@ -309,9 +309,19 @@ One access rule (`Repository.Access`, `leaflab/api/access.go`) answers per
 the access level, which field classes may be disclosed, the earliest readable
 date, any reading limit by location and time, and which grant allowed it (kind
 plus grant row id). Its grant kinds are an extensible set held in that rule
-alone: `owner` comes from the open `board_owner_history` row and `friend` from
-an open `board_share` row whose ownership period is still open. A friend grant
-is view-only on the board and its sensors, discloses only the board name, owner
+alone: `owner` comes from the open `board_owner_history` row, `friend` from
+an open `board_share` row whose ownership period is still open, and `support`
+from an active `support_access` row whose requesting admin is still an admin
+and whose target still owns the board. A support grant is view-only, requested
+only by the web UI's own login client (`GRPC_WEB_CLIENT_ID`) through the
+`x-leaflab-support-access` metadata, reports its access id, and yields only
+what the target currently owns within the target's current ownership window.
+A support grant discloses the same broad classes as ownership (board and owner
+names, sensors, readings, locations, configuration, wiring, changes and
+firmware) but never enrolment codes or owner contact, and it never includes
+content shared with the target. A support view request answers for the target
+only, never mixed with the admin's own boards.
+A friend grant is view-only on the board and its sensors, discloses only the board name, owner
 display name, sensor names/types/units and readings, and uses the owner's
 history window (`full_history` respected, earlier-retired sensors hidden).
 Regions, configuration, wiring, sensor changes, firmware, enrolment state and
@@ -402,8 +412,10 @@ insert.
 
 **Access registries and the two-owner test.** Every LeafLabAPI method has one
 entry in `apiAccessRules` (`leaflab/api/access_inventory_test.go`), grouped as
-current, history, board-write or ownership-write; `TestAccessInventory_EveryMethodDeclared`
-fails when a registered method has no rule or a rule names no method. The
+current, history, board-write or ownership-write, and declaring what an
+honoured support-access request does on it (served, refused or unaffected);
+`TestAccessInventory_EveryMethodDeclared` fails when a registered method has
+no rule, a rule names no method, or its support-access column is missing. The
 two-owner suite (`leaflab/api/two_owner_*_integration_test.go`, fixture in
 `two_owner_fixture_integration_test.go`) runs one case per method in
 `twoOwnerCases` on a real database and the real interceptor chain, with two

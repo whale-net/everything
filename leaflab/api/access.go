@@ -4,9 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/whale-net/everything/libs/go/grpcauth"
+	"google.golang.org/grpc/metadata"
 )
 
 // GrantKind names the kind of grant that allowed access. New grant kinds are
@@ -14,13 +18,15 @@ import (
 type GrantKind string
 
 const (
-	GrantOwner  GrantKind = "owner"
-	GrantFriend GrantKind = "friend"
+	GrantOwner   GrantKind = "owner"
+	GrantFriend  GrantKind = "friend"
+	GrantSupport GrantKind = "support"
 )
 
 // GrantRef identifies the grant that allowed an access answer. ID is the
 // grant row's id: board_owner_history_id for an owner grant, board_share_id
-// for a share. It is zero where ownership has no grant row.
+// for a share, support_access_id for a support access. It is zero where
+// ownership has no grant row.
 type GrantRef struct {
 	Kind GrantKind
 	ID   int64
@@ -84,6 +90,23 @@ func friendFieldClasses() map[FieldClass]bool {
 	}
 }
 
+// supportFieldClasses is the disclosure set for a support (view-only) grant:
+// everything the target owns, except enrolment codes and owner contact.
+func supportFieldClasses() map[FieldClass]bool {
+	return map[FieldClass]bool{
+		FieldBoardName:  true,
+		FieldOwnerName:  true,
+		FieldSensorName: true,
+		FieldSensorType: true,
+		FieldReadings:   true,
+		FieldLocation:   true,
+		FieldConfig:     true,
+		FieldWiring:     true,
+		FieldChanges:    true,
+		FieldFirmware:   true,
+	}
+}
+
 // ReadingLimit narrows readings by location and time. Empty RegionIDs means
 // no location limit; a zero From and nil To mean no time limit.
 type ReadingLimit struct {
@@ -144,13 +167,121 @@ type regionGrant struct {
 
 // accessResolver holds the grants for one user so every thing is decided by
 // the same owner/field logic. Grant kinds are added here only: owner grants
-// come from board_owner_history and friend grants from open board_share rows
-// on a still-open ownership period.
+// come from board_owner_history, friend grants from open board_share rows on
+// a still-open ownership period, and support grants from an active
+// support_access row whose admin is the caller.
 type accessResolver struct {
 	userID  int64
 	boards  map[int64]boardGrant
 	friends map[int64]friendGrant
 	regions map[int64]regionGrant
+	// supportAccessID is non-zero while the resolver answers for a support
+	// access; boards and regions then hold the target's current ownership.
+	supportAccessID int64
+}
+
+// supportAccessForRequest resolves the x-leaflab-support-access metadata on
+// ctx to an active support access id and its target user id. It returns ok
+// false (ignoring the metadata) unless the caller is a human web UI sign-in,
+// is the access's admin, still holds the admin role, and the access has not
+// ended or expired.
+func (r *Repository) supportAccessForRequest(ctx context.Context, callerID int64) (accessID, targetID int64, ok bool, err error) {
+	md, hasMD := metadata.FromIncomingContext(ctx)
+	if !hasMD {
+		return 0, 0, false, nil
+	}
+	values := md.Get(SupportMetadataKey)
+	if len(values) == 0 {
+		return 0, 0, false, nil
+	}
+	accessID, parseErr := strconv.ParseInt(strings.TrimSpace(values[0]), 10, 64)
+	if parseErr != nil || accessID <= 0 {
+		return 0, 0, false, nil
+	}
+	claims, hasClaims := grpcauth.ClaimsFromContext(ctx)
+	if !hasClaims || !IsWebUISignIn(claims) {
+		return 0, 0, false, nil
+	}
+	if _, isClaim := claimCallerFromContext(ctx); isClaim {
+		return 0, 0, false, nil
+	}
+
+	err = r.db.QueryRow(ctx, `
+		SELECT sa.target_leaflab_user_id
+		FROM support_access sa
+		WHERE sa.support_access_id = $1
+		  AND sa.admin_leaflab_user_id = $2
+		  AND sa.expires_at > NOW()
+		  AND NOT EXISTS (
+		      SELECT 1 FROM support_access_end e
+		      WHERE e.support_access_id = sa.support_access_id
+		  )
+		  AND EXISTS (
+		      SELECT 1 FROM leaflab_user_role r
+		      WHERE r.leaflab_user_id = $2 AND r.role = $3 AND r.valid_to IS NULL
+		  )
+	`, accessID, callerID, adminRole).Scan(&targetID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, 0, false, nil
+	}
+	if err != nil {
+		return 0, 0, false, fmt.Errorf("resolve support access %d for caller %d: %w", accessID, callerID, err)
+	}
+	return accessID, targetID, true, nil
+}
+
+// loadOwnedBoardGrants fills res.boards with userID's open ownership rows.
+func (r *Repository) loadOwnedBoardGrants(ctx context.Context, res *accessResolver, userID int64) error {
+	rows, err := r.db.Query(ctx, `
+		SELECT boh.board_id, boh.board_owner_history_id, boh.valid_from, boh.full_history, b.device_id,
+		       COALESCE(NULLIF(u.display_name, ''), NULLIF(u.preferred_username, ''), '')
+		FROM board_owner_history boh
+		JOIN board b ON b.board_id = boh.board_id
+		JOIN leaflab_user u ON u.leaflab_user_id = boh.leaflab_user_id
+		WHERE boh.leaflab_user_id = $1 AND boh.valid_to IS NULL
+	`, userID)
+	if err != nil {
+		return fmt.Errorf("load board grants for user %d: %w", userID, err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var boardID int64
+		var g boardGrant
+		if err := rows.Scan(&boardID, &g.historyID, &g.from, &g.full, &g.deviceID, &g.ownerDisplayName); err != nil {
+			return fmt.Errorf("scan board grant for user %d: %w", userID, err)
+		}
+		res.boards[boardID] = g
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate board grants for user %d: %w", userID, err)
+	}
+	return nil
+}
+
+// loadOwnedRegionGrants fills res.regions with userID's owned regions.
+func (r *Repository) loadOwnedRegionGrants(ctx context.Context, res *accessResolver, userID int64) error {
+	rows, err := r.db.Query(ctx, `
+		SELECT rg.region_id, rg.name, rg.parent_region_id, COALESCE(u.display_name, '')
+		FROM region rg
+		JOIN leaflab_user u ON u.leaflab_user_id = rg.owner_leaflab_user_id
+		WHERE rg.owner_leaflab_user_id = $1
+	`, userID)
+	if err != nil {
+		return fmt.Errorf("load region grants for user %d: %w", userID, err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var regionID int64
+		var g regionGrant
+		if err := rows.Scan(&regionID, &g.name, &g.parentID, &g.ownerDisplayName); err != nil {
+			return fmt.Errorf("scan region grant for user %d: %w", userID, err)
+		}
+		res.regions[regionID] = g
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate region grants for user %d: %w", userID, err)
+	}
+	return nil
 }
 
 func (r *Repository) loadAccessResolver(ctx context.Context, userID int64) (*accessResolver, error) {
@@ -164,31 +295,26 @@ func (r *Repository) loadAccessResolver(ctx context.Context, userID int64) (*acc
 		return res, nil
 	}
 
-	rows, err := r.db.Query(ctx, `
-		SELECT boh.board_id, boh.board_owner_history_id, boh.valid_from, boh.full_history, b.device_id,
-		       COALESCE(NULLIF(u.display_name, ''), NULLIF(u.preferred_username, ''), '')
-		FROM board_owner_history boh
-		JOIN board b ON b.board_id = boh.board_id
-		JOIN leaflab_user u ON u.leaflab_user_id = boh.leaflab_user_id
-		WHERE boh.leaflab_user_id = $1 AND boh.valid_to IS NULL
-	`, userID)
+	supportID, targetID, support, err := r.supportAccessForRequest(ctx, userID)
 	if err != nil {
-		return nil, fmt.Errorf("load board grants for user %d: %w", userID, err)
+		return nil, err
 	}
-	for rows.Next() {
-		var boardID int64
-		var g boardGrant
-		if err := rows.Scan(&boardID, &g.historyID, &g.from, &g.full, &g.deviceID, &g.ownerDisplayName); err != nil {
-			rows.Close()
-			return nil, fmt.Errorf("scan board grant for user %d: %w", userID, err)
+	if support {
+		// A support view answers for the target only, never mixed with the
+		// admin's own or the target's shares.
+		res.supportAccessID = supportID
+		if err := r.loadOwnedBoardGrants(ctx, res, targetID); err != nil {
+			return nil, err
 		}
-		res.boards[boardID] = g
+		if err := r.loadOwnedRegionGrants(ctx, res, targetID); err != nil {
+			return nil, err
+		}
+		return res, nil
 	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return nil, fmt.Errorf("iterate board grants for user %d: %w", userID, err)
+
+	if err := r.loadOwnedBoardGrants(ctx, res, userID); err != nil {
+		return nil, err
 	}
-	rows.Close()
 
 	frows, err := r.db.Query(ctx, `
 		SELECT bs.board_share_id, bs.board_id, bs.board_owner_history_id, boh.valid_from,
@@ -222,34 +348,29 @@ func (r *Repository) loadAccessResolver(ctx context.Context, userID int64) (*acc
 	}
 	frows.Close()
 
-	rrows, err := r.db.Query(ctx, `
-		SELECT rg.region_id, rg.name, rg.parent_region_id, COALESCE(u.display_name, '')
-		FROM region rg
-		JOIN leaflab_user u ON u.leaflab_user_id = rg.owner_leaflab_user_id
-		WHERE rg.owner_leaflab_user_id = $1
-	`, userID)
-	if err != nil {
-		return nil, fmt.Errorf("load region grants for user %d: %w", userID, err)
+	if err := r.loadOwnedRegionGrants(ctx, res, userID); err != nil {
+		return nil, err
 	}
-	for rrows.Next() {
-		var regionID int64
-		var g regionGrant
-		if err := rrows.Scan(&regionID, &g.name, &g.parentID, &g.ownerDisplayName); err != nil {
-			rrows.Close()
-			return nil, fmt.Errorf("scan region grant for user %d: %w", userID, err)
-		}
-		res.regions[regionID] = g
-	}
-	if err := rrows.Err(); err != nil {
-		rrows.Close()
-		return nil, fmt.Errorf("iterate region grants for user %d: %w", userID, err)
-	}
-	rrows.Close()
 	return res, nil
 }
 
 func (a *accessResolver) boardAnswer(thing Thing) AccessAnswer {
 	ans := AccessAnswer{UserID: a.userID, Thing: thing, Level: AccessNone}
+	if a.supportAccessID != 0 {
+		g, ok := a.boards[thing.ID]
+		if !ok {
+			return ans
+		}
+		ans.MaySee = true
+		ans.MayChange = false
+		ans.Level = AccessView
+		ans.Disclose = supportFieldClasses()
+		ans.Grant = &GrantRef{Kind: GrantSupport, ID: a.supportAccessID}
+		ans.OwnerDisplayName = g.ownerDisplayName
+		ans.Earliest = g.from
+		ans.ReadingLimit = &ReadingLimit{From: g.from}
+		return ans
+	}
 	if g, ok := a.boards[thing.ID]; ok {
 		ans.MaySee = true
 		ans.MayChange = true
@@ -283,6 +404,14 @@ func (a *accessResolver) boardAnswer(thing Thing) AccessAnswer {
 func (a *accessResolver) regionAnswer(thing Thing) AccessAnswer {
 	ans := AccessAnswer{UserID: a.userID, Thing: thing, Level: AccessNone}
 	if _, ok := a.regions[thing.ID]; !ok {
+		return ans
+	}
+	if a.supportAccessID != 0 {
+		ans.MaySee = true
+		ans.MayChange = false
+		ans.Level = AccessView
+		ans.Disclose = supportFieldClasses()
+		ans.Grant = &GrantRef{Kind: GrantSupport, ID: a.supportAccessID}
 		return ans
 	}
 	ans.MaySee = true
@@ -333,7 +462,8 @@ func (r *Repository) sensorAccess(ctx context.Context, res *accessResolver, thin
 }
 
 // Access is the one access rule deciding what userID may see and change on
-// thing. It resolves owner grants and open friend shares.
+// thing. It resolves owner grants, open friend shares and, when the request
+// carries honoured support metadata, an active support grant.
 func (r *Repository) Access(ctx context.Context, userID int64, thing Thing) (AccessAnswer, error) {
 	res, err := r.loadAccessResolver(ctx, userID)
 	if err != nil {

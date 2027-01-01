@@ -178,6 +178,35 @@ erDiagram
         bigint      ended_by_leaflab_user_id FK
     }
 
+    support_access {
+        bigserial   support_access_id PK
+        bigint      admin_leaflab_user_id FK
+        bigint      target_leaflab_user_id FK
+        text        reason
+        timestamptz started_at
+        timestamptz expires_at
+    }
+
+    support_access_end {
+        bigserial   support_access_end_id PK
+        bigint      support_access_id FK
+        timestamptz ended_at
+    }
+
+    support_access_view {
+        bigserial   support_access_view_id PK
+        bigint      support_access_id FK
+        text        view_kind
+        bigint      item_id
+        text        name
+        timestamptz viewed_at
+    }
+
+    support_trail_opened {
+        bigint      target_leaflab_user_id PK
+        timestamptz opened_at
+    }
+
     board_region_history {
         bigserial   history_id PK
         bigint      board_id FK
@@ -265,6 +294,11 @@ erDiagram
     board            ||--o{ board_share          : "granted shares"
     board_owner_history ||--o{ board_share       : "made under"
     leaflab_user     ||--o{ board_share          : "receives"
+    leaflab_user     ||--o{ support_access       : "admin opens"
+    leaflab_user     ||--o{ support_access       : "target of"
+    support_access   ||--o| support_access_end   : "ended by"
+    support_access   ||--o{ support_access_view  : "records"
+    leaflab_user     ||--o| support_trail_opened : "opens own trail"
     leaflab_user     |o--o{ region               : "current owner"
     leaflab_user     ||--o{ leaflab_user_role    : "role grant history"
     board            |o--o{ region               : "recorded region"
@@ -327,6 +361,17 @@ board's open shares in the same transaction, and no share is ever reopened.
 No rows are backfilled, so after upgrade no board is visible to anyone but
 its owner. `leaflab_user.email_verified` (migration 044) records whether the
 user's sign-in email was verified, `FALSE` by default.
+
+Audited support access (migration 045) is an append-only record of an admin
+viewing another user's content. `support_access` holds the admin, target,
+non-empty reason, start and 60-minute expiry; `support_access_end` is a
+separate insert-only row for an early end, so no access row is ever updated.
+`support_access_view` records each viewed board/sensor/location once per
+access with the name it had when viewed, and `support_trail_opened` holds the
+target user's last trail opening. Triggers refuse UPDATE/DELETE on
+`support_access`, `support_access_end` and `support_access_view`; no FK
+cascades from boards, locations or users into these rows. Nothing is
+backfilled, so no support access exists after upgrade.
 
 #### Why can't they see a shared board? (operator lookup)
 
