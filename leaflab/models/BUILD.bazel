@@ -27,10 +27,22 @@ go_library(
     srcs = [
         "catalog.go",
         "embed.go",
+        "params.go",
     ],
     embedsrcs = [":packaged"],
     importpath = "github.com/whale-net/everything/leaflab/models",
     visibility = ["//leaflab:__subpackages__"],
+)
+
+go_test(
+    name = "params_test",
+    size = "small",
+    srcs = ["params_test.go"],
+    embed = [":models"],
+    deps = [
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+    ],
 )
 
 go_test(
@@ -63,5 +75,23 @@ go_test(
     deps = [
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
+    ],
+)
+
+sh_test(
+    name = "param_render_test",
+    size = "medium",
+    shard_count = 4,
+    srcs = ["param_render_test_runner.sh"],
+    args = [
+        "$(rlocationpath //tools/openscad:node_bin)",
+        "$(rlocationpath //tools/openscad:openscad_js)",
+        "$(rlocationpath :param_render_test.mjs)",
+    ],
+    data = [
+        "param_render_test.mjs",
+        ":packaged",
+        "//tools/openscad:node_bin",
+        "//tools/openscad:openscad_js",
     ],
 )
