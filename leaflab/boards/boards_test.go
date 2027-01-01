@@ -367,8 +367,7 @@ func TestElegooFactsCoverRequirements(t *testing.T) {
 	}
 }
 
-func TestEveryReEnrolSuggestionWarnsWhatItErasesAndOnlyAfterRoutineReflash(t *testing.T) {
-	desc := requireElegooBoardDescription(t)
+func reEnrolGuidanceBlocks(desc Description) []string {
 	var blocks []string
 	for _, entries := range [][]Entry{desc.ButtonLED, desc.Modes, desc.Flashing, desc.Provisioning, desc.FirstReading} {
 		for _, entry := range entries {
@@ -378,54 +377,154 @@ func TestEveryReEnrolSuggestionWarnsWhatItErasesAndOnlyAfterRoutineReflash(t *te
 	for _, ts := range desc.Troubleshooting {
 		blocks = append(blocks, ts.Symptom+"\n"+ts.Cause+"\n"+ts.NextStep)
 	}
+	return blocks
+}
+
+func TestEveryReEnrolSuggestionWarnsWhatItErasesAndOnlyAfterRoutineReflash(t *testing.T) {
+	catalog, err := Default()
+	if err != nil {
+		t.Fatalf("Default: %v", err)
+	}
+	boardTypes := catalog.ListBoardTypes()
+	if len(boardTypes) == 0 {
+		t.Fatal("no board descriptions loaded")
+	}
 	mentions := 0
-	for _, block := range blocks {
-		if !strings.Contains(strings.ToLower(block), "re-enrol from scratch") {
-			continue
+	lostStickerSeen := false
+	for _, boardType := range boardTypes {
+		desc, err := catalog.GetBoardDescription(boardType)
+		if err != nil {
+			t.Fatalf("GetBoardDescription(%s): %v", boardType, err)
 		}
-		mentions++
-		lower := strings.ToLower(block)
-		for _, want := range []string{"erases", "device credential", "sticker password", "all stored settings", "routine re-flash", "cannot solve"} {
-			if !strings.Contains(lower, want) {
-				t.Errorf("re-enrol suggestion missing %q: %q", want, block)
+		for _, block := range reEnrolGuidanceBlocks(desc) {
+			lower := strings.ToLower(block)
+			if strings.Contains(lower, "sticker password was never saved") {
+				lostStickerSeen = true
 			}
-		}
-		if !strings.Contains(lower, "keeps") {
-			t.Errorf("re-enrol suggestion does not say a routine re-flash keeps the erased items: %q", block)
+			if !strings.Contains(lower, "re-enrol") && !strings.Contains(lower, "reenrol") {
+				continue
+			}
+			mentions++
+			for _, want := range []string{"erases", "device credential", "sticker password", "all stored settings", "routine re-flash", "cannot solve"} {
+				if !strings.Contains(lower, want) {
+					t.Errorf("%s re-enrol suggestion missing %q: %q", boardType, want, block)
+				}
+			}
+			if !strings.Contains(lower, "keeps") {
+				t.Errorf("%s re-enrol suggestion does not say a routine re-flash keeps the erased items: %q", boardType, block)
+			}
 		}
 	}
 	if mentions == 0 {
 		t.Fatal("no re-enrol from scratch guidance found to check")
 	}
+	if !lostStickerSeen {
+		t.Error("no lost sticker password guidance found to check")
+	}
 }
 
 func TestFirstReadingNamesLeafLabPagesAndManualAdd(t *testing.T) {
 	desc := requireElegooBoardDescription(t)
-	text := strings.ToLower(strings.Join(boardKnowledgeReturnedContent(desc), "\n"))
+	if len(desc.FirstReading) == 0 {
+		t.Fatal("no first reading guidance")
+	}
+	var first, manual *Entry
+	for i := range desc.FirstReading {
+		title := strings.ToLower(desc.FirstReading[i].Title)
+		if strings.Contains(title, "first reading") && first == nil {
+			first = &desc.FirstReading[i]
+		}
+		if strings.Contains(title, "add a sensor by hand") && manual == nil {
+			manual = &desc.FirstReading[i]
+		}
+	}
+	if first == nil {
+		t.Fatal("no first reading guidance entry")
+	}
+	if manual == nil {
+		t.Fatal("no manual add sensor guidance entry")
+	}
+	firstText := strings.ToLower(boardKnowledgeEntryText(*first))
 	for _, want := range []string{
-		"overview tab", "waiting for a first reading", "last 7 days", "last reading", "reporting badge",
-		"edit tab", "add a sensor chip", "add chip", "chip type",
+		"overview tab", "waiting for a first reading", "last 7 days", "last reading", "reporting badge", "history",
 	} {
-		if !strings.Contains(text, want) {
+		if !strings.Contains(firstText, want) {
 			t.Errorf("first reading guidance missing LeafLab page fact %q", want)
 		}
 	}
-	if len(desc.FirstReading) == 0 {
-		t.Error("no first reading guidance")
+	manualText := strings.ToLower(boardKnowledgeEntryText(*manual))
+	for _, want := range []string{
+		"cannot make changes for you", "edit tab", "add a sensor chip", "chip type", "address list", "name box", "add chip", "multiplexer", "channel",
+	} {
+		if !strings.Contains(manualText, want) {
+			t.Errorf("manual add sensor guidance missing LeafLab control fact %q", want)
+		}
+	}
+	if !strings.Contains(manualText, "i2c address") {
+		t.Error("manual add sensor guidance does not explain I2C address in plain words")
 	}
 }
 
 func TestSensorTroubleshootingCoversCausesAndLeafLabConfirmation(t *testing.T) {
-	for _, symptom := range []string{"sensor not detected", "sensor not reading"} {
+	wants := map[string][]string{
+		"sensor not detected": {"channel", "address", "sda", "scl", "pull-up", "power cycle", "leaflab", "edit tab", "add chip", "overview", "reporting"},
+		"sensor not reading":  {"channel", "address", "sda", "scl", "pull-up", "power cycle", "leaflab", "edit tab", "overview", "last reading", "reporting", "dash"},
+	}
+	aliases := map[string][]string{
+		"sensor not detected": {"sensor missing", "new sensor not listed", "sensor missing behind multiplexer", "sensor not detected behind mux"},
+		"sensor not reading":  {"dash instead of a value", "sensor not reading behind multiplexer", "sensor behind mux not reading"},
+	}
+	for symptom, words := range wants {
 		entry, err := TroubleshootBoard("elegoo_esp32", symptom)
 		if err != nil {
 			t.Fatalf("TroubleshootBoard(%q): %v", symptom, err)
 		}
 		text := strings.ToLower(entry.Cause + " " + entry.NextStep)
-		for _, want := range []string{"channel", "address", "sda", "scl", "pull-up", "power cycle", "leaflab", "overview"} {
+		for _, want := range words {
 			if !strings.Contains(text, want) {
 				t.Errorf("%s guidance missing %q", symptom, want)
 			}
+		}
+		for _, alias := range aliases[symptom] {
+			got, err := TroubleshootBoard("elegoo_esp32", alias)
+			if err != nil {
+				t.Errorf("TroubleshootBoard(%q): %v", alias, err)
+				continue
+			}
+			if got.Symptom != entry.Symptom {
+				t.Errorf("TroubleshootBoard(%q) = %q, want %q", alias, got.Symptom, entry.Symptom)
+			}
+		}
+	}
+}
+
+func TestSensorGuidanceExplainsTechnicalTermsInPlainWords(t *testing.T) {
+	desc := requireElegooBoardDescription(t)
+	notDetected, err := TroubleshootBoard("elegoo_esp32", "sensor not detected")
+	if err != nil {
+		t.Fatalf("TroubleshootBoard(sensor not detected): %v", err)
+	}
+	text := strings.ToLower(notDetected.Cause + " " + notDetected.NextStep)
+	for _, pattern := range []string{`multiplexer \([^)]+\)`, `pull-up resistors \([^)]+\)`, `sda \(data\)`, `scl \(clock\)`} {
+		if !regexp.MustCompile(pattern).MatchString(text) {
+			t.Errorf("sensor not detected guidance does not explain %q in plain words: %q", pattern, text)
+		}
+	}
+	notReading, err := TroubleshootBoard("elegoo_esp32", "sensor not reading")
+	if err != nil {
+		t.Fatalf("TroubleshootBoard(sensor not reading): %v", err)
+	}
+	if !regexp.MustCompile(`power cycle \([^)]+\)`).MatchString(strings.ToLower(notReading.Cause + " " + notReading.NextStep)) {
+		t.Errorf("sensor not reading guidance does not explain power cycle in plain words: %q", notReading.Cause)
+	}
+	var firstReading []string
+	for _, entry := range desc.FirstReading {
+		firstReading = append(firstReading, strings.ToLower(boardKnowledgeEntryText(entry)))
+	}
+	joined := strings.Join(firstReading, "\n")
+	for _, pattern := range []string{`multiplexer \([^)]+\)`, `i2c address`} {
+		if !regexp.MustCompile(pattern).MatchString(joined) {
+			t.Errorf("first reading guidance does not explain %q in plain words", pattern)
 		}
 	}
 }
