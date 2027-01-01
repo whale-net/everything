@@ -91,8 +91,11 @@ func (app *App) handleBoardEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tab := pages.TabOverview
-	if pages.BoardTab(r.URL.Query().Get("tab")) == pages.TabEdit {
+	switch pages.BoardTab(r.URL.Query().Get("tab")) {
+	case pages.TabEdit:
 		tab = pages.TabEdit
+	case pages.TabSensorHistory:
+		tab = pages.TabSensorHistory
 	}
 
 	ctx, cancel := context.WithCancel(r.Context())
@@ -109,7 +112,8 @@ func (app *App) handleBoardEvents(w http.ResponseWriter, r *http.Request) {
 	r = r.WithContext(ctx)
 
 	// A board the caller does not own is not-found, and no stream opens.
-	if _, err := app.loadBoardForStream(r, cancel, boardID); err != nil {
+	detail, err := app.loadBoardForStream(r, cancel, boardID)
+	if err != nil {
 		if st, ok := status.FromError(err); ok && st.Code() == codes.NotFound {
 			http.NotFound(w, r)
 			return
@@ -117,6 +121,10 @@ func (app *App) handleBoardEvents(w http.ResponseWriter, r *http.Request) {
 		app.log().Warn("board stream: GetBoardDetail failed", "board_id", boardID, "err", err)
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
 		return
+	}
+	// The owner-only view streams nothing to anyone else; they get the overview.
+	if tab == pages.TabSensorHistory && !detail.GetOwnedByCaller() {
+		tab = pages.TabOverview
 	}
 
 	fragment := func(r *http.Request, _ string) ([]byte, error) {
@@ -163,14 +171,19 @@ func (app *App) renderBoardLive(r *http.Request, cancel context.CancelFunc, boar
 	}
 	page := pages.BoardPageData{Tab: tab, Detail: detail, ShowAll: showAllSensors(r)}
 	var wg sync.WaitGroup
-	app.loadSensorChanges(ctx, &wg, &page, boardID)
-	if tab == pages.TabOverview {
+	switch tab {
+	case pages.TabOverview:
+		app.loadTimeZone(ctx, &wg, &page)
 		wg.Go(func() {
 			page.Figures, page.FiguresErr = app.api.QueryReadings(ctx, buildSensorFiguresRequest(boardID, time.Now()))
 		})
+	case pages.TabSensorHistory:
+		app.loadSensorChanges(ctx, &wg, &page, boardID)
 		wg.Go(func() {
 			page.Wiring, page.WiringErr = app.loadWiringHistory(ctx, detail.GetSensors())
 		})
+	default:
+		app.loadSensorChanges(ctx, &wg, &page, boardID)
 	}
 	wg.Wait()
 	for _, loadErr := range []error{page.ChangesErr, page.FiguresErr, page.WiringErr} {
