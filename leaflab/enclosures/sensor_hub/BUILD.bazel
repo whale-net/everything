@@ -1,5 +1,6 @@
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("//tools/openscad:openscad.bzl", "scad_library", "scad_object")
+load("//tools/openscad:sim.bzl", "scad_sim_test")
 
 scad_library(
     name = "hub_lib",
@@ -29,6 +30,16 @@ scad_object(
     name = "hub_lid_humid",
     srcs = ["hub_lid_humid.scad"],
     deps = [":hub_lib"],
+)
+
+scad_sim_test(
+    name = "hub_fit_test",
+    srcs = ["hub_fit.scad"],
+    deps = [
+        ":hub_lib",
+        "//leaflab/enclosures/breakout_box:box_lib",
+        "//leaflab/enclosures/breakout_box:mux_dims",
+    ],
 )
 
 build_test(
