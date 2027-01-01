@@ -105,7 +105,9 @@ func run() error {
 	if err := startPromotionSync(ctx, registry, repo, logger); err != nil {
 		return err
 	}
-	apiServer := NewLeafLabAPIServer(repo, publisher, logging.Get("api")).WithFirmwareReleases(releases)
+	apiServer := NewLeafLabAPIServer(repo, publisher, logging.Get("api")).
+		WithFirmwareReleases(releases).
+		WithGrantClientID(grantClientID)
 	// Assigned only when present, so the interfaces stay nil rather than holding nil.
 	if firmwareBucket != nil {
 		apiServer.WithDevUploads(*firmwareBucket)
