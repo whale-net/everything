@@ -24,3 +24,16 @@ exports_files(
     ],
     visibility = ["//tools/scripts:__pkg__"],
 )
+
+# Files read as data by //leaflab/conformance's setup-help wiring/doc test.
+filegroup(
+    name = "setup_help_conformance_data",
+    srcs = [
+        "BUILD.bazel",
+        "ENV.md",
+        "SETUP-HELP.md",
+        "TOC.md",
+        "Tiltfile",
+    ],
+    visibility = ["//leaflab/conformance:__pkg__"],
+)

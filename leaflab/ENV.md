@@ -19,3 +19,16 @@ plugin pattern:
 
 This replaces the old ad-hoc `postgres-leaflab` entry that used to live
 directly in the repo-root `.mcp.json` (tilt only, no dev/prod split).
+
+## Setup help
+
+Setup help spans three LeafLab components and whagent-net: `leaflab-ui`
+(`LEAFLAB_SETUP_HELP_*`, `OIDC_ISSUER`; see `ui/ENV.md`), `leaflab-mcp`
+(`LEAFLAB_MCP_WHAGENT_JWKS_URL`, `LEAFLAB_MCP_WHAGENT_ISSUER`,
+`LEAFLAB_MCP_WHAGENT_AUDIENCE`; see `mcp/ENV.md`), `leaflab-api`
+(`LEAFLAB_API_WHAGENT_JWKS_URL`, `LEAFLAB_API_WHAGENT_ISSUER`,
+`LEAFLAB_API_WHAGENT_CLAIM_AUDIENCE`, `GRPC_OIDC_ISSUER`; see `api/ENV.md`),
+and whagent-net (`WHAGENT_ON_BEHALF_OF_ALLOWED_CLIENT_IDS`,
+`WHAGENT_OIDC_ISSUER`, `WHAGENT_ISSUER`; see `../whagent_net/ENV.md`).
+Per-environment steps, missing-dependency symptoms and the enable gate are in
+[SETUP-HELP.md](SETUP-HELP.md).

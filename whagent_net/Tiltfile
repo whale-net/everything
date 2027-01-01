@@ -202,6 +202,19 @@ whagent_ui_signing_key_yaml = whagent_ui_signing_key.replace("\n", "\\n")
 # as whagent_signing_key above.
 whagent_oidc_issuer = os.environ.get('WHAGENT_OIDC_ISSUER', 'dev-issuer')
 
+# WHAGENT_ISSUER is the claim `iss` whagent-net mints. leaflab-mcp's
+# LEAFLAB_MCP_WHAGENT_ISSUER and leaflab-api's LEAFLAB_API_WHAGENT_ISSUER
+# must equal it byte-for-byte (see leaflab/Tiltfile and SETUP-HELP.md).
+whagent_issuer = os.environ.get('WHAGENT_ISSUER', 'whagent-net')
+
+# GRPC_AUTH_MODE=none is enough to exercise the rest of whagent-net, but
+# not a delegated setup-help start: none mode injects dev claims with an
+# empty client_id, so on_behalf_of is always refused. Set
+# WHAGENT_GRPC_AUTH_MODE=oidc plus WHAGENT_OIDC_AUDIENCE and a real
+# Keycloak WHAGENT_OIDC_ISSUER to exercise it locally; see SETUP-HELP.md.
+whagent_grpc_auth_mode = os.environ.get('WHAGENT_GRPC_AUTH_MODE', 'none')
+whagent_oidc_audience = os.environ.get('WHAGENT_OIDC_AUDIENCE', '')
+
 # ===========================
 # On-behalf-of allowlist (FR12, dev-only)
 # ===========================
@@ -209,14 +222,20 @@ whagent_oidc_issuer = os.environ.get('WHAGENT_OIDC_ISSUER', 'dev-issuer')
 # WHAGENT_ON_BEHALF_OF_ALLOWED_CLIENT_IDS is the comma-separated Keycloak
 # client_id allowlist that decides which callers may set
 # StartSessionRequest.on_behalf_of and create a delegated session (ENV.md
-# "`api` server"). It defaults to empty here, which is the correct
-# fail-closed default (NFR1): api runs with GRPC_AUTH_MODE="none" below, so
-# there is no Keycloak realm and no real client_id to allowlist -- every
-# request carrying on_behalf_of is PermissionDenied either way. In a
-# production deployment this is set to fcm's whagent-net service-account
-# client_id (fcm's WHAGENT_CLIENT_ID) as its only entry; override it in a
-# local .env to exercise the delegated path against a real Keycloak realm.
-whagent_on_behalf_of_allowed_client_ids = os.environ.get('WHAGENT_ON_BEHALF_OF_ALLOWED_CLIENT_IDS', '')
+# "`api` server"). It defaults to leaflab-ui's local setup-help
+# service-account client_id (the same id leaflab/Tiltfile passes as
+# LEAFLAB_SETUP_HELP_CLIENT_ID), so a local walkthrough against a real
+# Keycloak needs no manual allowlist edit. An unset/empty override still
+# fails closed (NFR1), and api's GRPC_AUTH_MODE="none" default refuses
+# on_behalf_of either way because dev claims carry no client_id. In dev and
+# prod, list leaflab-ui's service-account client_id (plus fcm's
+# WHAGENT_CLIENT_ID where fcm delegates); only that service account holds
+# the whagent-leaflab-setup-help role -- see leaflab/SETUP-HELP.md.
+leaflab_setup_help_client_id = os.environ.get('LEAFLAB_SETUP_HELP_CLIENT_ID', 'leaflab-ui-local')
+whagent_on_behalf_of_allowed_client_ids = os.environ.get(
+    'WHAGENT_ON_BEHALF_OF_ALLOWED_CLIENT_IDS',
+    leaflab_setup_help_client_id,
+)
 
 # Realm role allowed to read agent definition history (ENV.md "`api` server").
 # Empty fails closed: nobody can read history.
@@ -376,7 +395,9 @@ spec:
         - name: PG_DATABASE_URL
           value: "{pg_database_url}"
         - name: GRPC_AUTH_MODE
-          value: "none"
+          value: "{whagent_grpc_auth_mode}"
+        - name: WHAGENT_OIDC_AUDIENCE
+          value: "{whagent_oidc_audience}"
         - name: TEMPORAL_HOST
           value: "{temporal_host}"
         - name: RABBITMQ_URL
@@ -384,7 +405,7 @@ spec:
         - name: OPENROUTER_API_KEY
           value: "{openrouter_api_key}"
         - name: WHAGENT_ISSUER
-          value: "whagent-net"
+          value: "{whagent_issuer}"
         - name: WHAGENT_SIGNING_KEY_ID
           value: "{whagent_signing_key_id}"
         - name: WHAGENT_SIGNING_KEY
@@ -408,6 +429,9 @@ spec:
         whagent_signing_key_id=whagent_signing_key_id,
         whagent_signing_key=whagent_signing_key_yaml,
         whagent_oidc_issuer=whagent_oidc_issuer,
+        whagent_grpc_auth_mode=whagent_grpc_auth_mode,
+        whagent_oidc_audience=whagent_oidc_audience,
+        whagent_issuer=whagent_issuer,
         whagent_on_behalf_of_allowed_client_ids=whagent_on_behalf_of_allowed_client_ids,
         whagent_api_admin_role=whagent_api_admin_role,
         otel_endpoint=otel_endpoint,
@@ -467,7 +491,7 @@ spec:
         - name: OPENROUTER_API_KEY
           value: "{openrouter_api_key}"
         - name: WHAGENT_ISSUER
-          value: "whagent-net"
+          value: "{whagent_issuer}"
         - name: WHAGENT_SIGNING_KEY_ID
           value: "{whagent_signing_key_id}"
         - name: WHAGENT_SIGNING_KEY
@@ -498,6 +522,7 @@ spec:
         openrouter_api_key=os.environ.get('OPENROUTER_API_KEY', ''),
         whagent_signing_key_id=whagent_signing_key_id,
         whagent_signing_key=whagent_signing_key_yaml,
+        whagent_issuer=whagent_issuer,
         whagent_s3_bucket=os.environ.get('WHAGENT_S3_BUCKET', ''),
         s3_region=os.environ.get('S3_REGION', 'us-east-1'),
         s3_endpoint=os.environ.get('S3_ENDPOINT', ''),

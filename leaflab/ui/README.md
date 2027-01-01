@@ -77,9 +77,11 @@ The page's Go flow (`leaflab/browserflash`, compiled to wasm) talks to the board
 
 Setup help is the signed-in user's conversation with the setup agent, backed
 by `leaflab/ui/setuphelp` and whagent-net. `LEAFLAB_SETUP_HELP_ENABLED`
-defaults to `false`; while off, the menu and flash-page links are not shown
-and the page states that help is switched off. No whagent-net call or new
-turn happens when help is off or the shared daily limit is reached.
+defaults to `false` (local Tilt sets it on); while off, the menu and
+flash-page links are not shown and the page states that help is switched off.
+No whagent-net call or new turn happens when help is off or the shared daily
+limit is reached. Per-environment wiring, missing-dependency symptoms and the
+enable gate are in [`../SETUP-HELP.md`](../SETUP-HELP.md).
 
 | Endpoint | Purpose |
 |----------|---------|
