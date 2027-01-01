@@ -6,7 +6,7 @@
 |----------|---------|--------------|
 | `HOST` | `0.0.0.0` | HTTP listen address |
 | `PORT` | `8000` | HTTP listen port |
-| `AUTH_MODE` | `none` | `none` or `oidc`. `none` treats every request as a fixed dev user (`htmxauth.AllRoles`) — for local development only; `leaflab/Tiltfile` uses it. **No deployed configuration should set `AUTH_MODE=none`** — see "M1 auth posture" below. |
+| `AUTH_MODE` | `none` | `none` or `oidc`. `none` treats every request as a fixed dev user (`htmxauth.AllRoles`) — for local development only; `leaflab/Tiltfile` uses it. Under `none` only, `?dev_user=friend` (or the `htmxauth_dev_user` cookie) selects the second Tilt user `dev-user`/`dev-friend` seeded by `leaflab/Tiltfile`; the override is ignored under `oidc`. **No deployed configuration should set `AUTH_MODE=none`** — see "M1 auth posture" below. |
 | `SECRET_KEY` | `dev-secret-key-change-in-production` | Session encryption key. Encrypts refresh tokens at rest in `ui_sessions` and signs the short-lived OAuth-state cookie. Must be set to a real secret in any deployed environment. |
 | `OIDC_ISSUER` | `""` | OIDC provider realm URL. Required when `AUTH_MODE=oidc`. Also sent as setup help's `on_behalf_of.iss`, so with setup help on it must be byte-identical to whagent-net `api`'s `WHAGENT_OIDC_ISSUER` and `leaflab-api`'s `GRPC_OIDC_ISSUER` (local Tilt uses `dev-issuer`). |
 | `OIDC_CLIENT_ID` | `""` | **This UI's own** OIDC client ID — distinct from `leaflab-api`'s (`leaflab/api/ENV.md`'s `GRPC_OIDC_CLIENT_ID`). Required when `AUTH_MODE=oidc`. |
@@ -94,6 +94,18 @@ signed-in user's access token includes `leaflab-api`'s client ID in its
 `GetBoardDetail`, and `GetSensorReadingHistory` is rejected with
 `codes.Unauthenticated` even from a legitimately signed-in user. See
 `libs/go/grpcauth/KEYCLOAK.md`.
+
+## Verified email and sharing rollout
+
+`leaflab_user.email_verified` (migration 044) is written on every web sign-in
+from the identity provider's `email_verified` claim; absent or non-true counts
+as unverified, and later sign-ins update it both ways. **Production sharing
+prerequisite:** the production sign-in service must send a verified-email flag
+on the LeafLab web UI sign-in (confirmed by M15-01); existing accounts stay
+unverified and must sign in once after upgrade before they can be shared with.
+Local dev provides two verified users, `dev-user` (`dev@localhost`) and
+`dev-friend` (`friend@localhost`); see `../Tiltfile` and "Local development"
+in `README.md` for switching to the second user under `AUTH_MODE=none` only.
 
 ## M1 auth posture (FR1)
 

@@ -332,6 +332,99 @@ func TestUserInfoRecord_JSONRoundTrip_NilVsEmpty(t *testing.T) {
 	})
 }
 
+// ── email_verified claim ───────────────────────────────────────────────────
+
+func TestParseEmailVerified_TrueFalseAbsent(t *testing.T) {
+	cases := []struct {
+		name   string
+		claims map[string]interface{}
+		want   bool
+	}{
+		{name: "true", claims: map[string]interface{}{"email_verified": true}, want: true},
+		{name: "false", claims: map[string]interface{}{"email_verified": false}, want: false},
+		{name: "absent", claims: map[string]interface{}{"sub": "u1"}, want: false},
+		{name: "string true is not a bool true", claims: map[string]interface{}{"email_verified": "true"}, want: false},
+		{name: "nil", claims: map[string]interface{}{"email_verified": nil}, want: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, parseEmailVerified(tc.claims))
+		})
+	}
+}
+
+func TestUserInfoRecord_EmailVerifiedLegacyRowIsFalse(t *testing.T) {
+	// Sessions written before email_verified existed have no key at all.
+	var out userInfoRecord
+	require.NoError(t, json.Unmarshal([]byte(`{"sub":"u-legacy","email":"a@b.com"}`), &out))
+	assert.False(t, out.EmailVerified)
+}
+
+func TestAuthModeNone_DevUsersSelectionAndToken(t *testing.T) {
+	auth, err := NewAuthenticator(nil, Config{
+		Mode:          AuthModeNone,
+		SessionSecret: "test-secret",
+		DevUsers: map[string]UserInfo{
+			"friend": {
+				Sub:               "dev-friend",
+				PreferredUsername: "friend",
+				Email:             "friend@localhost",
+				EmailVerified:     true,
+			},
+		},
+	})
+	require.NoError(t, err)
+
+	var selected *UserInfo
+	var token string
+	handler := auth.RequireAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		selected = GetUser(r.Context())
+		var getErr error
+		token, getErr = auth.GetAccessToken(r)
+		require.NoError(t, getErr)
+	}))
+	req := httptest.NewRequest("GET", "/boards?dev_user=friend", nil)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+
+	require.NotNil(t, selected)
+	assert.Equal(t, "dev-friend", selected.Sub)
+	assert.Equal(t, "friend@localhost", selected.Email)
+	assert.True(t, selected.EmailVerified)
+	assert.Equal(t, AllRoles, selected.Roles)
+	assert.Equal(t, devTokenForSubject("dev-friend"), token)
+	assert.NotEqual(t, "dev-token", token)
+
+	var cookies []*http.Cookie
+	cookies = w.Result().Cookies()
+	var found bool
+	for _, c := range cookies {
+		if c.Name == devUserCookieName && c.Value == "friend" {
+			found = true
+		}
+	}
+	assert.True(t, found, "?dev_user= must set the selector cookie so later links keep the identity")
+}
+
+func TestAuthModeOIDC_DevUsersIgnored(t *testing.T) {
+	auth := &Authenticator{
+		config: Config{
+			Mode:          AuthModeOIDC,
+			SessionSecret: "test-secret",
+			DevUsers: map[string]UserInfo{
+				"friend": {Sub: "dev-friend", EmailVerified: true},
+			},
+		},
+		sessions: &stubSessionStoreWithUserErr{err: fmt.Errorf("not authenticated")},
+	}
+	req := httptest.NewRequest("GET", "/boards?dev_user=friend", nil)
+	req.AddCookie(&http.Cookie{Name: devUserCookieName, Value: "friend"})
+
+	user, err := auth.CurrentUser(req)
+	assert.Error(t, err, "DevUsers must never bypass an OIDC session")
+	assert.Nil(t, user)
+}
+
 // ── WithAccessToken (hoisted from manmanv2/ui and tools/app_registry/ui,
 // convergence spike #998 FR9 point 1) ──────────────────────────────────────
 
@@ -448,4 +541,3 @@ func TestWithAccessToken_MissingToken_HXRequest_SendsHXRedirect(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, w.Code)
 	assert.Equal(t, "/auth/login?next=/sessions/42", w.Header().Get("HX-Redirect"))
 }
-

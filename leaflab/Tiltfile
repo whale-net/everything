@@ -686,12 +686,15 @@ k8s_resource(
 
 # The emulator asks leaflab-api for enrolment codes as the unauthenticated
 # local caller ("dev-user"), which needs a leaflab_user row (leaflab-api never
-# creates one). Seed it idempotently.
+# creates one). Seed it idempotently, plus a second verified local user
+# ("dev-friend", email friend@localhost) selectable in leaflab-ui with
+# ?dev_user=friend under AUTH_MODE=none so a share can be viewed as its
+# recipient. The two emails are distinct and both marked verified.
 local_resource(
     'leaflab-dev-user',
     cmd='''
         kubectl exec -n {namespace} postgres-dev-0 -- \
-            psql -U postgres -d leaflab -c "INSERT INTO leaflab_user (oidc_sub, preferred_username) VALUES ('dev-user', 'dev-user') ON CONFLICT (oidc_sub) DO NOTHING"
+            psql -U postgres -d leaflab -c "INSERT INTO leaflab_user (oidc_sub, preferred_username, display_name, email, email_verified) VALUES ('dev-user', 'developer', 'Development User', 'dev@localhost', TRUE), ('dev-friend', 'friend', 'Local Friend', 'friend@localhost', TRUE) ON CONFLICT (oidc_sub) DO UPDATE SET preferred_username = EXCLUDED.preferred_username, display_name = EXCLUDED.display_name, email = EXCLUDED.email, email_verified = EXCLUDED.email_verified"
     '''.format(namespace=namespace),
     resource_deps=['leaflab-migrate'],
     labels=['leaflab-infrastructure'],

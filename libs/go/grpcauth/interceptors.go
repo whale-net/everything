@@ -2,6 +2,7 @@ package grpcauth
 
 import (
 	"context"
+	"encoding/base64"
 	"strings"
 
 	"google.golang.org/grpc"
@@ -58,6 +59,21 @@ func NewServerInterceptors(ctx context.Context, config ServerConfig) (grpc.Unary
 //   - If authorization metadata is present, it MUST be a valid "Bearer <token>"; invalid or expired tokens are rejected with codes.Unauthenticated.
 func authenticate(ctx context.Context, mode AuthMode, verifier TokenVerifier, devClaims *Claims) (context.Context, error) {
 	if mode == AuthModeNone {
+		// htmxauth's AuthModeNone identity override carries its selected
+		// subject in a dev-only bearer token; accept it here so locally
+		// selected dev identities reach the API too.
+		if md, ok := metadata.FromIncomingContext(ctx); ok {
+			if vals := md.Get("authorization"); len(vals) > 0 {
+				const prefix = "Bearer htmxauth-dev:"
+				if strings.HasPrefix(vals[0], prefix) {
+					if raw, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(vals[0], prefix)); err == nil && len(raw) > 0 {
+						c := *devClaims
+						c.Subject = string(raw)
+						return context.WithValue(ctx, claimsKey{}, &c), nil
+					}
+				}
+			}
+		}
 		return context.WithValue(ctx, claimsKey{}, devClaims), nil
 	}
 

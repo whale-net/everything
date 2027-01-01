@@ -13,6 +13,30 @@ import (
 // must error out before ever reaching app.pool, so this needs no real
 // database — a nil pool would panic if the guard clause were ever removed
 // or reordered, which is exactly the regression this test would catch.
+func TestDevUsers_TwoVerifiedDistinctEmails(t *testing.T) {
+	users := devUsers()
+	dev, ok := users["dev-user"]
+	if !ok {
+		t.Fatal("devUsers() missing dev-user selector")
+	}
+	friend, ok := users["friend"]
+	if !ok {
+		t.Fatal("devUsers() missing friend selector")
+	}
+	if dev.Email == "" || friend.Email == "" {
+		t.Fatalf("dev users need emails, got %q and %q", dev.Email, friend.Email)
+	}
+	if dev.Email == friend.Email {
+		t.Fatalf("dev users must have distinct emails, both %q", dev.Email)
+	}
+	if !dev.EmailVerified || !friend.EmailVerified {
+		t.Fatalf("local dev users must both be verified: dev=%v friend=%v", dev.EmailVerified, friend.EmailVerified)
+	}
+	if dev.Sub == friend.Sub {
+		t.Fatalf("dev users must have distinct subjects, both %q", dev.Sub)
+	}
+}
+
 func TestUpsertLeafLabUser_NilOrMissingSub_ErrorsWithoutTouchingDB(t *testing.T) {
 	app := &App{} // pool is deliberately nil
 

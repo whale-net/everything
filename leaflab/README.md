@@ -278,6 +278,12 @@ exactly as any other user's would. `leaflab/scripts/push-config.sh` needs
 the emulator's boards (or a board handed over as above) to be owned by
 `dev-user`; see that script's header comment.
 
+To test sharing locally, Tilt also seeds a second verified user, `dev-friend`
+(`friend@localhost`), alongside `dev-user` (`dev@localhost`). Under
+`AUTH_MODE=none` only, open any UI URL with `?dev_user=friend` to act as that
+user (`?dev_user=dev-user` switches back), so a shared board can be viewed as
+its recipient; see `ui/README.md` and `ui/ENV.md`.
+
 ---
 
 ## The Admin Role (M2)
