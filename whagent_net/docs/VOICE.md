@@ -31,4 +31,15 @@ out.
 
 ## Cost page and unknown costs
 
-<!-- filled by the cost page task -->
+### Cost page
+
+The cost page's "/cost" Speech section comes from `GetSpeechReport` and
+shows speech_to_text and text_to_speech spend per UTC period, separate from
+the model table: agent and model toggles do not change it, and speech costs
+never enter the model total. Each direction shows the sum of known costs,
+an "N unknown" badge when some requests have no cost, "unknown" when none is
+known (never $0), and "<$0.0001" for a known amount rounding to $0.0000.
+When any speech request still has no cost after 24 hours, an alert-warning
+names the count for every period, even when the page has no rows. If only
+the speech call fails, the model table still renders and the Speech section
+says it is unavailable.

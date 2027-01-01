@@ -29,20 +29,74 @@ func parseCostFilters(r *http.Request) components.CostFilters {
 	return components.CostFilters{Period: period, ByAgent: q.Get("agent") == "1", ByModel: q.Get("model") == "1"}
 }
 
+// usagePeriodForFilter maps the page's period query value to the gRPC enum.
+func usagePeriodForFilter(period string) whagentpb.UsagePeriod {
+	switch period {
+	case "day":
+		return whagentpb.UsagePeriod_USAGE_PERIOD_DAY
+	case "week":
+		return whagentpb.UsagePeriod_USAGE_PERIOD_WEEK
+	case "month":
+		return whagentpb.UsagePeriod_USAGE_PERIOD_MONTH
+	case "all":
+		return whagentpb.UsagePeriod_USAGE_PERIOD_ALL_TIME
+	}
+	return whagentpb.UsagePeriod_USAGE_PERIOD_NONE
+}
+
 // buildUsageReportRequest maps filters onto the gRPC request.
 func buildUsageReportRequest(f components.CostFilters) *whagentpb.GetUsageReportRequest {
-	p := whagentpb.UsagePeriod_USAGE_PERIOD_NONE
-	switch f.Period {
-	case "day":
-		p = whagentpb.UsagePeriod_USAGE_PERIOD_DAY
-	case "week":
-		p = whagentpb.UsagePeriod_USAGE_PERIOD_WEEK
-	case "month":
-		p = whagentpb.UsagePeriod_USAGE_PERIOD_MONTH
-	case "all":
-		p = whagentpb.UsagePeriod_USAGE_PERIOD_ALL_TIME
+	return &whagentpb.GetUsageReportRequest{
+		Period:  usagePeriodForFilter(f.Period),
+		ByAgent: f.ByAgent,
+		ByModel: f.ByModel,
 	}
-	return &whagentpb.GetUsageReportRequest{Period: p, ByAgent: f.ByAgent, ByModel: f.ByModel}
+}
+
+// buildSpeechViews pivots the speech report's per-direction rows into one
+// view per period plus a totals view.
+func buildSpeechViews(period string, resp *whagentpb.GetSpeechReportResponse) ([]components.SpeechUsageRowView, components.SpeechUsageRowView) {
+	byStart := make(map[string]*components.SpeechUsageRowView)
+	var order []string
+	for _, r := range resp.GetRows() {
+		start := r.GetPeriodStart()
+		row, ok := byStart[start]
+		if !ok {
+			row = &components.SpeechUsageRowView{PeriodLabel: formatPeriodLabel(period, start)}
+			byStart[start] = row
+			order = append(order, start)
+		}
+		cell := speechAmountView(r)
+		switch r.GetDirection() {
+		case whagentpb.SpeechDirection_SPEECH_DIRECTION_SPEECH_TO_TEXT:
+			row.SpeechToText = cell
+		case whagentpb.SpeechDirection_SPEECH_DIRECTION_TEXT_TO_SPEECH:
+			row.TextToSpeech = cell
+		}
+	}
+	rows := make([]components.SpeechUsageRowView, 0, len(order))
+	for _, start := range order {
+		rows = append(rows, *byStart[start])
+	}
+	var total components.SpeechUsageRowView
+	for _, t := range resp.GetTotals() {
+		cell := speechAmountView(t)
+		switch t.GetDirection() {
+		case whagentpb.SpeechDirection_SPEECH_DIRECTION_SPEECH_TO_TEXT:
+			total.SpeechToText = cell
+		case whagentpb.SpeechDirection_SPEECH_DIRECTION_TEXT_TO_SPEECH:
+			total.TextToSpeech = cell
+		}
+	}
+	return rows, total
+}
+
+func speechAmountView(r *whagentpb.SpeechUsageRow) components.SpeechAmountView {
+	return components.SpeechAmountView{
+		Requests:        r.GetRequests(),
+		UnknownRequests: r.GetUnknownCostRequests(),
+		KnownCostUSD:    r.KnownCostUsd,
+	}
 }
 
 // formatPeriodLabel renders a UsageRow.period_start (YYYY-MM-DD) for the
@@ -108,6 +162,17 @@ func (app *App) handleCost(w http.ResponseWriter, r *http.Request) {
 			CostUSD:          t.GetCostUsd(),
 			Estimated:        t.GetCostIncludesEstimate(),
 		}
+	}
+
+	speechResp, speechErr := app.session.Client().GetSpeechReport(ctx, &whagentpb.GetSpeechReportRequest{
+		Period: usagePeriodForFilter(filters.Period),
+	})
+	if speechErr != nil {
+		logger.Error("failed to get speech report", "error", speechErr)
+		data.SpeechFetchError = "the whagent-net api is unavailable"
+	} else {
+		data.SpeechStaleUnknown = speechResp.GetStaleUnknownCount()
+		data.SpeechRows, data.SpeechTotal = buildSpeechViews(filters.Period, speechResp)
 	}
 
 	if r.Header.Get("HX-Request") != "" {
