@@ -99,11 +99,27 @@ type WriteResult struct {
 	StickerPasswordAvailable bool
 	BoardMayNotRun           bool
 	FailedSegment            string
-	// FailedStep is the erase, write or verify step that stopped a failed write.
+	// FailedStep is the erase, write or verify step that stopped a failed write,
+	// or the check step for a failure found before any erase or write.
 	FailedStep FlowStep
 	Message    string
+	// NothingWritten is set for a failure found before any erase or write.
+	NothingWritten bool
+	// Outcome is the page ending for a NothingWritten failure.
+	Outcome OutcomeReport
 	// Detail is the underlying serial error of a failed write.
 	Detail string
+}
+
+// preWriteFailure reports a failure found before any erase or write, so the board is unchanged.
+func preWriteFailure(err error) (WriteResult, error) {
+	return WriteResult{
+		NothingWritten: true,
+		FailedStep:     StepCheckBoard,
+		Message:        PreWriteReason(err),
+		Outcome:        PreWriteOutcome(err),
+		Detail:         err.Error(),
+	}, err
 }
 
 func readBoardPartition(ctx context.Context, flasher SerialFlasher, offset, size uint32, name string, report ProgressReporter) ([]byte, error) {
@@ -525,7 +541,7 @@ func RunGuardedFlashWithProgress(ctx context.Context, flasher SerialFlasher, gua
 				fmt.Errorf("browserflash: an existing board cannot use the new-board mode")
 		}
 	default:
-		return WriteResult{}, fmt.Errorf("browserflash: unknown mode %q", mode)
+		return preWriteFailure(fmt.Errorf("browserflash: unknown mode %q", mode))
 	}
 
 	var newStickerPassword string
@@ -543,14 +559,14 @@ func RunGuardedFlashWithProgress(ctx context.Context, flasher SerialFlasher, gua
 		if len(opts.Identity) == 0 {
 			img, err := NewIdentityImage()
 			if err != nil {
-				return WriteResult{}, err
+				return preWriteFailure(err)
 			}
 			opts.Identity = img.Image
 			newStickerPassword = img.StickerPassword
 		} else if newStickerPassword == "" {
 			pw, ok, err := stickerPasswordFromIdentity(opts.Identity)
 			if err != nil {
-				return WriteResult{}, err
+				return preWriteFailure(err)
 			}
 			if ok {
 				newStickerPassword = pw
@@ -560,15 +576,15 @@ func RunGuardedFlashWithProgress(ctx context.Context, flasher SerialFlasher, gua
 
 	plan, err := Plan(mode, flashSet, opts)
 	if err != nil {
-		return WriteResult{}, err
+		return preWriteFailure(err)
 	}
 	if mode == ModeRoutine {
 		if plan.EraseAll {
-			return WriteResult{}, fmt.Errorf("browserflash: routine re-flash must not erase the whole board")
+			return preWriteFailure(fmt.Errorf("browserflash: routine re-flash must not erase the whole board"))
 		}
 		for _, seg := range plan.Segments {
 			if seg.Offset < IdentityPartitionOffset+IdentityPartitionSize && seg.Offset+uint32(len(seg.Data)) > IdentityPartitionOffset {
-				return WriteResult{}, fmt.Errorf("browserflash: routine re-flash must not write the identity partition")
+				return preWriteFailure(fmt.Errorf("browserflash: routine re-flash must not write the identity partition"))
 			}
 		}
 	}

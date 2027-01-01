@@ -1036,6 +1036,11 @@ function renderFlowOutcome(state) {
   hide("browser-flash-port-error");
   hide("browser-flash-release");
   hide("browser-flash-mode-panel");
+  if (state.outcome) {
+    // Go already named the ending for a failure found before any write.
+    renderOutcomeView(state.outcome);
+    return;
+  }
   renderOutcomeView(callFlowOutcome(state.state, step, message));
 }
 
