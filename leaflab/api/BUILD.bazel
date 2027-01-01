@@ -145,6 +145,7 @@ go_test(
         "units_test.go",
         "user_settings_test.go",
         "visibility_test.go",
+        "whagent_auth_test.go",
     ],
     data = [
         "//leaflab/ui:go_srcs",
@@ -162,6 +163,7 @@ go_test(
         "//libs/go/auth",
         "//libs/go/grpcauth",
         "//libs/go/logging",
+        "//libs/go/whagent",
         "//tools/app_registry/protos:appregistrypb",
         "@com_github_go_jose_go_jose_v4//:go-jose",
         "@com_github_google_uuid//:uuid",
