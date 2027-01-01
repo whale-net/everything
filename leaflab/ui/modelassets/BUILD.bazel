@@ -1,7 +1,11 @@
 load("@rules_go//go:def.bzl", "go_library", "go_test")
 
 exports_files(
-    ["model_viewer.js"],
+    [
+        "model_customize.js",
+        "model_renderer.js",
+        "model_viewer.js",
+    ],
     visibility = ["//leaflab/ui/modelassets/repro:__pkg__"],
 )
 
