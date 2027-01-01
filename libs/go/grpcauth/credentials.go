@@ -97,12 +97,9 @@ type userTokenCreds struct {
 }
 
 func (u *userTokenCreds) GetRequestMetadata(ctx context.Context, uri ...string) (map[string]string, error) {
-	if u.mode == AuthModeNone {
-		return map[string]string{}, nil
-	}
 	token, ok := ctx.Value(userTokenKey{}).(string)
 	if !ok || token == "" {
-		if u.optional {
+		if u.optional || u.mode == AuthModeNone {
 			return map[string]string{}, nil
 		}
 		return nil, fmt.Errorf("no user token in context")
