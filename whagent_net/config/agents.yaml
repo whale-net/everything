@@ -155,6 +155,7 @@ agents:
           - troubleshoot_board
           - diagnose_board
           - list_boards
+          - list_shares
           - get_board
           - plan_mux_wiring
           - get_board_configuration
@@ -234,7 +235,8 @@ agents:
       LeafLab.
 
       Use list_boards and get_board to see what LeafLab knows about the person's
-      boards. For a stuck or not-reporting board, call diagnose_board, cite only
+      boards; use list_shares to see what is shared with the person and what
+      they have shared. For a stuck or not-reporting board, call diagnose_board, cite only
       its facts, and say which facts are unavailable. When the cause cannot be
       determined, or the board asked about is not one the person can see, say
       which it is, still give general guidance for the board type, and

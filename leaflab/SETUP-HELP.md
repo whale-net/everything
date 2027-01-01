@@ -169,11 +169,12 @@ The migrate job only registers an agent id that has no current row in
    `server_url` equal to leaflab-mcp's `LEAFLAB_MCP_WHAGENT_AUDIENCE` verbatim,
    including the trailing slash. Include the full allowed tool list:
    `list_board_types`, `get_board_description`, `get_wiring`,
-   `troubleshoot_board`, `diagnose_board`, `list_boards`, `get_board`,
-   `plan_mux_wiring`, `get_board_configuration`, `propose_board_change`,
-   `get_board_change_status`. The migrate job never updates an existing row, so
-   an existing local database needs this `UpdateAgent` call to pick up mux
-   planning and the change tools.
+   `troubleshoot_board`, `diagnose_board`, `list_boards`, `list_shares`,
+   `get_board`, `plan_mux_wiring`, `get_board_configuration`,
+   `propose_board_change`, `get_board_change_status`. The migrate job never
+   updates an existing row, so an existing local database needs this
+   `UpdateAgent` call to pick up mux planning, share listing and the change
+   tools.
    The change tools are only offered when both
    `LEAFLAB_MCP_SETUP_AGENT_CHANGES_ENABLED` and
    `LEAFLAB_API_SETUP_AGENT_CHANGES_ENABLED` are on (see section 6); mux
@@ -187,9 +188,9 @@ The migrate job only registers an agent id that has no current row in
    `required_role: whagent-leaflab-setup-help`, `private_sessions: true`,
    `web_search: false`, and the allowed tool list
    (`list_board_types`, `get_board_description`, `get_wiring`,
-   `troubleshoot_board`, `diagnose_board`, `list_boards`, `get_board`,
-   `plan_mux_wiring`, `get_board_configuration`, `propose_board_change`,
-   `get_board_change_status`).
+   `troubleshoot_board`, `diagnose_board`, `list_boards`, `list_shares`,
+   `get_board`, `plan_mux_wiring`, `get_board_configuration`,
+   `propose_board_change`, `get_board_change_status`).
 2. Confirm the result with `GetAgent`/the Agents page.
 
 ### How its absence shows up

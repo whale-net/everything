@@ -469,7 +469,7 @@ func TestRealAgentsYAML_LeafLabSetupHelp(t *testing.T) {
 	require.NotNil(t, got.ToolSet[0].AllowedTools, "allowed_tools must be an explicit list, never null")
 	assert.Equal(t, []string{
 		"list_board_types", "get_board_description", "get_wiring", "troubleshoot_board",
-		"diagnose_board", "list_boards", "get_board", "plan_mux_wiring",
+		"diagnose_board", "list_boards", "list_shares", "get_board", "plan_mux_wiring",
 		"get_board_configuration", "propose_board_change", "get_board_change_status",
 	}, got.ToolSet[0].AllowedTools)
 	for _, forbidden := range []string{

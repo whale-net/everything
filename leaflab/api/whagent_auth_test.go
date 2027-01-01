@@ -681,6 +681,33 @@ func (r *whagentTwoOwnerRepo) ListBoardSensorHistory(_ context.Context, boardID 
 	return r.sensorHistoryByBoard[boardID], nil
 }
 
+func (r *whagentTwoOwnerRepo) ListSharesWithRecipient(_ context.Context, recipientUserID int64) ([]SharedWithMeRow, error) {
+	out := make([]SharedWithMeRow, 0, len(r.friendBoards[recipientUserID]))
+	for boardID, b := range r.friendBoards[recipientUserID] {
+		out = append(out, SharedWithMeRow{
+			BoardShareID: boardID, BoardID: boardID,
+			OwnerDisplayName: b.OwnerDisplayName, ViewOnly: true,
+		})
+	}
+	return out, nil
+}
+
+func (r *whagentTwoOwnerRepo) ListSharesByOwner(_ context.Context, _ int64) ([]SharedByMeRow, error) {
+	return nil, nil
+}
+
+func (r *whagentTwoOwnerRepo) FindShareRecipientByEmail(_ context.Context, _ string) (shareRecipient, error) {
+	return shareRecipient{}, nil
+}
+
+func (r *whagentTwoOwnerRepo) CreateBoardShare(_ context.Context, _, _, _ int64) (BoardShare, error) {
+	return BoardShare{}, ErrBoardShareAlreadyOpen
+}
+
+func (r *whagentTwoOwnerRepo) EndBoardShare(_ context.Context, _, _ int64) error {
+	return ErrBoardShareNotFound
+}
+
 func newWhagentTwoOwnerRepo(t *testing.T) (*whagentTwoOwnerRepo, time.Time, time.Time) {
 	t.Helper()
 	q, from, to := queryOwnerFixture(t)
@@ -810,6 +837,9 @@ func whagentTwoOwnerReadCalls(srv *LeafLabAPIServer, from, to time.Time) map[str
 		"ListSetupChangeProposals": func(ctx context.Context) (interface{}, error) {
 			return srv.ListSetupChangeProposals(ctx, &pb.ListSetupChangeProposalsRequest{})
 		},
+		"ListShares": func(ctx context.Context) (interface{}, error) {
+			return srv.ListShares(ctx, &pb.ListSharesRequest{})
+		},
 	}
 }
 
@@ -912,6 +942,10 @@ func TestWhagentClaim_TwoOwnerReadAllowlist(t *testing.T) {
 				out := resp.(*pb.ListSetupChangeProposalsResponse)
 				require.Len(t, out.Proposals, 1)
 				assert.EqualValues(t, 1, out.Proposals[0].ProposalId)
+			case "ListShares":
+				out := resp.(*pb.ListSharesResponse)
+				assert.Empty(t, out.SharedWithMe, "no share is granted to owner A in this fixture")
+				assert.Empty(t, out.SharedByMe, "owner A has granted no share in this fixture")
 			}
 
 			unlinkedResp, err := call(unlinkedCtx)
