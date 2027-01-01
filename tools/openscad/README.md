@@ -78,3 +78,9 @@ non-colliding faces — coplanar touching faces can produce a non-empty
 
 Each parameter combination is rendered with its own OpenSCAD invocation, so
 test failures identify the exact sampled pose.
+
+## Browser engine
+
+[engine/README.md](engine/README.md) covers building and publishing the
+project's own browser WebAssembly OpenSCAD engine, its manifest, licences
+and corresponding source.

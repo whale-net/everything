@@ -31,6 +31,7 @@ Build, release, and development tooling.
 - [client_codegen/README.md](client_codegen/README.md) — test that exercises a generated OpenAPI client; codegen targets themselves live under `//generated/...`
 - [openapi/README.md](openapi/README.md) — OpenAPI tooling
 - [openscad/README.md](openscad/README.md) — Hermetic OpenSCAD rules: render `.scad` models to STL and sweep simulation constraints with a pinned binary
+- [openscad/engine/README.md](openscad/engine/README.md) — build and publish the browser WebAssembly OpenSCAD engine with its manifest, licences and source archive
 
 ## Platform-Specific
 

@@ -1,0 +1,58 @@
+name: OpenSCAD Engine
+
+# Manual only: builds and publishes the browser OpenSCAD engine from pinned
+# sources. See tools/openscad/engine/README.md for the procedure.
+on:
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: Engine revision number appended to the release tag
+        required: true
+        type: string
+      dry-run:
+        description: Upload artifacts only; do not create a release
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build engine
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Build
+        run: |
+          echo "scaffold: build step implemented in the Implementation lane"
+          exit 0
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: openscad-engine
+          path: |
+            tools/openscad/engine/out/openscad.js
+            tools/openscad/engine/out/openscad.wasm
+            tools/openscad/engine/out/engine-manifest.json
+            tools/openscad/engine/out/engine-licences.tar.gz
+            tools/openscad/engine/out/openscad-source.tar.gz
+
+  # Publish is gated on the explicit dry-run=false input and holds the only
+  # contents:write permission in this workflow.
+  publish:
+    name: Publish engine release
+    needs: build
+    if: ${{ inputs.dry-run == false }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Publish
+        run: |
+          echo "scaffold: publish step implemented in the Implementation lane"
+          exit 0
