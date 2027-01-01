@@ -277,6 +277,15 @@ func TestCredentialScope_EveryWriteRPC(t *testing.T) {
 		{"SetSetupAgentChanges", notAccepted, func(ctx context.Context) (any, error) {
 			return srv.SetSetupAgentChanges(ctx, &pb.SetSetupAgentChangesRequest{Enabled: true})
 		}},
+		{"ProposeSetupChange", notAccepted, func(ctx context.Context) (any, error) {
+			return srv.ProposeSetupChange(ctx, &pb.ProposeSetupChangeRequest{})
+		}},
+		{"ApproveSetupChange", notAccepted, func(ctx context.Context) (any, error) {
+			return srv.ApproveSetupChange(ctx, &pb.ApproveSetupChangeRequest{ProposalId: 1})
+		}},
+		{"DeclineSetupChange", notAccepted, func(ctx context.Context) (any, error) {
+			return srv.DeclineSetupChange(ctx, &pb.DeclineSetupChangeRequest{ProposalId: 1})
+		}},
 	}
 	for _, r := range refused {
 		covered[r.method] = true

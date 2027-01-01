@@ -38,32 +38,34 @@ var publicMethods = map[string]bool{
 // Any method absent from this map is treated as accessWrite.
 var methodAccess = map[string]accessKind{
 	// Reads
-	"/leaflab.api.v1.LeafLabAPI/GetDeviceConfig":         accessRead,
-	"/leaflab.api.v1.LeafLabAPI/ListBoards":              accessRead,
-	"/leaflab.api.v1.LeafLabAPI/ListBoardsWithState":     accessRead,
-	"/leaflab.api.v1.LeafLabAPI/GetBoardDetail":          accessRead,
-	"/leaflab.api.v1.LeafLabAPI/GetSensorReadingHistory": accessRead,
-	"/leaflab.api.v1.LeafLabAPI/GetBoardFirmwareStatus":  accessRead,
-	"/leaflab.api.v1.LeafLabAPI/GetBoardFirmwareHistory": accessRead,
-	"/leaflab.api.v1.LeafLabAPI/ListOwnedBoards":         accessRead,
-	"/leaflab.api.v1.LeafLabAPI/ListUsers":               accessRead,
-	"/leaflab.api.v1.LeafLabAPI/GetRegionTree":           accessRead,
-	"/leaflab.api.v1.LeafLabAPI/QueryReadings":           accessRead,
-	"/leaflab.api.v1.LeafLabAPI/ExportReadings":          accessRead,
-	"/leaflab.api.v1.LeafLabAPI/GetUserSettings":         accessRead,
-	"/leaflab.api.v1.LeafLabAPI/GetSetupAgentSettings":   accessRead,
-	"/leaflab.api.v1.LeafLabAPI/ListSensorTypes":         accessRead,
-	"/leaflab.api.v1.LeafLabAPI/ListSensors":             accessRead,
-	"/leaflab.api.v1.LeafLabAPI/GetSensorChange":         accessRead,
-	"/leaflab.api.v1.LeafLabAPI/ListSensorChanges":       accessRead,
-	"/leaflab.api.v1.LeafLabAPI/ListChipTypes":           accessRead,
-	"/leaflab.api.v1.LeafLabAPI/GetSensorWiringHistory":  accessRead,
-	"/leaflab.api.v1.LeafLabAPI/GetBoardSensorTimeline":  accessRead,
-	"/leaflab.api.v1.LeafLabAPI/GetEnrolmentCodeStatus":  accessRead,
-	"/leaflab.api.v1.LeafLabAPI/GetBrowserFlashRelease":  accessRead,
-	"/leaflab.api.v1.LeafLabAPI/GetBrowserFlashPart":     accessRead,
-	"/leaflab.api.v1.LeafLabAPI/CheckBrowserFlashBoard":  accessRead,
-	"/leaflab.api.v1.LeafLabAPI/GetBrowserFlashCheckIn":  accessRead,
+	"/leaflab.api.v1.LeafLabAPI/GetDeviceConfig":          accessRead,
+	"/leaflab.api.v1.LeafLabAPI/ListBoards":               accessRead,
+	"/leaflab.api.v1.LeafLabAPI/ListBoardsWithState":      accessRead,
+	"/leaflab.api.v1.LeafLabAPI/GetBoardDetail":           accessRead,
+	"/leaflab.api.v1.LeafLabAPI/GetSensorReadingHistory":  accessRead,
+	"/leaflab.api.v1.LeafLabAPI/GetBoardFirmwareStatus":   accessRead,
+	"/leaflab.api.v1.LeafLabAPI/GetBoardFirmwareHistory":  accessRead,
+	"/leaflab.api.v1.LeafLabAPI/ListOwnedBoards":          accessRead,
+	"/leaflab.api.v1.LeafLabAPI/ListUsers":                accessRead,
+	"/leaflab.api.v1.LeafLabAPI/GetRegionTree":            accessRead,
+	"/leaflab.api.v1.LeafLabAPI/QueryReadings":            accessRead,
+	"/leaflab.api.v1.LeafLabAPI/ExportReadings":           accessRead,
+	"/leaflab.api.v1.LeafLabAPI/GetUserSettings":          accessRead,
+	"/leaflab.api.v1.LeafLabAPI/GetSetupAgentSettings":    accessRead,
+	"/leaflab.api.v1.LeafLabAPI/GetSetupChangeProposal":   accessRead,
+	"/leaflab.api.v1.LeafLabAPI/ListSetupChangeProposals": accessRead,
+	"/leaflab.api.v1.LeafLabAPI/ListSensorTypes":          accessRead,
+	"/leaflab.api.v1.LeafLabAPI/ListSensors":              accessRead,
+	"/leaflab.api.v1.LeafLabAPI/GetSensorChange":          accessRead,
+	"/leaflab.api.v1.LeafLabAPI/ListSensorChanges":        accessRead,
+	"/leaflab.api.v1.LeafLabAPI/ListChipTypes":            accessRead,
+	"/leaflab.api.v1.LeafLabAPI/GetSensorWiringHistory":   accessRead,
+	"/leaflab.api.v1.LeafLabAPI/GetBoardSensorTimeline":   accessRead,
+	"/leaflab.api.v1.LeafLabAPI/GetEnrolmentCodeStatus":   accessRead,
+	"/leaflab.api.v1.LeafLabAPI/GetBrowserFlashRelease":   accessRead,
+	"/leaflab.api.v1.LeafLabAPI/GetBrowserFlashPart":      accessRead,
+	"/leaflab.api.v1.LeafLabAPI/CheckBrowserFlashBoard":   accessRead,
+	"/leaflab.api.v1.LeafLabAPI/GetBrowserFlashCheckIn":   accessRead,
 	// Writes
 	"/leaflab.api.v1.LeafLabAPI/AddSensorChip":           accessWrite,
 	"/leaflab.api.v1.LeafLabAPI/RewireChip":              accessWrite,
@@ -85,6 +87,9 @@ var methodAccess = map[string]accessKind{
 	"/leaflab.api.v1.LeafLabAPI/SetBoardRegion":          accessWrite,
 	"/leaflab.api.v1.LeafLabAPI/SetUserTimeZone":         accessWrite,
 	"/leaflab.api.v1.LeafLabAPI/SetSetupAgentChanges":    accessWrite,
+	"/leaflab.api.v1.LeafLabAPI/ProposeSetupChange":      accessWrite,
+	"/leaflab.api.v1.LeafLabAPI/ApproveSetupChange":      accessWrite,
+	"/leaflab.api.v1.LeafLabAPI/DeclineSetupChange":      accessWrite,
 	"/leaflab.api.v1.LeafLabAPI/ImportFirmwareRelease":   accessWrite,
 	"/leaflab.api.v1.LeafLabAPI/WithdrawFirmwareRelease": accessWrite,
 	"/leaflab.api.v1.LeafLabAPI/ApproveRelease":          accessWrite,
@@ -229,10 +234,15 @@ var authenticatedMethods = map[string]bool{
 	// M10b streaming export: a read, requires a signed-in OIDC user (API tokens rejected on streams).
 	"/leaflab.api.v1.LeafLabAPI/ExportReadings": true,
 	// M8b user settings: requires a signed-in user (NFR2).
-	"/leaflab.api.v1.LeafLabAPI/GetUserSettings":       true,
-	"/leaflab.api.v1.LeafLabAPI/SetUserTimeZone":       true,
-	"/leaflab.api.v1.LeafLabAPI/GetSetupAgentSettings": true,
-	"/leaflab.api.v1.LeafLabAPI/SetSetupAgentChanges":  true,
+	"/leaflab.api.v1.LeafLabAPI/GetUserSettings":          true,
+	"/leaflab.api.v1.LeafLabAPI/SetUserTimeZone":          true,
+	"/leaflab.api.v1.LeafLabAPI/GetSetupAgentSettings":    true,
+	"/leaflab.api.v1.LeafLabAPI/SetSetupAgentChanges":     true,
+	"/leaflab.api.v1.LeafLabAPI/ProposeSetupChange":       true,
+	"/leaflab.api.v1.LeafLabAPI/GetSetupChangeProposal":   true,
+	"/leaflab.api.v1.LeafLabAPI/ListSetupChangeProposals": true,
+	"/leaflab.api.v1.LeafLabAPI/ApproveSetupChange":       true,
+	"/leaflab.api.v1.LeafLabAPI/DeclineSetupChange":       true,
 	// M9 dashboard membership reads: require a signed-in user (NFR2).
 	"/leaflab.api.v1.LeafLabAPI/ListSensorTypes": true,
 	"/leaflab.api.v1.LeafLabAPI/ListSensors":     true,
@@ -289,7 +299,8 @@ func selectiveUnaryInterceptorWithClaims(auth grpc.UnaryServerInterceptor, token
 			if err != nil {
 				return nil, err
 			}
-			return requireClaimsAndAccess(handler, info.FullMethod, allowed)(claimCtx, req)
+			allowClaimWrite := claims != nil && claims.setupAgentChanges
+			return requireClaimsAndAccessWithClaimWrites(handler, info.FullMethod, allowed, allowClaimWrite)(claimCtx, req)
 		}
 		if publicMethods[info.FullMethod] {
 			return handler(ctx, req)
@@ -334,6 +345,10 @@ func selectiveStreamInterceptorWithClaims(auth grpc.StreamServerInterceptor, tok
 // and with codes.PermissionDenied when calling a write/unclassified method
 // from an OIDC client (azp) not in allowed.
 func requireClaimsAndAccess(handler grpc.UnaryHandler, fullMethod string, allowed map[string]bool) grpc.UnaryHandler {
+	return requireClaimsAndAccessWithClaimWrites(handler, fullMethod, allowed, false)
+}
+
+func requireClaimsAndAccessWithClaimWrites(handler grpc.UnaryHandler, fullMethod string, allowed map[string]bool, allowClaimWrite bool) grpc.UnaryHandler {
 	return func(ctx context.Context, req interface{}) (interface{}, error) {
 		claims, ok := grpcauth.ClaimsFromContext(ctx)
 		if !ok {
@@ -341,6 +356,9 @@ func requireClaimsAndAccess(handler grpc.UnaryHandler, fullMethod string, allowe
 		}
 		if isWriteMethod(fullMethod) {
 			if _, isClaim := claimCallerFromContext(ctx); isClaim {
+				if allowClaimWrite && claimSetupChangeMethods[fullMethod] {
+					return handler(ctx, req)
+				}
 				return nil, status.Error(codes.PermissionDenied, "the setup agent is read-only; use LeafLab's pages instead")
 			}
 			if !allowWriteClient(claims, allowed) {

@@ -187,6 +187,7 @@ type LeafLabAPIServer struct {
 	now                func() time.Time
 	exportSemOnce      sync.Once
 	exportSem          chan struct{}
+	setupProposalLocks sync.Map
 }
 
 // WithDevUploads enables RequestDevUpload. Without it the RPC returns

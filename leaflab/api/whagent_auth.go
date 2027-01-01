@@ -43,6 +43,8 @@ type whagentAuthConfig struct {
 	Audience string
 	// UserIssuer is LeafLab's own OIDC issuer; a claim's sub_iss must equal it.
 	UserIssuer string
+	// SetupAgentChanges enables asking for approval-gated change proposals.
+	SetupAgentChanges bool
 }
 
 func (c whagentAuthConfig) complete() bool {
@@ -53,20 +55,22 @@ func (c whagentAuthConfig) complete() bool {
 // variables and LeafLab's configured OIDC issuer.
 func whagentAuthConfigFromEnv() whagentAuthConfig {
 	return whagentAuthConfig{
-		JWKSURL:    strings.TrimSpace(os.Getenv(envWhagentJWKSURL)),
-		Issuer:     strings.TrimSpace(os.Getenv(envWhagentIssuer)),
-		Audience:   strings.TrimSpace(os.Getenv(envWhagentAudience)),
-		UserIssuer: strings.TrimSpace(os.Getenv(envUserIssuer)),
+		JWKSURL:           strings.TrimSpace(os.Getenv(envWhagentJWKSURL)),
+		Issuer:            strings.TrimSpace(os.Getenv(envWhagentIssuer)),
+		Audience:          strings.TrimSpace(os.Getenv(envWhagentAudience)),
+		UserIssuer:        strings.TrimSpace(os.Getenv(envUserIssuer)),
+		SetupAgentChanges: setupAgentChangesEnabledFromEnv(os.Getenv(envSetupAgentChangesEnabled)),
 	}
 }
 
 // whagentAuth verifies whagent-net claims and enforces the closed
 // claim-caller read allowlist. A nil *whagentAuth refuses every claim.
 type whagentAuth struct {
-	verifier   *whagent.Verifier
-	issuer     string
-	audience   string
-	userIssuer string
+	verifier          *whagent.Verifier
+	issuer            string
+	audience          string
+	userIssuer        string
+	setupAgentChanges bool
 }
 
 // newWhagentAuth builds the claim path from cfg. It returns (nil, nil) when
@@ -84,10 +88,11 @@ func newWhagentAuth(ctx context.Context, cfg whagentAuthConfig, logger *slog.Log
 		logger.Info("whagent-net claim authentication enabled", "issuer", cfg.Issuer, "audience", cfg.Audience)
 	}
 	return &whagentAuth{
-		verifier:   verifier,
-		issuer:     cfg.Issuer,
-		audience:   cfg.Audience,
-		userIssuer: cfg.UserIssuer,
+		verifier:          verifier,
+		issuer:            cfg.Issuer,
+		audience:          cfg.Audience,
+		userIssuer:        cfg.UserIssuer,
+		setupAgentChanges: cfg.SetupAgentChanges,
 	}, nil
 }
 
@@ -132,21 +137,29 @@ func withClaimCaller(ctx context.Context, claim *whagent.Claim) context.Context 
 // claimReadMethods is the explicit closed allowlist of RPCs a claim caller
 // may call. Every method absent from it is refused, including every write.
 var claimReadMethods = map[string]bool{
-	claimMethodPrefix + "ListBoards":              true,
-	claimMethodPrefix + "ListBoardsWithState":     true,
-	claimMethodPrefix + "GetBoardDetail":          true,
-	claimMethodPrefix + "GetSensorReadingHistory": true,
-	claimMethodPrefix + "GetBoardFirmwareStatus":  true,
-	claimMethodPrefix + "GetRegionTree":           true,
-	claimMethodPrefix + "QueryReadings":           true,
-	claimMethodPrefix + "GetUserSettings":         true,
-	claimMethodPrefix + "ListSensorTypes":         true,
-	claimMethodPrefix + "ListSensors":             true,
-	claimMethodPrefix + "GetSensorChange":         true,
-	claimMethodPrefix + "ListSensorChanges":       true,
-	claimMethodPrefix + "ListChipTypes":           true,
-	claimMethodPrefix + "GetSensorWiringHistory":  true,
-	claimMethodPrefix + "GetBoardSensorTimeline":  true,
+	claimMethodPrefix + "ListBoards":               true,
+	claimMethodPrefix + "ListBoardsWithState":      true,
+	claimMethodPrefix + "GetBoardDetail":           true,
+	claimMethodPrefix + "GetSensorReadingHistory":  true,
+	claimMethodPrefix + "GetBoardFirmwareStatus":   true,
+	claimMethodPrefix + "GetRegionTree":            true,
+	claimMethodPrefix + "QueryReadings":            true,
+	claimMethodPrefix + "GetUserSettings":          true,
+	claimMethodPrefix + "ListSensorTypes":          true,
+	claimMethodPrefix + "ListSensors":              true,
+	claimMethodPrefix + "GetSensorChange":          true,
+	claimMethodPrefix + "ListSensorChanges":        true,
+	claimMethodPrefix + "ListChipTypes":            true,
+	claimMethodPrefix + "GetSensorWiringHistory":   true,
+	claimMethodPrefix + "GetBoardSensorTimeline":   true,
+	claimMethodPrefix + "GetSetupChangeProposal":   true,
+	claimMethodPrefix + "ListSetupChangeProposals": true,
+}
+
+// claimSetupChangeMethods are the approval-gated write RPCs a claim caller may
+// call only while LEAFLAB_API_SETUP_AGENT_CHANGES_ENABLED is on.
+var claimSetupChangeMethods = map[string]bool{
+	claimMethodPrefix + "ProposeSetupChange": true,
 }
 
 // claimDeniedMethods are actions refused to claim callers independently of
@@ -164,16 +177,25 @@ var claimDeniedMethods = map[string]string{
 	claimMethodPrefix + "GetBrowserFlashCheckIn":  "read firmware check-in",
 	claimMethodPrefix + "GetSetupAgentSettings":   "read the setup-agent change setting",
 	claimMethodPrefix + "SetSetupAgentChanges":    "change the setup-agent change setting",
+	claimMethodPrefix + "ApproveSetupChange":      "approve a change proposal",
+	claimMethodPrefix + "DeclineSetupChange":      "decline a change proposal",
 }
 
 // claimMethodRefusal reports whether fullMethod is refused to claim callers,
 // the message to return, and the operator signal cause.
 func claimMethodRefusal(fullMethod string) (message, cause string, refused bool) {
+	return claimMethodRefusalWithSetupAgentChanges(fullMethod, false)
+}
+
+func claimMethodRefusalWithSetupAgentChanges(fullMethod string, setupAgentChanges bool) (message, cause string, refused bool) {
 	if action, denied := apitoken.CredentialDenied[fullMethod]; denied {
 		return "an agent cannot " + action + "; use LeafLab's pages instead", "claim_denied_action", true
 	}
 	if action, denied := claimDeniedMethods[fullMethod]; denied {
 		return "an agent cannot " + action + "; use LeafLab's pages instead", "claim_denied_action", true
+	}
+	if setupAgentChanges && claimSetupChangeMethods[fullMethod] {
+		return "", "", false
 	}
 	if isWriteMethod(fullMethod) {
 		return "the setup agent is read-only; use LeafLab's pages instead", "claim_write_refused", true
@@ -193,7 +215,7 @@ func (a *whagentAuth) verifyClaimContext(ctx context.Context, raw, fullMethod st
 		logClaimSignal(ctx, "whagent_auth_not_configured")
 		return nil, status.Error(codes.Unauthenticated, "this whagent claim is not accepted here")
 	}
-	if msg, cause, refused := claimMethodRefusal(fullMethod); refused {
+	if msg, cause, refused := claimMethodRefusalWithSetupAgentChanges(fullMethod, a.setupAgentChanges); refused {
 		logClaimSignal(ctx, cause)
 		return nil, status.Error(codes.PermissionDenied, msg)
 	}
@@ -207,6 +229,7 @@ func (a *whagentAuth) verifyClaimContext(ctx context.Context, raw, fullMethod st
 		return nil, status.Error(codes.Unauthenticated, "invalid whagent claim")
 	}
 	ctx = withClaimCaller(ctx, claim)
+	ctx = context.WithValue(ctx, setupAgentChangesFlagKey{}, a.setupAgentChanges)
 	// The on-behalf-of subject is resolved as that user; the claim's act is never consulted.
 	ctx = grpcauth.ContextWithClaims(ctx, &grpcauth.Claims{Issuer: a.userIssuer, Subject: claim.Subject})
 	return ctx, nil

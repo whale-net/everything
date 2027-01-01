@@ -36,7 +36,7 @@ func TestCredentialPolicy_EveryWriteRPCIsPlaced(t *testing.T) {
 		"ApproveRelease", "ClearBoardOwner", "ImportFirmwareRelease",
 		"ReassignBoardOwner", "ReleaseBoard", "WithdrawFirmwareRelease",
 	}
-	unreachable := []string{"SetUserTimeZone", "SetSetupAgentChanges"}
+	unreachable := []string{"SetUserTimeZone", "SetSetupAgentChanges", "ProposeSetupChange", "ApproveSetupChange", "DeclineSetupChange"}
 
 	assertNames := func(label string, got, want []string) {
 		t.Helper()
