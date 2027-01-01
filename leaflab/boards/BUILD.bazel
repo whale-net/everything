@@ -2,11 +2,18 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 
 go_library(
     name = "boards",
-    srcs = ["boards.go"],
+    srcs = [
+        "boards.go",
+        "validate.go",
+        "wiring.go",
+    ],
     embedsrcs = glob(["data/*.yaml"]),
     importpath = "github.com/whale-net/everything/leaflab/boards",
     visibility = ["//leaflab:__subpackages__"],
-    deps = ["@in_gopkg_yaml_v3//:yaml_v3"],
+    deps = [
+        "//firmware/proto:configpb",
+        "@in_gopkg_yaml_v3//:yaml_v3",
+    ],
 )
 
 go_test(
@@ -14,4 +21,5 @@ go_test(
     size = "small",
     srcs = ["boards_test.go"],
     embed = [":boards"],
+    deps = ["//firmware/proto:configpb"],
 )

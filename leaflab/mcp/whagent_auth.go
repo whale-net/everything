@@ -49,6 +49,7 @@ var claimToolAllowlist = map[string]bool{
 	"get_sensor_wiring_history": true,
 	"list_board_types":          true,
 	"get_board_description":     true,
+	"get_wiring":                true,
 	"troubleshoot_board":        true,
 }
 
