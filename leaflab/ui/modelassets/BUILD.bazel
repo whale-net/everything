@@ -188,6 +188,21 @@ sh_test(
     ],
 )
 
+go_test(
+    name = "scad_real_engine_test",
+    size = "medium",
+    srcs = ["scad_real_engine_test.go"],
+    args = ["-test.v=true"],
+    data = [
+        "real_engine_test.mjs",
+        "//tools/openscad:node_bin",
+    ],
+    embed = [":modelassets"],
+    deps = [
+        "@com_github_stretchr_testify//require",
+    ],
+)
+
 sh_test(
     name = "scad_render_node_test",
     size = "small",
