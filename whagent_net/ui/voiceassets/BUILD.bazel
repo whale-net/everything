@@ -1,0 +1,31 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "voiceassets",
+    srcs = ["voiceassets.go"],
+    embedsrcs = glob(["*.js"]),
+    importpath = "github.com/whale-net/everything/whagent_net/ui/voiceassets",
+    visibility = ["//whagent_net/ui:__pkg__"],
+)
+
+go_test(
+    name = "voiceassets_test",
+    size = "small",
+    srcs = ["voiceassets_test.go"],
+    embed = [":voiceassets"],
+    deps = ["//whagent_net/ui/components"],
+)
+
+sh_test(
+    name = "voiceassets_node_test",
+    size = "small",
+    srcs = ["voiceassets_node_test.sh"],
+    data = [
+        "audio_store.js",
+        "audio_store_test.mjs",
+        "fake_indexeddb.mjs",
+        "signout.js",
+        "signout_test.mjs",
+        "//tools/openscad:node_bin",
+    ],
+)

@@ -215,9 +215,10 @@ func (app *App) handleGrants(w http.ResponseWriter, r *http.Request) {
 
 	data := pages.GrantsData{
 		Layout: components.LayoutData{
-			Title:  "My grants",
-			Active: "Grants",
-			User:   user,
+			Title:   "My grants",
+			Active:  "Grants",
+			User:    user,
+			UserKey: app.voiceUserKey(ctx),
 		},
 		ShowLinkASSAction:      app.assLinkURL != "",
 		ShowLinkManmanv2Action: app.manmanv2LinkURL != "",

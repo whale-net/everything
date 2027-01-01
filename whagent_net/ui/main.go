@@ -37,6 +37,7 @@ import (
 	"github.com/whale-net/everything/whagent_net/delegatedgrant"
 	"github.com/whale-net/everything/whagent_net/events"
 	"github.com/whale-net/everything/whagent_net/ui/linkassert"
+	"github.com/whale-net/everything/whagent_net/ui/voiceassets"
 )
 
 // config holds `ui`'s configuration, loaded entirely from environment
@@ -581,6 +582,10 @@ func run() error {
 // for the exact same handler rather than moved or duplicated in logic.
 func (app *App) setupRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/healthz", handleHealthz)
+
+	// Browser-held audio ES modules (voiceassets/): public static JS, no
+	// auth so the layout's signout module can load on any page.
+	mux.Handle("GET /static/voice/", http.StripPrefix("/static/voice/", voiceassets.Handler()))
 
 	// FR2/NFR1 (issue #2595): the link-assertion key's public JWKS,
 	// unauthenticated -- same posture as api's own JWKS endpoint. Must

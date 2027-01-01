@@ -19,7 +19,7 @@ func (app *App) handleDashboard(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
 	data := components.DashboardPageData{
-		Layout: components.LayoutData{Title: "Dashboard", Active: "Dashboard", User: htmxauth.GetUser(ctx)},
+		Layout: components.LayoutData{Title: "Dashboard", Active: "Dashboard", User: htmxauth.GetUser(ctx), UserKey: app.voiceUserKey(ctx)},
 	}
 	resp, err := app.session.GetDashboardSummary(ctx)
 	if err != nil {

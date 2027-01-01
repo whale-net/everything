@@ -242,9 +242,10 @@ func (app *App) handleGrantsAdmin(w http.ResponseWriter, r *http.Request) {
 
 	data := pages.GrantsAdminData{
 		Layout: components.LayoutData{
-			Title:  "All operator grants",
-			Active: "Grants",
-			User:   htmxauth.GetUser(ctx),
+			Title:   "All operator grants",
+			Active:  "Grants",
+			User:    htmxauth.GetUser(ctx),
+			UserKey: app.voiceUserKey(ctx),
 		},
 	}
 

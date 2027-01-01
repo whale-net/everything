@@ -79,9 +79,10 @@ func (app *App) listAgentOptions(ctx context.Context) ([]pages.AgentOption, erro
 func (app *App) newSessionData(ctx context.Context) pages.SessionNewData {
 	data := pages.SessionNewData{
 		Layout: components.LayoutData{
-			Title:  "Start a session",
-			Active: "New session",
-			User:   htmxauth.GetUser(ctx),
+			Title:   "Start a session",
+			Active:  "New session",
+			User:    htmxauth.GetUser(ctx),
+			UserKey: app.voiceUserKey(ctx),
 		},
 	}
 	agents, err := app.listAgentOptions(ctx)

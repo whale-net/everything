@@ -14,6 +14,10 @@ type LayoutData struct {
 	Title  string
 	Active string
 	User   *htmxauth.UserInfo
+	// UserKey is the signed-in operator's opaque audio-storage key (their
+	// issuer and subject), exposed to the /static/voice modules so stored
+	// audio is scoped to one user. Empty when signed out.
+	UserKey string
 }
 
 // navLink renders one nav entry, marking it active by exact label match.
@@ -73,6 +77,10 @@ templ headerRight(data LayoutData) {
 // navItems as Nav, headerRight (UserMenu) as HeaderRight, and
 // htmxui.Themes for the shared ThemeSwitcher mount.
 templ Layout(data LayoutData) {
+	if data.UserKey != "" {
+		<div id="voice-user-key" data-voice-user-key={ data.UserKey } hidden></div>
+	}
+	<script type="module" src="/static/voice/signout.js"></script>
 	@htmxui.Shell(htmxui.ShellData{
 		Title:       data.Title,
 		BrandLabel:  "whagent-net",

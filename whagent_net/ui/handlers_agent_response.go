@@ -526,7 +526,7 @@ func (app *App) renderAgentEditResponse(w http.ResponseWriter, r *http.Request, 
 
 func (app *App) newResponseEditData(r *http.Request, agentID string, vals components.AgentFormValues) components.AgentEditPageData {
 	data := components.AgentEditPageData{
-		Layout:  components.LayoutData{Title: "Edit " + agentID, Active: "Agents", User: htmxauth.GetUser(r.Context())},
+		Layout:  components.LayoutData{Title: "Edit " + agentID, Active: "Agents", User: htmxauth.GetUser(r.Context()), UserKey: app.voiceUserKey(r.Context())},
 		AgentID: agentID,
 		Values:  vals,
 	}

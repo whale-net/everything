@@ -59,6 +59,7 @@ go_library(
         "//whagent_net/ui/components",
         "//whagent_net/ui/linkassert",
         "//whagent_net/ui/pages",
+        "//whagent_net/ui/voiceassets",
         "@com_github_a_h_templ//:templ",
         "@com_github_google_uuid//:uuid",
         "@com_github_gorilla_sessions//:sessions",

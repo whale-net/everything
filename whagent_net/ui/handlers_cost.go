@@ -76,9 +76,10 @@ func (app *App) handleCost(w http.ResponseWriter, r *http.Request) {
 	data := components.CostPageData{
 		Filters: filters,
 		Layout: components.LayoutData{
-			Title:  "Cost",
-			Active: "Cost",
-			User:   htmxauth.GetUser(ctx),
+			Title:   "Cost",
+			Active:  "Cost",
+			User:    htmxauth.GetUser(ctx),
+			UserKey: app.voiceUserKey(ctx),
 		},
 	}
 

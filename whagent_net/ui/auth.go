@@ -7,8 +7,26 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/whale-net/everything/libs/go/auth"
+	"github.com/whale-net/everything/libs/go/htmxauth"
 	"github.com/whale-net/everything/whagent_net/mcpidentity"
 )
+
+// voiceUserKey returns the browser audio storage key for the signed-in
+// operator: the same encoded (iss, sub) pair whagent-net scopes identity
+// by. Passed to components.LayoutData so the layout can expose it to the
+// /static/voice modules. Empty when signed out or when no issuer is
+// configured (AUTH_MODE=none).
+func (app *App) voiceUserKey(ctx context.Context) string {
+	user := htmxauth.GetUser(ctx)
+	if user == nil || user.Sub == "" || app.oidcIssuer == "" {
+		return ""
+	}
+	key, err := mcpidentity.Encode(app.oidcIssuer, user.Sub)
+	if err != nil {
+		return ""
+	}
+	return key
+}
 
 // mcpCallerResolver adapts `ui`'s existing Keycloak sign-in session
 // (app.auth, //libs/go/htmxauth) to auth.CallerResolver (FR9, issue

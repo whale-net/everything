@@ -138,9 +138,10 @@ func (app *App) handleLinkASSResult(w http.ResponseWriter, r *http.Request) {
 	user := htmxauth.GetUser(r.Context())
 	data := linkASSResultMessage(r.URL.Query().Get("outcome"))
 	data.Layout = components.LayoutData{
-		Title:  "Link ASS identity",
-		Active: "Grants",
-		User:   user,
+		Title:   "Link ASS identity",
+		Active:  "Grants",
+		User:    user,
+		UserKey: app.voiceUserKey(r.Context()),
 	}
 
 	if err := RenderTempl(w, r, data.Layout.Title, pages.LinkASSResult(data)); err != nil {
@@ -202,9 +203,10 @@ func linkManmanv2ResultMessage(outcome string) pages.LinkManmanv2ResultData {
 func (app *App) handleLinkManmanv2Result(w http.ResponseWriter, r *http.Request) {
 	data := linkManmanv2ResultMessage(r.URL.Query().Get("outcome"))
 	data.Layout = components.LayoutData{
-		Title:  "Link manmanv2 identity",
-		Active: "Grants",
-		User:   htmxauth.GetUser(r.Context()),
+		Title:   "Link manmanv2 identity",
+		Active:  "Grants",
+		User:    htmxauth.GetUser(r.Context()),
+		UserKey: app.voiceUserKey(r.Context()),
 	}
 
 	if err := RenderTempl(w, r, data.Layout.Title, pages.LinkManmanv2Result(data)); err != nil {
