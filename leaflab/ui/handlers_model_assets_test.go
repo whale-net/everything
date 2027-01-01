@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"io"
 	"net"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/whale-net/everything/leaflab/ui/modelassets"
+	"github.com/whale-net/everything/libs/go/htmxauth"
 )
 
 func TestModelsCSPDeclared(t *testing.T) {
@@ -73,6 +75,9 @@ func TestModelAssets_StaleVersionAndUnknownNameRejected(t *testing.T) {
 	stale := serveModelAsset(app, staleVersion, "daisyui.css")
 	assert.Equal(t, http.StatusNotFound, stale.Code)
 	assert.Equal(t, "no-store", stale.Header().Get("Cache-Control"))
+	assert.Equal(t, modelsCSP, stale.Header().Get("Content-Security-Policy"))
+	assert.Equal(t, "nosniff", stale.Header().Get("X-Content-Type-Options"))
+	assert.Empty(t, stale.Header().Get("Content-Disposition"))
 	assert.Contains(t, stale.Body.String(), "LeafLab was updated, reload the page")
 	var daisy []byte
 	for _, asset := range modelassets.All() {
@@ -136,16 +141,54 @@ func TestModelAsset_SlowReaderReceivesLargestSTL(t *testing.T) {
 
 func TestModelAssetsRoute_UnauthenticatedRefused(t *testing.T) {
 	mux := browserFlashMuxWithOIDC(t)
-	for _, path := range []string{
-		modelassets.URL("daisyui.css"),
-		modelassets.URL("perfboard.stl"),
-	} {
+	for _, name := range []string{"daisyui.css", "theme.js", "perfboard.stl"} {
+		asset, ok := modelassets.Lookup(modelassets.Version(), name)
+		require.True(t, ok, name)
+		path := modelassets.URL(name)
 		req := httptest.NewRequest(http.MethodGet, path, nil)
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, req)
 		require.Equal(t, http.StatusSeeOther, rec.Code, path)
 		assert.True(t, strings.HasPrefix(rec.Header().Get("Location"), "/auth/login"), path)
 		assert.NotContains(t, rec.Body.String(), "data-htmxui-theme-storage-key", path)
+		assert.NotEqual(t, string(asset.Data), rec.Body.String(), path)
+		prefix := asset.Data
+		if len(prefix) > 64 {
+			prefix = prefix[:64]
+		}
+		assert.False(t, strings.Contains(rec.Body.String(), string(prefix)), "%s: response leaked asset bytes", path)
 		assert.Less(t, rec.Body.Len(), 1024, path)
 	}
+}
+
+func TestModelAssetsRoute_SignedInServesIdenticalBytes(t *testing.T) {
+	authn, err := htmxauth.NewAuthenticator(context.Background(), htmxauth.Config{
+		Mode:          htmxauth.AuthModeNone,
+		SessionSecret: "model-assets-route-test-secret",
+		SessionName:   "leaflab-ui-model-assets-route-test",
+	})
+	require.NoError(t, err)
+	app := &App{config: &Config{AuthMode: "none"}, auth: authn}
+	mux := http.NewServeMux()
+	app.setupRoutes(mux)
+
+	for _, asset := range modelassets.All() {
+		req := httptest.NewRequest(http.MethodGet, modelassets.URL(asset.Name), nil)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusOK, rec.Code, asset.Name)
+		assert.Equal(t, asset.Data, rec.Body.Bytes(), asset.Name)
+		assert.Equal(t, asset.ContentType, rec.Header().Get("Content-Type"), asset.Name)
+		assert.Equal(t, modelsCSP, rec.Header().Get("Content-Security-Policy"), asset.Name)
+		assert.Equal(t, "nosniff", rec.Header().Get("X-Content-Type-Options"), asset.Name)
+		if strings.HasSuffix(asset.Name, ".stl") {
+			assert.Equal(t, `attachment; filename="leaflab-`+asset.Name+`"`, rec.Header().Get("Content-Disposition"), asset.Name)
+		}
+	}
+
+	staleReq := httptest.NewRequest(http.MethodGet, "/models/assets/outdated/daisyui.css", nil)
+	staleRec := httptest.NewRecorder()
+	mux.ServeHTTP(staleRec, staleReq)
+	assert.Equal(t, http.StatusNotFound, staleRec.Code)
+	assert.Equal(t, "no-store", staleRec.Header().Get("Cache-Control"))
 }

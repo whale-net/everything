@@ -46,9 +46,34 @@ func TestModelsLayoutLoadsOnlyVersionedSelfHostedAssets(t *testing.T) {
 		t.Errorf("daisyui.css must load before themes.css (daisy=%d themes=%d)", daisy, themes)
 	}
 
-	for _, forbidden := range []string{"http://", "https://", "<style", " style=", "onclick=", "onload=", "onerror="} {
+	for _, forbidden := range []string{"http://", "https://", "javascript:"} {
 		if strings.Contains(body, forbidden) {
 			t.Errorf("layout contains forbidden %q: %s", forbidden, body)
+		}
+	}
+	for _, inline := range []*regexp.Regexp{
+		regexp.MustCompile(`(?i)<style\b`),
+		regexp.MustCompile(`(?i)\sstyle\s*=`),
+		regexp.MustCompile(`(?i)\son[a-z]+\s*=`),
+	} {
+		if match := inline.FindString(body); match != "" {
+			t.Errorf("layout contains inline markup %q: %s", match, body)
+		}
+	}
+
+	for _, url := range regexp.MustCompile(`(?:href|src)="([^"]+)"`).FindAllStringSubmatch(body, -1) {
+		value := url[1]
+		if !strings.HasPrefix(value, "/models/assets/") {
+			continue
+		}
+		version := modelassets.Version()
+		prefix := "/models/assets/" + version + "/"
+		if !strings.HasPrefix(value, prefix) {
+			t.Errorf("layout asset URL %q is not under current version %q", value, version)
+			continue
+		}
+		if _, ok := modelassets.Lookup(version, strings.TrimPrefix(value, prefix)); !ok {
+			t.Errorf("layout asset URL %q does not resolve in registry", value)
 		}
 	}
 
