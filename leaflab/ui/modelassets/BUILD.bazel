@@ -1,8 +1,23 @@
 load("@rules_go//go:def.bzl", "go_library", "go_test")
 
 exports_files(
-    ["model_viewer.js"],
+    [
+        "model_customize.js",
+        "model_renderer.js",
+        "model_viewer.js",
+    ],
     visibility = ["//leaflab/ui/modelassets/repro:__pkg__"],
+)
+
+exports_files(
+    [
+        "BUILD.bazel",
+        "engine.go",
+        "licences.go",
+        "modelassets.go",
+        "scad_bundle.go",
+    ],
+    visibility = ["//leaflab/ui:__pkg__"],
 )
 
 genrule(
@@ -111,6 +126,7 @@ go_library(
         "engine.go",
         "licences.go",
         "modelassets.go",
+        "scad_bundle.go",
         "versions_gen.go",
     ],
     embedsrcs = [
@@ -120,8 +136,11 @@ go_library(
         "engine_libraries.json",
         "licences/daisyui/LICENSE.txt",
         "licences/three/LICENSE.txt",
+        "model_customize.js",
+        "model_renderer.js",
         "model_viewer.js",
         "openscad.js",
+        "openscad_worker.js",
         "openscad.wasm",
         "theme.js",
         "three.core.min.js",
@@ -145,6 +164,7 @@ go_test(
         "engine_test.go",
         "licences_test.go",
         "modelassets_test.go",
+        "scad_bundle_test.go",
     ],
     embed = [":modelassets"],
     deps = [
@@ -180,6 +200,45 @@ sh_test(
         ":three_module_min_js",
         ":three_orbit_controls_js",
         ":three_stl_loader_js",
+        "//tools/openscad:node_bin",
+    ],
+)
+
+go_test(
+    name = "scad_real_engine_test",
+    size = "medium",
+    srcs = ["scad_real_engine_test.go"],
+    args = ["-test.v=true"],
+    data = [
+        "real_engine_test.mjs",
+        "//tools/openscad:node_bin",
+    ],
+    embed = [":modelassets"],
+    deps = [
+        "@com_github_stretchr_testify//require",
+    ],
+)
+
+sh_test(
+    name = "model_customize_node_test",
+    size = "small",
+    srcs = ["model_customize_node_test.sh"],
+    data = [
+        "model_customize.js",
+        "model_customize_test.mjs",
+        "//tools/openscad:node_bin",
+    ],
+)
+
+sh_test(
+    name = "scad_render_node_test",
+    size = "small",
+    srcs = ["scad_render_node_test.sh"],
+    data = [
+        "model_renderer.js",
+        "model_renderer_test.mjs",
+        "openscad_worker.js",
+        "openscad_worker_test.mjs",
         "//tools/openscad:node_bin",
     ],
 )

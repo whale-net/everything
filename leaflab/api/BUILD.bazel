@@ -3,6 +3,8 @@
 load("@rules_go//go:def.bzl", "go_binary", "go_library", "go_test")
 load("//tools/bazel:release.bzl", "release_app")
 
+exports_files(["BUILD.bazel"], visibility = ["//leaflab/ui:__pkg__"])
+
 # Read as data by //leaflab/conformance's setup-help doc test.
 exports_files(
     ["ENV.md"],
@@ -62,6 +64,7 @@ go_library(
         "setup_agent_settings.go",
         "setup_proposals.go",
         "sharing.go",
+        "support_access_store.go",
         "units.go",
         "user_settings.go",
         "visibility.go",
@@ -168,6 +171,7 @@ go_test(
         "setup_agent_settings_test.go",
         "setup_proposals_test.go",
         "sharing_test.go",
+        "support_access_test.go",
         "ui_parity_test.go",
         "units_test.go",
         "user_settings_test.go",
@@ -357,6 +361,8 @@ go_test(
         "two_owner_sensor_lifecycle_integration_test.go",
         "two_owner_setup_proposals_integration_test.go",
         "two_owner_sharing_integration_test.go",
+        "support_access_integration_test.go",
+        "two_owner_support_access_integration_test.go",
         "user_settings_integration_test.go",
         "visibility_integration_test.go",
     ],
@@ -383,6 +389,7 @@ go_test(
         "//libs/go/dbtest",
         "//libs/go/grpcauth",
         "//libs/go/migrate",
+        "//libs/go/whagent",
         "//tools/app_registry/events",
         "@com_github_rabbitmq_amqp091_go//:amqp091-go",
         "@com_github_testcontainers_testcontainers_go//:testcontainers-go",

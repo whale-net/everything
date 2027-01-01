@@ -238,6 +238,28 @@ service LeafLabAPI {
 
   // Browser flash: whether a board has reported running a build since a time.
   rpc GetBrowserFlashCheckIn(GetBrowserFlashCheckInRequest) returns (GetBrowserFlashCheckInResponse);
+
+  // Support access: an admin deliberately opens a recorded, view-only access
+  // to one user's content for 60 minutes or until ended.
+  rpc StartSupportAccess(StartSupportAccessRequest) returns (StartSupportAccessResponse);
+
+  // Support access: the admin ends an active support access early.
+  rpc EndSupportAccess(EndSupportAccessRequest) returns (EndSupportAccessResponse);
+
+  // Support access: the admin's currently active support access, if any.
+  rpc GetActiveSupportAccess(GetActiveSupportAccessRequest) returns (GetActiveSupportAccessResponse);
+
+  // Support access: find the one user to help by name, email or board.
+  rpc FindSupportUsers(FindSupportUsersRequest) returns (FindSupportUsersResponse);
+
+  // Support trail: the caller's own record of support accesses to their content.
+  rpc ListSupportTrail(ListSupportTrailRequest) returns (ListSupportTrailResponse);
+
+  // Support trail: whether the caller has an unseen support access or view.
+  rpc GetSupportNotice(GetSupportNoticeRequest) returns (GetSupportNoticeResponse);
+
+  // Support trail: the caller opens their trail, clearing the notice.
+  rpc MarkSupportTrailOpened(MarkSupportTrailOpenedRequest) returns (MarkSupportTrailOpenedResponse);
 }
 
 // ReportingState classifies a board or sensor by recency of its most recent
@@ -1605,4 +1627,100 @@ message ListSharesRequest {}
 message ListSharesResponse {
   repeated SharedWithMeShare shared_with_me = 1;
   repeated SharedByMeShare shared_by_me = 2;
+}
+
+// SupportViewKind names the kind of item recorded as viewed under an access.
+enum SupportViewKind {
+  SUPPORT_VIEW_KIND_UNSPECIFIED = 0;
+  SUPPORT_VIEW_KIND_BOARD = 1;
+  SUPPORT_VIEW_KIND_SENSOR = 2;
+  SUPPORT_VIEW_KIND_LOCATION = 3;
+}
+
+// SupportAccess is one recorded admin support access to a user's content.
+message SupportAccess {
+  int64 support_access_id = 1;
+  int64 admin_user_id = 2;
+  string admin_display_name = 3;
+  int64 target_user_id = 4;
+  string target_display_name = 5;
+  string reason = 6;
+  google.protobuf.Timestamp started_at = 7;
+  google.protobuf.Timestamp expires_at = 8;
+  // Set once the access has been ended early.
+  google.protobuf.Timestamp ended_at = 9;
+}
+
+message StartSupportAccessRequest {
+  int64 target_user_id = 1;
+  string reason = 2;
+}
+
+message StartSupportAccessResponse {
+  SupportAccess support_access = 1;
+}
+
+message EndSupportAccessRequest {
+  int64 support_access_id = 1;
+}
+
+message EndSupportAccessResponse {}
+
+message GetActiveSupportAccessRequest {}
+
+message GetActiveSupportAccessResponse {
+  // Unset when the caller has no active support access.
+  SupportAccess support_access = 1;
+}
+
+// SupportUser is one account FindSupportUsers may offer to help.
+message SupportUser {
+  int64 leaflab_user_id = 1;
+  string display_name = 2;
+  string email = 3;
+}
+
+message FindSupportUsersRequest {
+  // Exact, case-insensitive name, email, board name or device id match.
+  string query = 1;
+}
+
+message FindSupportUsersResponse {
+  repeated SupportUser users = 1;
+}
+
+// SupportAccessView is one item viewed during a support access.
+message SupportAccessView {
+  SupportViewKind view_kind = 1;
+  int64 item_id = 2;
+  // The item's name as it was when viewed.
+  string name = 3;
+  google.protobuf.Timestamp viewed_at = 4;
+}
+
+// SupportTrailEntry is one support access and everything viewed under it.
+message SupportTrailEntry {
+  SupportAccess support_access = 1;
+  repeated SupportAccessView views = 2;
+}
+
+message ListSupportTrailRequest {}
+
+message ListSupportTrailResponse {
+  repeated SupportTrailEntry entries = 1;
+  google.protobuf.Timestamp last_opened_at = 2;
+}
+
+message GetSupportNoticeRequest {}
+
+message GetSupportNoticeResponse {
+  bool has_notice = 1;
+  repeated SupportTrailEntry entries = 2;
+  google.protobuf.Timestamp last_opened_at = 3;
+}
+
+message MarkSupportTrailOpenedRequest {}
+
+message MarkSupportTrailOpenedResponse {
+  google.protobuf.Timestamp opened_at = 1;
 }

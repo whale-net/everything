@@ -41,14 +41,19 @@ func (app *App) handleModelDetail(w http.ResponseWriter, r *http.Request) {
 	}
 	enclosure, siblings := modelPageEnclosureAndSiblings(id)
 	data := pages.ModelDetailPageData{
-		Title:          model.Name + " · " + modelsPageTitle,
-		Username:       modelPageUsername(r),
-		Themes:         htmxui.Themes,
-		Model:          modelPagePartFromModel(model),
-		EnclosureName:   enclosure.Name,
-		EnclosureHolds:  enclosure.Holds,
-		Siblings:        siblings,
-		ViewerScriptURL: modelassets.URL("model_viewer.js"),
+		Title:              model.Name + " · " + modelsPageTitle,
+		Username:           modelPageUsername(r),
+		Themes:             htmxui.Themes,
+		Model:              modelPagePartFromModel(model),
+		EnclosureName:      enclosure.Name,
+		EnclosureHolds:     enclosure.Holds,
+		Siblings:           siblings,
+		ViewerScriptURL:    modelassets.URL("model_viewer.js"),
+		CustomizeScriptURL: modelassets.URL("model_customize.js"),
+		AssetBase:          "/models/assets/" + modelassets.Version() + "/",
+		Parameters:         modelPageParameters(model.Parameters),
+		NoParametersNote:   model.NoParametersNote,
+		FixedNote:          model.FixedNote,
 	}
 	if err := pages.ModelDetailPage(data).Render(r.Context(), w); err != nil {
 		app.log().Error("failed to render model detail page", "model_id", id, "err", err)
@@ -100,6 +105,39 @@ func modelPagePartFromModel(m models.Model) pages.ModelPagePart {
 		STLURL:       modelassets.URL(m.ID + ".stl"),
 		STLFileName:  models.STLFileName(m.ID),
 	}
+}
+
+func modelPageParameters(params []models.Parameter) []pages.ModelParameterView {
+	out := make([]pages.ModelParameterView, 0, len(params))
+	for _, p := range params {
+		out = append(out, pages.ModelParameterView{
+			Name:    p.Name,
+			Label:   p.Label,
+			Measure: p.Measure,
+			Unit:    p.Unit,
+			Default: p.Default,
+			Min:     p.Min,
+			Max:     p.Max,
+			Step:    p.Step,
+			Mates:   modelPageMateNames(p.Mates),
+		})
+	}
+	return out
+}
+
+func modelPageMateNames(ids []string) []string {
+	if len(ids) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(ids))
+	for _, id := range ids {
+		name := id
+		if mate, ok := models.ByID(id); ok && mate.Name != "" {
+			name = mate.Name
+		}
+		names = append(names, name)
+	}
+	return names
 }
 
 func modelPageEnclosures() []pages.ModelPageEnclosure {

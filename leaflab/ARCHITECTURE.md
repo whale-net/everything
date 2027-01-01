@@ -38,6 +38,8 @@ RabbitMQ runs `rabbitmq_auth_backend_oauth2` against the device API's JWKS);
 no shared broker user is configured. See
 [`emulator/README.md`](emulator/README.md).
 
+**Model pages render in the browser.** `GET /models/{id}` server-renders the model facts, size controls and default STL link. Customizing a model runs the OpenSCAD worker entirely in the signed-in user's browser and `leaflab-ui` keeps no render route, job or stored parameter state: the engine and script bundle are served as versioned assets and requested only on the first valid edit, and values never leave the page.
+
 ---
 
 ## Firmware Architecture
@@ -309,9 +311,19 @@ One access rule (`Repository.Access`, `leaflab/api/access.go`) answers per
 the access level, which field classes may be disclosed, the earliest readable
 date, any reading limit by location and time, and which grant allowed it (kind
 plus grant row id). Its grant kinds are an extensible set held in that rule
-alone: `owner` comes from the open `board_owner_history` row and `friend` from
-an open `board_share` row whose ownership period is still open. A friend grant
-is view-only on the board and its sensors, discloses only the board name, owner
+alone: `owner` comes from the open `board_owner_history` row, `friend` from
+an open `board_share` row whose ownership period is still open, and `support`
+from an active `support_access` row whose requesting admin is still an admin
+and whose target still owns the board. A support grant is view-only, requested
+only by the web UI's own login client (`GRPC_WEB_CLIENT_ID`) through the
+`x-leaflab-support-access` metadata, reports its access id, and yields only
+what the target currently owns within the target's current ownership window.
+A support grant discloses the same broad classes as ownership (board and owner
+names, sensors, readings, locations, configuration, wiring, changes and
+firmware) but never enrolment codes or owner contact, and it never includes
+content shared with the target. A support view request answers for the target
+only, never mixed with the admin's own boards.
+A friend grant is view-only on the board and its sensors, discloses only the board name, owner
 display name, sensor names/types/units and readings, and uses the owner's
 history window (`full_history` respected, earlier-retired sensors hidden).
 Regions, configuration, wiring, sensor changes, firmware, enrolment state and
@@ -401,15 +413,18 @@ insert.
 ---
 
 **Access registries and the caller matrix.** Every LeafLabAPI method has one
-entry in `apiAccessRules` (`leaflab/api/access_inventory_test.go`), every web UI
-route in `webAccessRules` (`leaflab/ui/access_inventory_test.go`), every agent
-tool in `toolAccessRules` (`leaflab/mcp/access_inventory_test.go`), and every
-export format in `exportAccessRules` (`leaflab/ui/access_inventory_test.go`).
-Each entry declares a shared-content rule alongside its caller rule, and the
-registry tests fail when a method, route, tool or export path has no rule, no
-known shared-content rule, or a rule names nothing registered. New grant kinds
-and caller kinds are named once in `leaflab/callermatrix` so M16 admin support
-and M17 household/location shares extend the same lists.
+entry in `apiAccessRules` (`leaflab/api/access_inventory_test.go`), grouped as
+current, history, board-write or ownership-write, and declaring both a
+shared-content rule and what an honoured support-access request does on it
+(served, refused or unaffected); every web UI route has a rule in
+`webAccessRules` (`leaflab/ui/access_inventory_test.go`), every agent tool in
+`toolAccessRules` (`leaflab/mcp/access_inventory_test.go`), and every export
+format in `exportAccessRules` (`leaflab/ui/access_inventory_test.go`). The
+registry tests fail when a method, route, tool or export path has no rule, a
+rule names nothing registered, or a rule's shared-content or support-access
+column is missing or unknown. New grant kinds and caller kinds are named once
+in `leaflab/callermatrix` so M16 admin support and M17 household/location
+shares extend the same lists.
 
 The two-owner suite (`leaflab/api/two_owner_*_integration_test.go`, fixture in
 `two_owner_fixture_integration_test.go`) runs one case per method in

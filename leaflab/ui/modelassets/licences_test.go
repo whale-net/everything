@@ -97,6 +97,10 @@ func TestAssetsWithLicenceHeaderAreAttributed(t *testing.T) {
 			continue
 		}
 		text := string(asset.Data)
+		if strings.HasPrefix(text, "// SPDX-License-Identifier: GPL-3.0-or-later") {
+			// First-party files that load the GPL engine carry their own licence line.
+			continue
+		}
 		for _, marker := range []string{"Copyright (c)", "Copyright ©", "Copyright 2010-", "SPDX-License-Identifier", "MIT License", "Apache License"} {
 			if strings.Contains(text, marker) {
 				t.Errorf("asset %q carries licence marker %q but no Component", asset.Name, marker)

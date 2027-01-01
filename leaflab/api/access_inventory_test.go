@@ -43,85 +43,100 @@ const (
 	apiSharedRoleOnly apiSharedRule = "access depends on the caller's own role only; shared grants add nothing"
 	// apiSharedMinimal: ownership check only, with a name shown only to the owner.
 	apiSharedMinimal apiSharedRule = "ownership check only: owner sees its name, non-owner sees the board exists without its name"
+
+	apiSupportServed     = "served"
+	apiSupportRefused    = "refused"
+	apiSupportUnaffected = "unaffected"
 )
 
 // apiAccessRule is the declared access rule for one LeafLabAPI method.
 // Group is the caller class the rule is grouped under; Target is the
 // inventory outcome (the text after "=>") for that method; Shared is the
-// declared rule for content another owner has shared with the caller.
+// declared rule for content another owner has shared with the caller; Support
+// is what an honoured support-access request does on that method.
 type apiAccessRule struct {
-	Group  string
-	Target string
-	Shared apiSharedRule
+	Group   string
+	Target  string
+	Shared  apiSharedRule
+	Support string
 }
 
 var apiAccessRules = map[string]apiAccessRule{
 	// current
-	"ListBoards":               {apiRuleCurrent, "ANY: all ids and device ids; CRED: OWN", apiSharedOptInRead},
-	"ListBoardsWithState":      {apiRuleCurrent, "ANY: every board with name, state, last reading, location, owner; CRED: OWN", apiSharedOptInRead},
-	"GetBoardDetail":           {apiRuleCurrent, "ANY: any board with owner contact, sensors, latest readings; CRED: OWN", apiSharedNamedRead},
-	"ListSensors":              {apiRuleCurrent, "ANY: all sensors with board and location; CRED: OWN", apiSharedOptInRead},
-	"ListSensorTypes":          {apiRuleCurrent, "ANY: types in use by anyone; CRED: types of own sensors", apiSharedOptInRead},
-	"GetRegionTree":            {apiRuleCurrent, "OWN: own locations and own sensor counts", apiSharedCallerOwn},
-	"ListOwnedBoards":          {apiRuleCurrent, "unchanged (admin only; CRED refused)", apiSharedRoleOnly},
-	"ListUsers":                {apiRuleCurrent, "unchanged (admin only; CRED refused)", apiSharedRoleOnly},
-	"GetUserSettings":          {apiRuleCurrent, "unchanged (own zone; CRED refused)", apiSharedCallerOwn},
-	"GetSetupAgentSettings":    {apiRuleCurrent, "unchanged (own setup-agent change setting; CRED refused)", apiSharedCallerOwn},
-	"GetSetupChangeProposal":   {apiRuleCurrent, "own change proposal; CRED refused", apiSharedOwnerOnly},
-	"ListSetupChangeProposals": {apiRuleCurrent, "own change proposals; CRED refused", apiSharedCallerOwn},
-	"ListChipTypes":            {apiRuleCurrent, "shared chip catalog", apiSharedPublic},
-	"GetBrowserFlashRelease":   {apiRuleCurrent, "shared firmware build; CRED refused", apiSharedPublic},
-	"GetBrowserFlashPart":      {apiRuleCurrent, "shared firmware image bytes; CRED refused", apiSharedPublic},
+	"ListBoards":               {apiRuleCurrent, "ANY: all ids and device ids; CRED: OWN", apiSharedOptInRead, apiSupportServed},
+	"ListBoardsWithState":      {apiRuleCurrent, "ANY: every board with name, state, last reading, location, owner; CRED: OWN", apiSharedOptInRead, apiSupportServed},
+	"GetBoardDetail":           {apiRuleCurrent, "ANY: any board with owner contact, sensors, latest readings; CRED: OWN", apiSharedNamedRead, apiSupportServed},
+	"ListSensors":              {apiRuleCurrent, "ANY: all sensors with board and location; CRED: OWN", apiSharedOptInRead, apiSupportServed},
+	"ListSensorTypes":          {apiRuleCurrent, "ANY: types in use by anyone; CRED: types of own sensors", apiSharedOptInRead, apiSupportServed},
+	"GetRegionTree":            {apiRuleCurrent, "OWN: own locations and own sensor counts", apiSharedCallerOwn, apiSupportServed},
+	"ListOwnedBoards":          {apiRuleCurrent, "unchanged (admin only; CRED refused)", apiSharedRoleOnly, apiSupportRefused},
+	"ListUsers":                {apiRuleCurrent, "unchanged (admin only; CRED refused)", apiSharedRoleOnly, apiSupportRefused},
+	"GetUserSettings":          {apiRuleCurrent, "unchanged (own zone; CRED refused)", apiSharedCallerOwn, apiSupportRefused},
+	"GetSetupAgentSettings":    {apiRuleCurrent, "unchanged (own setup-agent change setting; CRED refused)", apiSharedCallerOwn, apiSupportRefused},
+	"GetSetupChangeProposal":   {apiRuleCurrent, "own change proposal; CRED refused", apiSharedOwnerOnly, apiSupportRefused},
+	"ListSetupChangeProposals": {apiRuleCurrent, "own change proposals; CRED refused", apiSharedCallerOwn, apiSupportRefused},
+	"ListChipTypes":            {apiRuleCurrent, "shared chip catalog", apiSharedPublic, apiSupportUnaffected},
+	"GetBrowserFlashRelease":   {apiRuleCurrent, "shared firmware build; CRED refused", apiSharedPublic, apiSupportUnaffected},
+	"GetBrowserFlashPart":      {apiRuleCurrent, "shared firmware image bytes; CRED refused", apiSharedPublic, apiSupportUnaffected},
 
 	// Board sharing (M15-04)
-	"ShareBoard":    {apiRuleOwnershipWrite, "board owner, web sign-in only, exact verified email; no CRED", apiSharedOwnerOnly},
-	"EndBoardShare": {apiRuleOwnershipWrite, "board owner or recipient, web sign-in only; no CRED", apiSharedOwnerOnly},
-	"ListShares":    {apiRuleCurrent, "both directions of caller's board shares; CRED allowed", apiSharedShares},
+	"ShareBoard":    {apiRuleOwnershipWrite, "board owner, web sign-in only, exact verified email; no CRED", apiSharedOwnerOnly, apiSupportRefused},
+	"EndBoardShare": {apiRuleOwnershipWrite, "board owner or recipient, web sign-in only; no CRED", apiSharedOwnerOnly, apiSupportRefused},
+	"ListShares":    {apiRuleCurrent, "both directions of caller's board shares; CRED allowed", apiSharedShares, apiSupportRefused},
 
 	// history
-	"GetSensorReadingHistory": {apiRuleHistory, "OWN; CRED refused", apiSharedNamedRead},
-	"GetDeviceConfig":         {apiRuleHistory, "OWN; CRED refused", apiSharedOwnerOnly},
-	"QueryReadings":           {apiRuleHistory, "OWN; CRED refused", apiSharedOptInRead},
-	"ExportReadings":          {apiRuleHistory, "OWN; CRED refused", apiSharedOptInRead},
-	"GetSensorWiringHistory":  {apiRuleHistory, "OWN; CRED: OWN", apiSharedOwnerOnly},
-	"ListSensorChanges":       {apiRuleHistory, "OWN; CRED: OWN", apiSharedOwnerOnly},
-	"GetSensorChange":         {apiRuleHistory, "OWN; CRED: OWN", apiSharedOwnerOnly},
-	"GetBoardSensorTimeline":  {apiRuleHistory, "OWN; CRED refused", apiSharedNamedRead},
-	"GetBoardFirmwareStatus":  {apiRuleHistory, "report and dev commit from current ownership only, else not reported", apiSharedOwnerOnly},
-	"GetBoardFirmwareHistory": {apiRuleHistory, "unchanged (owner, within history window; CRED refused)", apiSharedOwnerOnly},
-	"GetEnrolmentCodeStatus":  {apiRuleHistory, "board only while owned", apiSharedOwnerOnly},
-	"CheckBrowserFlashBoard":  {apiRuleHistory, "ANY: ownership, name if unowned or own; CRED: name only if own", apiSharedMinimal},
-	"GetBrowserFlashCheckIn":  {apiRuleHistory, "ANY: build and time for unowned or own; CRED: own only", apiSharedOwnerOnly},
+	"GetSensorReadingHistory": {apiRuleHistory, "OWN; CRED refused", apiSharedNamedRead, apiSupportServed},
+	"GetDeviceConfig":         {apiRuleHistory, "OWN; CRED refused", apiSharedOwnerOnly, apiSupportServed},
+	"QueryReadings":           {apiRuleHistory, "OWN; CRED refused", apiSharedOptInRead, apiSupportServed},
+	"ExportReadings":          {apiRuleHistory, "OWN; CRED refused", apiSharedOptInRead, apiSupportRefused},
+	"GetSensorWiringHistory":  {apiRuleHistory, "OWN; CRED: OWN", apiSharedOwnerOnly, apiSupportServed},
+	"ListSensorChanges":       {apiRuleHistory, "OWN; CRED: OWN", apiSharedOwnerOnly, apiSupportServed},
+	"GetSensorChange":         {apiRuleHistory, "OWN; CRED: OWN", apiSharedOwnerOnly, apiSupportServed},
+	"GetBoardSensorTimeline":  {apiRuleHistory, "OWN; CRED refused", apiSharedNamedRead, apiSupportServed},
+	"GetBoardFirmwareStatus":  {apiRuleHistory, "report and dev commit from current ownership only, else not reported", apiSharedOwnerOnly, apiSupportServed},
+	"GetBoardFirmwareHistory": {apiRuleHistory, "unchanged (owner, within history window; CRED refused)", apiSharedOwnerOnly, apiSupportServed},
+	"GetEnrolmentCodeStatus":  {apiRuleHistory, "board only while owned", apiSharedOwnerOnly, apiSupportRefused},
+	"CheckBrowserFlashBoard":  {apiRuleHistory, "ANY: ownership, name if unowned or own; CRED: name only if own", apiSharedMinimal, apiSupportUnaffected},
+	"GetBrowserFlashCheckIn":  {apiRuleHistory, "ANY: build and time for unowned or own; CRED: own only", apiSharedOwnerOnly, apiSupportUnaffected},
 
 	// board-write
-	"PushDeviceConfig": {apiRuleBoardWrite, "unchanged (board owner, incl. CRED)", apiSharedOwnerOnly},
-	"AddSensorChip":    {apiRuleBoardWrite, "unchanged (board owner, incl. CRED)", apiSharedOwnerOnly},
-	"RewireChip":       {apiRuleBoardWrite, "unchanged (board owner, incl. CRED)", apiSharedOwnerOnly},
-	"RenameSensor":     {apiRuleBoardWrite, "unchanged (board owner, incl. CRED)", apiSharedOwnerOnly},
-	"RetireSensor":     {apiRuleBoardWrite, "unchanged (board owner, incl. CRED)", apiSharedOwnerOnly},
-	"RenameBoard":      {apiRuleBoardWrite, "unchanged (board owner, incl. CRED)", apiSharedOwnerOnly},
-	"PlaceSensor":      {apiRuleBoardWrite, "own location only", apiSharedOwnerOnly},
-	"SetBoardRegion":   {apiRuleBoardWrite, "owner only, own location", apiSharedOwnerOnly},
-	"CreateRegion":     {apiRuleBoardWrite, "under own location only", apiSharedOwnerOnly},
-	"RenameRegion":     {apiRuleBoardWrite, "owner only, own parent", apiSharedOwnerOnly},
-	"ReparentRegion":   {apiRuleBoardWrite, "owner only, own parent", apiSharedOwnerOnly},
+	"PushDeviceConfig": {apiRuleBoardWrite, "unchanged (board owner, incl. CRED)", apiSharedOwnerOnly, apiSupportRefused},
+	"AddSensorChip":    {apiRuleBoardWrite, "unchanged (board owner, incl. CRED)", apiSharedOwnerOnly, apiSupportRefused},
+	"RewireChip":       {apiRuleBoardWrite, "unchanged (board owner, incl. CRED)", apiSharedOwnerOnly, apiSupportRefused},
+	"RenameSensor":     {apiRuleBoardWrite, "unchanged (board owner, incl. CRED)", apiSharedOwnerOnly, apiSupportRefused},
+	"RetireSensor":     {apiRuleBoardWrite, "unchanged (board owner, incl. CRED)", apiSharedOwnerOnly, apiSupportRefused},
+	"RenameBoard":      {apiRuleBoardWrite, "unchanged (board owner, incl. CRED)", apiSharedOwnerOnly, apiSupportRefused},
+	"PlaceSensor":      {apiRuleBoardWrite, "own location only", apiSharedOwnerOnly, apiSupportRefused},
+	"SetBoardRegion":   {apiRuleBoardWrite, "owner only, own location", apiSharedOwnerOnly, apiSupportRefused},
+	"CreateRegion":     {apiRuleBoardWrite, "under own location only", apiSharedOwnerOnly, apiSupportRefused},
+	"RenameRegion":     {apiRuleBoardWrite, "owner only, own parent", apiSharedOwnerOnly, apiSupportRefused},
+	"ReparentRegion":   {apiRuleBoardWrite, "owner only, own parent", apiSharedOwnerOnly, apiSupportRefused},
 
 	// ownership-write
-	"CreateEnrolmentCode":     {apiRuleOwnershipWrite, "unchanged (any user, incl. CRED)", apiSharedCallerOwn},
-	"CreateRepairCode":        {apiRuleOwnershipWrite, "unchanged (board owner, incl. CRED)", apiSharedOwnerOnly},
-	"RequestDevUpload":        {apiRuleOwnershipWrite, "unchanged (board owner, incl. CRED)", apiSharedOwnerOnly},
-	"QueueDevOffer":           {apiRuleOwnershipWrite, "unchanged (board owner, incl. CRED)", apiSharedOwnerOnly},
-	"ApproveRelease":          {apiRuleOwnershipWrite, "board owner, no CRED; needs a firmware report from the current ownership", apiSharedOwnerOnly},
-	"ReleaseBoard":            {apiRuleOwnershipWrite, "unchanged (board owner, no CRED)", apiSharedOwnerOnly},
-	"ReassignBoardOwner":      {apiRuleOwnershipWrite, "admin, no CRED; also clears the board name", apiSharedRoleOnly},
-	"ClearBoardOwner":         {apiRuleOwnershipWrite, "unchanged (admin, no CRED)", apiSharedRoleOnly},
-	"SetUserTimeZone":         {apiRuleOwnershipWrite, "unchanged (self, no CRED)", apiSharedCallerOwn},
-	"SetSetupAgentChanges":    {apiRuleOwnershipWrite, "unchanged (self, no CRED)", apiSharedCallerOwn},
-	"ProposeSetupChange":      {apiRuleBoardWrite, "claim caller proposes own board change; no CRED", apiSharedOwnerOnly},
-	"ApproveSetupChange":      {apiRuleOwnershipWrite, "proposing user's web UI token only; no CRED", apiSharedOwnerOnly},
-	"DeclineSetupChange":      {apiRuleOwnershipWrite, "proposing user's web UI token only; no CRED", apiSharedOwnerOnly},
-	"ImportFirmwareRelease":   {apiRuleOwnershipWrite, "unchanged (release identity, no CRED)", apiSharedRoleOnly},
-	"WithdrawFirmwareRelease": {apiRuleOwnershipWrite, "unchanged (release identity or admin, no CRED)", apiSharedRoleOnly},
+	"CreateEnrolmentCode":     {apiRuleOwnershipWrite, "unchanged (any user, incl. CRED)", apiSharedCallerOwn, apiSupportRefused},
+	"CreateRepairCode":        {apiRuleOwnershipWrite, "unchanged (board owner, incl. CRED)", apiSharedOwnerOnly, apiSupportRefused},
+	"RequestDevUpload":        {apiRuleOwnershipWrite, "unchanged (board owner, incl. CRED)", apiSharedOwnerOnly, apiSupportRefused},
+	"QueueDevOffer":           {apiRuleOwnershipWrite, "unchanged (board owner, incl. CRED)", apiSharedOwnerOnly, apiSupportRefused},
+	"ApproveRelease":          {apiRuleOwnershipWrite, "board owner, no CRED; needs a firmware report from the current ownership", apiSharedOwnerOnly, apiSupportRefused},
+	"ReleaseBoard":            {apiRuleOwnershipWrite, "unchanged (board owner, no CRED)", apiSharedOwnerOnly, apiSupportRefused},
+	"ReassignBoardOwner":      {apiRuleOwnershipWrite, "admin, no CRED; also clears the board name", apiSharedRoleOnly, apiSupportRefused},
+	"ClearBoardOwner":         {apiRuleOwnershipWrite, "unchanged (admin, no CRED)", apiSharedRoleOnly, apiSupportRefused},
+	"SetUserTimeZone":         {apiRuleOwnershipWrite, "unchanged (self, no CRED)", apiSharedCallerOwn, apiSupportRefused},
+	"SetSetupAgentChanges":    {apiRuleOwnershipWrite, "unchanged (self, no CRED)", apiSharedCallerOwn, apiSupportRefused},
+	"ProposeSetupChange":      {apiRuleBoardWrite, "claim caller proposes own board change; no CRED", apiSharedOwnerOnly, apiSupportRefused},
+	"ApproveSetupChange":      {apiRuleOwnershipWrite, "proposing user's web UI token only; no CRED", apiSharedOwnerOnly, apiSupportRefused},
+	"DeclineSetupChange":      {apiRuleOwnershipWrite, "proposing user's web UI token only; no CRED", apiSharedOwnerOnly, apiSupportRefused},
+	"ImportFirmwareRelease":   {apiRuleOwnershipWrite, "unchanged (release identity, no CRED)", apiSharedRoleOnly, apiSupportRefused},
+	"WithdrawFirmwareRelease": {apiRuleOwnershipWrite, "unchanged (release identity or admin, no CRED)", apiSharedRoleOnly, apiSupportRefused},
+
+	// Support access (M16)
+	"StartSupportAccess":     {apiRuleOwnershipWrite, "admin, web sign-in only; no CRED", apiSharedOwnerOnly, apiSupportUnaffected},
+	"EndSupportAccess":       {apiRuleOwnershipWrite, "admin, web sign-in only; no CRED", apiSharedOwnerOnly, apiSupportUnaffected},
+	"GetActiveSupportAccess": {apiRuleCurrent, "admin, own active access; web sign-in only; no CRED", apiSharedOwnerOnly, apiSupportUnaffected},
+	"FindSupportUsers":       {apiRuleCurrent, "admin, matching users only; web sign-in only; no CRED", apiSharedOwnerOnly, apiSupportUnaffected},
+	"ListSupportTrail":       {apiRuleCurrent, "target user's own trail only; web sign-in only; no CRED", apiSharedOwnerOnly, apiSupportUnaffected},
+	"GetSupportNotice":       {apiRuleCurrent, "target user's own notice only; web sign-in only; no CRED", apiSharedOwnerOnly, apiSupportUnaffected},
+	"MarkSupportTrailOpened": {apiRuleOwnershipWrite, "target user's own trail only; web sign-in only; no CRED", apiSharedOwnerOnly, apiSupportUnaffected},
 }
 
 // apiReflectionServices are the only non-LeafLabAPI services allowed: gRPC
@@ -148,6 +163,11 @@ func TestAccessInventory_EveryMethodDeclared(t *testing.T) {
 		apiSharedOwnerOnly: true,
 		apiSharedRoleOnly:  true,
 		apiSharedMinimal:   true,
+	}
+	supportRules := map[string]bool{
+		apiSupportServed:     true,
+		apiSupportRefused:    true,
+		apiSupportUnaffected: true,
 	}
 	srv := newGRPCServer(&pb.UnimplementedLeafLabAPIServer{}, nil, nil, nil, "", nil)
 	defer srv.Stop()
@@ -188,6 +208,11 @@ func TestAccessInventory_EveryMethodDeclared(t *testing.T) {
 			t.Errorf("access rule %s has no shared-content rule", name)
 		} else if !sharedRules[rule.Shared] {
 			t.Errorf("access rule %s has unknown shared-content rule %q", name, rule.Shared)
+		}
+		if strings.TrimSpace(rule.Support) == "" {
+			t.Errorf("access rule %s has no support-access rule", name)
+		} else if !supportRules[rule.Support] {
+			t.Errorf("access rule %s has unknown support-access rule %q", name, rule.Support)
 		}
 	}
 

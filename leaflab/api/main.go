@@ -57,6 +57,7 @@ func run() error {
 	grpcOIDCClientID := getEnv("GRPC_OIDC_CLIENT_ID", "")
 	writeClientIDs := parseWriteClientIDs(getEnv("GRPC_WRITE_CLIENT_IDS", ""))
 	grantClientID := strings.TrimSpace(getEnv("GRPC_GRANT_CLIENT_ID", ""))
+	webClientID := strings.TrimSpace(getEnv("GRPC_WEB_CLIENT_ID", ""))
 	if grpcAuthMode == "none" {
 		logger.Warn("GRPC_AUTH_MODE=none — leaflab-api is running without authentication (development only)")
 	}
@@ -65,6 +66,14 @@ func run() error {
 	}
 	if err := validateGrantClient(grantClientID, writeClientIDs); err != nil {
 		return err
+	}
+	if err := validateSupportWebClient(webClientID, grantClientID, writeClientIDs); err != nil {
+		return err
+	}
+	if webClientID != "" {
+		logger.Info("admin support access enabled for the web login client", "web_client_id", webClientID)
+	} else if grpcAuthMode == string(grpcauth.AuthModeOIDC) {
+		logger.Warn("GRPC_WEB_CLIENT_ID unset: admin support access is off")
 	}
 
 	pool, err := db.NewPool(ctx, databaseURL)

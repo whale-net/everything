@@ -54,20 +54,46 @@ source links and library list are recorded in
 
 ## Interactive 3D viewer
 
-`GET /models/{id}` loads the first-party ES module
+`GET /models/{id}` loads the first-party ES modules
 `modelassets/model_viewer.js` (`mountViewer(element, deps?)` returns
-`{load(urlOrBytes), resetView(), dispose()}`) as the only script on the detail
-page. It fetches the page's default STL, validates it with three.js
+`{load(urlOrBytes), resetView(), dispose()}`) and `model_customize.js` on the
+detail page. The viewer fetches the page's default STL, validates it with three.js
 `STLLoader`, and renders it with `OrbitControls` (orbit, zoom, pan, Reset view)
 in the `#model-viewer` mount, showing the overall size in millimetres as page
 text. Three.js and its loaders are imported dynamically so a module failure
 leaves the server-rendered Download STL link and fallback message usable. No
 WebAssembly, worker or OpenSCAD request is made by the page itself. The
-detail page and the future `openscad_worker.js` response allow
+detail page and the `openscad_worker.js` response allow
 `'wasm-unsafe-eval'`; `/models` and `/models/licences` keep the stricter
 policy. `modelassets/repro` is the manual headless-Chrome harness for the
 viewer scenarios (`normal`, `no-webgl`, `module-load-fail`, `stale-version`,
 `switch-while-loading`, `phone-width`).
+
+## Customized render worker
+
+Each model also ships a `<id>.scad.json` script bundle (main script, its
+dependency sources under their relative paths, and its parameter
+declarations) under the versioned asset path. `model_renderer.js`
+(`createRenderer({modelId, assetBase, onState, workerFactory?})` returning
+`{render(values), cancel(), dispose()}`) runs at most one render worker at a
+time: a new render terminates the running worker and stale generations are
+dropped. `openscad_worker.js` loads the sibling `openscad.js`/`openscad.wasm`
+engine, re-validates every parameter against the bundle before building
+`-Dname=value` arguments from the numbers, renders with a fresh engine
+instance (`--export-format=stl`, never lowering `$fn`), and returns the STL
+bytes as a transferable. Failures report one of `download`, `outdated`,
+`memory` or `script` and the renderer recovers on the next render.
+
+`model_customize.js` (`validateValue`, `customFileName`, `mountCustomizer`)
+wires the server-rendered size controls to the renderer and viewer. It
+validates raw input before any render (bounds, step and plain-number syntax),
+keeps download unavailable until a matching render is ready, restores the
+packaged STL when every control is at its default, names customized downloads
+`leaflab-<id>_<name>-<value>...stl`, and shows status/failure actions
+(Cancel, Retry, Reset, Reload). Mating-part reminders appear on the controls
+and beside a customized download. The engine and script bundle are first
+requested on the first valid edit; values stay in the browser and no server
+route, form or storage is used.
 
 ## Screens
 
@@ -88,7 +114,7 @@ viewer scenarios (`normal`, `no-webgl`, `module-load-fail`, `stale-version`,
 | `/admin/boards` | Admin ownership | FR11-FR14 — **admin-only**: lists every currently-owned board and lets an admin reassign or clear its ownership. The "Admin" nav link is hidden for a non-admin (presentation only); the real gate is `requireAdmin` on `leaflab-api`'s `ListOwnedBoards`/`ReassignBoardOwner`/`ClearBoardOwner`/`ListUsers` RPCs — a non-admin reaching this route directly gets a 403-style page (`pages.AdminForbidden`), and calling the RPCs directly (bypassing this UI) is denied server-side regardless of what this UI shows. Admin-only mistake-correction, not a self-service release action (C25 boundary) — there is no "release my board" affordance anywhere in this UI. |
 | `/flash` | Browser flash | M11 — standalone page with its own self-hosted scripts, wasm and styles under a strict CSP; flashes a USB-connected board from current Chrome or Edge. See "Browser flash (/flash)" below. |
 | `/models` | 3D models | M18a — every catalogue model grouped by enclosure, each group naming the hardware it holds. Each part shows name, description, quantity (alternatives and wiring-dependent counts clearly marked), print orientation, supports, material and non-printed hardware or "none"; the perfboard is labelled a fit and reference model, not a part to print. Each entry links to its page. |
-| `/models/{id}` | Model detail | M18a — one model's facts, a primary Download STL action to its default STL through the versioned asset route, an empty viewer mount for the interactive viewer, and links back to the list and sibling parts of the enclosure. An unknown id is a real 404 page. |
+| `/models/{id}` | Model detail | One model's facts, server-rendered size controls, a primary Download STL action, the interactive viewer mount, and links back to the list and sibling parts of the enclosure. The controls and status customizer render customized STLs client-side without a server route or stored state. An unknown id is a real 404 page. |
 | `/help/setup` | Setup help | Signed-in setup agent conversation, reached from the menu or the flash page. Off by default (`LEAFLAB_SETUP_HELP_ENABLED`); shows a plain state when off, over the daily limit, unreachable or a turn failed, offers retry for failures and says when a limited user can try again. Warns that typed text is stored and never asks for secrets. Lists the signed-in user's pending setup-agent change proposals from LeafLab, never from model text. |
 | `/help/setup/changes/{id}` | Setup change proposal | The proposing user's approval page for one stored setup-agent change proposal. Shows the exact old and new values from LeafLab's stored proposal, every sensor it would retire (with its reading history kept), and where to turn changes on when the setting is off; another user or an admin gets a 404. Approve and decline are CSRF-protected POST controls on the page only, a second click does not apply again, and a decided proposal shows its result including refusal reason and waiting on the board. |
 

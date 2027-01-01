@@ -36,6 +36,7 @@ func TestCredentialPolicy_EveryWriteRPCIsPlaced(t *testing.T) {
 		"ApproveRelease", "ClearBoardOwner", "ImportFirmwareRelease",
 		"ReassignBoardOwner", "ReleaseBoard", "WithdrawFirmwareRelease",
 		"ShareBoard", "EndBoardShare",
+		"StartSupportAccess", "EndSupportAccess", "MarkSupportTrailOpened",
 	}
 	unreachable := []string{"SetUserTimeZone", "SetSetupAgentChanges", "ProposeSetupChange", "ApproveSetupChange", "DeclineSetupChange"}
 
