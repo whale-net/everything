@@ -15,6 +15,9 @@
 //   part-502           part download returns 502 on connect; same ending as release-502.
 //   enrol-502          enrolment code returns 502 on Flash; a failed outcome names the
 //                      enrolment step, nothing is written, Try again then flashes.
+//   connect-network    connect throws NetworkError "Failed to open serial port."; the
+//                      port remedies and a failed outcome show with Try again enabled.
+//   connect-not-found  connect throws NotFoundError; same checks as connect-network.
 
 import http from "node:http";
 import { spawn } from "node:child_process";
@@ -31,7 +34,7 @@ const WASM_EXEC_PATH = process.env.WASM_EXEC_JS;
 const ADAPTER_PATH = process.env.ADAPTER_JS;
 const CHROME = process.env.CHROME_BIN || "/usr/bin/google-chrome";
 const LATE_MS = Number(process.env.REPRO_LATE_MS || 45000);
-const SCENARIOS = ["stall-retry", "reenrol-swap", "normal", "stall-then-flash", "release-502", "part-502", "enrol-502"];
+const SCENARIOS = ["stall-retry", "reenrol-swap", "normal", "stall-then-flash", "release-502", "part-502", "enrol-502", "connect-network", "connect-not-found"];
 
 if (!SCENARIOS.includes(scenario) || !WASM_PATH || !WASM_EXEC_PATH || !ADAPTER_PATH) {
   console.error(`usage: BROWSERFLASH_WASM, WASM_EXEC_JS and ADAPTER_JS must be set; scenario is one of ${SCENARIOS.join(", ")}`);
@@ -451,6 +454,36 @@ async function run502(kind) {
   }
 }
 
+// runConnectError makes the port connect throw the named DOMException. The page
+// must show the port remedies and a failed outcome with an enabled Try again and
+// write nothing; Try again with the fault cleared must reach the mode panel.
+async function runConnectError(errName, errMessage) {
+  const retryEnabled = `${shown("browser-flash-outcome-retry")} && !document.getElementById('browser-flash-outcome-retry').disabled`;
+  const headline = `(document.getElementById('browser-flash-outcome-headline')||{}).textContent||''`;
+  const detail = `(document.getElementById('browser-flash-port-error-detail')||{}).textContent||''`;
+  await cdp.eval(`window.__fake.connectError = ${JSON.stringify({ name: errName, message: errMessage })}`);
+  await plug("A", "unknown");
+  await click("browser-flash-connect");
+  await waitFor(shown("browser-flash-outcome"), 60000, "the failed outcome");
+  await waitFor(retryEnabled, 5000, "the Try again button");
+  const h = await cdp.eval(headline);
+  const d = await cdp.eval(detail);
+  check(`${errName}: the port remedies panel is shown`, await cdp.eval(shown("browser-flash-port-error")));
+  check(`${errName}: the remedies name the open failure`, d.includes(errMessage), `detail=${JSON.stringify(d)}`);
+  check(`${errName}: the failed outcome is shown`, /^Failed/.test(h), `headline=${JSON.stringify(h)}`);
+  check(`${errName}: Try again is shown and enabled`, await cdp.eval(retryEnabled));
+  check(`${errName}: the mode panel stays hidden`, !(await cdp.eval(shown("browser-flash-mode-panel"))));
+  const log = await fullLog();
+  const mutating = log.filter((e) => CALL_OPS(e) && MUTATING(e));
+  check(`${errName}: no erase or write happened`, mutating.length === 0, `erase/write calls=${mutating.length}`);
+
+  await cdp.eval("window.__fake.connectError = null");
+  await cdp.eval("window.__fake.log.push({op:'HARNESS retry-pressed'})");
+  await click("browser-flash-outcome-retry");
+  await waitFor(shown("browser-flash-mode-panel"), 60000, "the mode panel after Try again");
+  check(`${errName}: Try again reaches the mode panel`, true);
+}
+
 // ---- main --------------------------------------------------------------------------
 async function main() {
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
@@ -479,6 +512,8 @@ async function main() {
       "release-502": () => run502("release"),
       "part-502": () => run502("part"),
       "enrol-502": () => run502("enrol"),
+      "connect-network": () => runConnectError("NetworkError", "Failed to open serial port."),
+      "connect-not-found": () => runConnectError("NotFoundError", "No port was selected."),
     };
     await runners[scenario]();
     const failed = results.filter((r) => !r.ok);
