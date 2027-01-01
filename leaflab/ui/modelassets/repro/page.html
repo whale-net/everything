@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- Hand-mirrored shell of pages/models.templ's ModelDetailPage viewer section.
+<!-- Hand-mirrored shell of pages/models.templ's viewer and customizer sections.
      The harness substitutes the __PLACEHOLDER__ values per model; keep the
      element ids and nesting in step with the templ. -->
 <html lang="en" data-theme="light">
@@ -12,7 +12,9 @@
 <body>
   <main>
     <h1>Model preview</h1>
-    <a id="model-download" href="__DOWNLOAD_HREF__" download="__DOWNLOAD_NAME__">Download STL</a>
+    <a id="model-download" class="btn btn-primary" href="__DOWNLOAD_HREF__" download="__DOWNLOAD_NAME__">Download STL</a>
+    <p id="model-download-reason" class="text-sm text-base-content/70" hidden></p>
+    <p id="model-download-mates" class="text-sm text-base-content/70" hidden></p>
     <div id="model-viewer" hidden data-stl-url="__STL_URL__" data-model-name="__MODEL_NAME__">
       <div class="card bg-base-100 border border-base-300 shadow-sm">
         <div class="card-body space-y-3">
@@ -30,11 +32,24 @@
         </div>
       </div>
     </div>
+    <section class="card bg-base-100 border border-base-300 shadow-sm" data-model-customizer data-model-id="__MODEL_ID__" data-asset-base="/models/assets/v1/" data-default-stl-url="__STL_URL__">
+      <div class="card-body space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h2 class="card-title">Sizes</h2>
+          __RESET_ALL_BUTTON__
+        </div>
+        __NO_PARAMS_NOTE__
+        __FIXED_NOTE__
+        __CUSTOMIZER_PARAMS__
+        <div id="model-customize-status" aria-live="polite" class="space-y-2"></div>
+      </div>
+    </section>
     <div id="model-viewer-fallback"><div class="alert alert-info">The interactive 3D preview could not load. The STL download above still works.</div></div>
     <p>Print details sit above the preview on the real page, and sibling parts below it.</p>
     <div id="repro-filler">__FILLER__</div>
     <p id="repro-after">After the preview</p>
   </main>
   <script type="module" src="__VIEWER_URL__"></script>
+  <script type="module" src="/models/assets/v1/model_customize.js"></script>
 </body>
 </html>

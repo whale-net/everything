@@ -46,6 +46,7 @@ go_test(
         "helpers_test.go",
         "model_licences_test.go",
         "models_layout_test.go",
+        "models_parameters_test.go",
         "models_test.go",
         "period_figures_test.go",
         "sensor_history_test.go",

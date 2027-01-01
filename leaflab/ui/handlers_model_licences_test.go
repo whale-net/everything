@@ -66,6 +66,10 @@ func TestModelLicences_PageShowsEveryComponent(t *testing.T) {
 	require.NotEmpty(t, engine.ID)
 	assert.Contains(t, body, engine.Version)
 	assert.Contains(t, body, engine.SHA256)
+	assert.Contains(t, body, engine.SHA256Subject, "page must say which artefact the engine sha256 hashes")
+	assert.Contains(t, body, "served openscad.wasm sha256 "+engine.ServedWASMSHA256)
+	assert.Contains(t, body, ">best-known<", "page must label the unpinned library versions best-known")
+	assert.NotContains(t, body, "openscad-source.tar.gz", "page must not claim the retired source tarball")
 
 	assert.NotContains(t, body, "javascript:")
 	for _, inline := range []*regexp.Regexp{
@@ -74,6 +78,52 @@ func TestModelLicences_PageShowsEveryComponent(t *testing.T) {
 		regexp.MustCompile(`(?i)\son[a-z]+\s*=`),
 	} {
 		assert.Empty(t, inline.FindString(body), "page contains inline markup")
+	}
+}
+
+// unpinnedEngineLibraryIDs are the libraries the openscad-wasm Makefile at
+// 225b86a01 clones from default branches; only these carry the best-known
+// badge on /models/licences.
+var unpinnedEngineLibraryIDs = []string{
+	"cairo", "libffi", "eigen", "fontconfig", "freetype", "harfbuzz",
+	"libexpat", "liblzma", "libzip", "zlib", "libxml2", "doubleconversion",
+}
+
+// licenceSection returns the rendered HTML for one licence card.
+func licenceSection(t *testing.T, body, id string) string {
+	t.Helper()
+	marker := `id="licence-` + id + `"`
+	start := strings.Index(body, marker)
+	if start < 0 {
+		t.Fatalf("page missing licence card %q", id)
+	}
+	rest := body[start:]
+	if end := strings.Index(rest[len(marker):], `<section `); end >= 0 {
+		return rest[:len(marker)+end]
+	}
+	return rest
+}
+
+func TestModelLicences_BestKnownBadgeOnlyOnUnpinnedLibraries(t *testing.T) {
+	app := &App{}
+	rec := serveModelLicences(app)
+	require.Equal(t, http.StatusOK, rec.Code)
+	body := rec.Body.String()
+
+	unpinned := map[string]bool{}
+	for _, id := range unpinnedEngineLibraryIDs {
+		unpinned[id] = true
+	}
+	assert.Equal(t, len(unpinnedEngineLibraryIDs), strings.Count(body, ">best-known<"), "one best-known badge per unpinned library, none elsewhere")
+
+	for _, component := range modelassets.Components() {
+		section := licenceSection(t, body, component.ID)
+		if unpinned[component.ID] {
+			want := regexp.MustCompile(`Version ` + regexp.QuoteMeta(component.Version) + `\s*<span[^>]*>best-known</span>`)
+			assert.True(t, want.MatchString(section), "unpinned library %s must show best-known beside its version", component.ID)
+			continue
+		}
+		assert.NotContains(t, section, "best-known", "pinned component %s must not carry the best-known badge", component.ID)
 	}
 }
 

@@ -54,6 +54,8 @@ var uiExcludedRoutes = map[string]string{
 	"POST /boards/{board_id}/share":            "board share management (web sign-in only)",
 	"POST /shares/{share_id}/withdraw":         "board share management (web sign-in only)",
 	"POST /shares/{share_id}/remove":           "board share management (web sign-in only)",
+	"POST /admin/support":                      "support access management (web sign-in only)",
+	"POST /admin/support/{id}/end":             "support access management (web sign-in only)",
 }
 
 // uiExcludedRPCs are the changing RPCs the UI calls that no credential may
@@ -69,6 +71,8 @@ var uiExcludedRPCs = map[string]string{
 	"DeclineSetupChange":   "user declining setup agent proposals",
 	"ShareBoard":           "web sign-in only share management (refused to credentials)",
 	"EndBoardShare":        "web sign-in only share management (refused to credentials)",
+	"StartSupportAccess":   "web sign-in only support access (refused to credentials)",
+	"EndSupportAccess":     "web sign-in only support access (refused to credentials)",
 }
 
 // uiPageRoutes are registered without a method and change no configuration.

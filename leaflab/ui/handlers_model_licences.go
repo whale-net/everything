@@ -24,14 +24,17 @@ func (app *App) handleModelLicences(w http.ResponseWriter, r *http.Request) {
 			links = append(links, pages.ModelLicenceLink{Label: link.Label, URL: link.URL})
 		}
 		licences = append(licences, pages.ModelLicence{
-			ID:          component.ID,
-			Name:        component.Name,
-			Version:     component.Version,
-			Copyright:   component.Copyright,
-			LicenceName: component.LicenceName,
-			LicenceText: component.LicenceText,
-			SHA256:      component.SHA256,
-			SourceLinks: links,
+			ID:               component.ID,
+			Name:             component.Name,
+			Version:          component.Version,
+			Copyright:        component.Copyright,
+			LicenceName:      component.LicenceName,
+			LicenceText:      component.LicenceText,
+			VersionBestKnown: component.VersionBestKnown,
+			SHA256:           component.SHA256,
+			SHA256Subject:    component.SHA256Subject,
+			ServedWASMSHA256: component.ServedWASMSHA256,
+			SourceLinks:      links,
 		})
 	}
 	data := pages.ModelLicencesPageData{
