@@ -561,6 +561,14 @@ func TestRealAgentsYAML_LeafLabSetupHelp(t *testing.T) {
 		assert.Contains(t, prompt, want)
 	}
 
+	// Show the current configuration before proposing, and check status only after proposing.
+	configIdx := strings.Index(prompt, "get_board_configuration")
+	proposeIdx := strings.Index(prompt, "propose_board_change")
+	statusIdx := strings.Index(prompt, "get_board_change_status")
+	require.True(t, configIdx >= 0 && proposeIdx >= 0 && statusIdx >= 0)
+	assert.Less(t, configIdx, proposeIdx, "prompt must show configuration before proposing a change")
+	assert.Less(t, proposeIdx, statusIdx, "prompt must propose before checking change status")
+
 	boardFacts := regexp.MustCompile(`(?i)(GPIO\d|\bBOOT\b|\bLED\b|button|\bpins?\b|blink|flash every|Elegoo|SHT3|CCS811|BH1750|TCA9548)`)
 	assert.Empty(t, boardFacts.FindString(prompt), "system prompt must hold no board facts")
 
