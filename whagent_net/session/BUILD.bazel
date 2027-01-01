@@ -96,6 +96,7 @@ go_test(
         "dashboard_integration_test.go",
         "idempotency_integration_test.go",
         "modeldef_integration_test.go",
+        "private_sessions_integration_test.go",
         "response_outcome_integration_test.go",
         "response_settings_integration_test.go",
         "sessions_integration_test.go",
