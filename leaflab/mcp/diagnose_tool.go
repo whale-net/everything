@@ -175,8 +175,11 @@ func latestDiagnoseTime(prev time.Time, ts *timestamppb.Timestamp) time.Time {
 }
 
 func diagnoseSensorItem(s *leaflabapipb.SensorDetail) DiagnoseSensorItem {
+	neverReported := s.GetReportingState() == leaflabapipb.ReportingState_REPORTING_STATE_UNSPECIFIED ||
+		s.GetReportingState() == leaflabapipb.ReportingState_REPORTING_STATE_NEVER_REPORTED
 	state := diagnoseUnavailable
-	if s.GetState() != leaflabapipb.SensorState_SENSOR_STATE_UNSPECIFIED {
+	if s.GetState() != leaflabapipb.SensorState_SENSOR_STATE_UNSPECIFIED &&
+		!(neverReported && s.GetState() == leaflabapipb.SensorState_SENSOR_STATE_ACTIVE) {
 		state = sensorStateName(s.GetState())
 	}
 	reporting := diagnoseUnavailable
@@ -187,9 +190,11 @@ func diagnoseSensorItem(s *leaflabapipb.SensorDetail) DiagnoseSensorItem {
 	if lastReading == "" {
 		lastReading = diagnoseUnavailable
 	}
-	disabled := "no"
+	disabled := diagnoseUnavailable
 	if s.GetDisabled() {
 		disabled = "yes"
+	} else if !neverReported {
+		disabled = "no"
 	}
 	return DiagnoseSensorItem{
 		SensorID:       s.GetSensorId(),
