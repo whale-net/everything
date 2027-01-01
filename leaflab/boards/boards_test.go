@@ -310,11 +310,8 @@ func TestHotspotStepsAreGroupedBeforeThePhoneChangesNetwork(t *testing.T) {
 }
 
 func TestWiringWithNoEntriesReturnsExplicitNoWiringAnswer(t *testing.T) {
-	desc := requireElegooBoardDescription(t)
-	if len(desc.Wiring) != 0 {
-		t.Fatalf("M14a elegoo description should have no wiring entries, got %d", len(desc.Wiring))
-	}
-	entries, answer := desc.WiringEntries()
+	withoutWiring := Description{Type: "elegoo_esp32", Name: "Elegoo ESP32"}
+	entries, answer := withoutWiring.WiringEntries()
 	if entries != nil {
 		t.Errorf("expected nil wiring entries, got %v", entries)
 	}

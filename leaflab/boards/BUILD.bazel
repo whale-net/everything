@@ -10,7 +10,10 @@ go_library(
     embedsrcs = glob(["data/*.yaml"]),
     importpath = "github.com/whale-net/everything/leaflab/boards",
     visibility = ["//leaflab:__subpackages__"],
-    deps = ["@in_gopkg_yaml_v3//:yaml_v3"],
+    deps = [
+        "//firmware/proto:configpb",
+        "@in_gopkg_yaml_v3//:yaml_v3",
+    ],
 )
 
 go_test(

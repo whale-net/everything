@@ -15,7 +15,7 @@ import (
 	"github.com/whale-net/everything/leaflab/boards"
 )
 
-var helpToolNames = []string{"list_board_types", "get_board_description", "troubleshoot_board"}
+var helpToolNames = []string{"list_board_types", "get_board_description", "get_wiring", "troubleshoot_board"}
 
 func newHelpToolsSession(t *testing.T, catalog *boards.Catalog) *mcp.ClientSession {
 	t.Helper()
@@ -116,8 +116,8 @@ func TestHelpTools_SectionFilterAndWiringAnswers(t *testing.T) {
 		if len(out.Wiring) == 0 {
 			assert.Equal(t, boards.NoWiringAnswer, out.WiringAnswer)
 			assert.Contains(t, strings.ToLower(text), "no wiring")
+			assert.NotContains(t, strings.ToLower(text), "gpio", "no-wiring section must not assign pins")
 		}
-		assert.NotContains(t, strings.ToLower(text), "gpio", "wiring section must not assign pins")
 		assert.NotEmpty(t, out.MuxPlanningAnswer)
 		assert.Contains(t, strings.ToLower(out.MuxPlanningAnswer), "not yet offered")
 		assert.NotContains(t, strings.ToLower(out.MuxPlanningAnswer), "layout:")
@@ -268,6 +268,27 @@ func TestHelpTools_ReturnedContentMentionsNoRepoBuildDevToolOrDatabase(t *testin
 				`{"board_type":"`+bt+`","section":"`+section+`"}`)
 			require.False(t, res.IsError, text)
 			collect(res)
+		}
+
+		for _, args := range []string{
+			`{}`,
+			`{"board_type":"` + bt + `"}`,
+			`{"board_type":"` + bt + `","part":""}`,
+			`{"board_type":"` + bt + `","part":"totally unknown part"}`,
+			`{"board_type":"` + bt + `","part":"TCA9548A layout"}`,
+			`{"board_type":"unsupported_board","part":"SHT31-D"}`,
+		} {
+			res, _ := helpToolsCall(t, session, "get_wiring", args)
+			collect(res)
+		}
+
+		for _, wiring := range full.Wiring {
+			for _, part := range append([]string{wiring.Part}, wiring.Aliases...) {
+				res, text := helpToolsCall(t, session, "get_wiring",
+					`{"board_type":"`+bt+`","part":`+mustJSON(t, part)+`}`)
+				require.False(t, res.IsError, text)
+				collect(res)
+			}
 		}
 
 		for _, ts := range full.Troubleshooting {

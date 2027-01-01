@@ -65,6 +65,7 @@ var toolAccessRules = map[string]toolAccessRule{
 	"list_chip_types":           {kind: accessInventoryShared, target: "unchanged, shared catalog"},
 	"list_board_types":          {kind: accessInventoryLocal, target: "built-in board knowledge, no user data"},
 	"get_board_description":     {kind: accessInventoryLocal, target: "built-in board knowledge, no user data"},
+	"get_wiring":                {kind: accessInventoryLocal, target: "built-in board knowledge, no user data"},
 	"troubleshoot_board":        {kind: accessInventoryLocal, target: "built-in board knowledge, no user data"},
 
 	"push_device_config":    {kind: accessInventoryWrite, target: "board owner, incl. CRED"},
@@ -134,6 +135,7 @@ func accessInventoryFixtures() map[string]accessInventoryFixture {
 	}
 	fixtures["list_board_types"] = accessInventoryFixture{args: `{}`}
 	fixtures["get_board_description"] = accessInventoryFixture{args: `{"board_type":"elegoo_esp32"}`}
+	fixtures["get_wiring"] = accessInventoryFixture{args: `{"board_type":"elegoo_esp32","part":"SHT31-D"}`}
 	fixtures["troubleshoot_board"] = accessInventoryFixture{args: `{"board_type":"elegoo_esp32","symptom":"no network"}`}
 	return fixtures
 }

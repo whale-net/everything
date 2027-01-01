@@ -101,8 +101,6 @@ func registerHelpTools(srv *mcp.Server) {
 
 // registerHelpToolsWithCatalog registers the same tools over catalog; a nil
 // catalog serves the embedded board descriptions.
-var errGetWiringNotImplemented = errors.New("get_wiring: not implemented")
-
 func registerHelpToolsWithCatalog(srv *mcp.Server, catalog *boards.Catalog) {
 	loadCatalog := func() (*boards.Catalog, error) {
 		if catalog != nil {
@@ -208,7 +206,45 @@ func registerHelpToolsWithCatalog(srv *mcp.Server, catalog *boards.Catalog) {
 		Description: "Give the pin-by-pin wiring table for one part on a supported board type: unplug first, supply voltage, each sensor pin and its board pin, I2C address and address-select pin, pull-ups, and chip-specific pins. A part with no entry says LeafLab has no wiring for this and assigns no pins; a multiplexer layout request is answered as not yet offered, none proposed." + helpStepGuidance,
 		Annotations: readOnly,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in GetWiringInput) (*mcp.CallToolResult, GetWiringOutput, error) {
-		return nil, GetWiringOutput{}, errGetWiringNotImplemented
+		boardType := strings.TrimSpace(in.BoardType)
+		if boardType == "" {
+			return nil, GetWiringOutput{}, errors.New("board_type is required: ask the user which board they have by what is visible on it")
+		}
+		part := strings.TrimSpace(in.Part)
+		if part == "" {
+			return nil, GetWiringOutput{}, errors.New("part is required: ask the user which sensor or part they want to wire")
+		}
+		cat, err := loadCatalog()
+		if err != nil {
+			return nil, GetWiringOutput{}, fmt.Errorf("board information is not available: %w", err)
+		}
+		desc, err := cat.GetBoardDescription(boards.BoardType(boardType))
+		if err != nil {
+			if errors.Is(err, boards.ErrUnsupportedBoardType) {
+				return nil, GetWiringOutput{}, unsupportedBoardTypeError(boardType)
+			}
+			return nil, GetWiringOutput{}, err
+		}
+		out := GetWiringOutput{BoardType: string(desc.Type), Part: part}
+		if boards.IsMuxLayoutRequest(part) {
+			out.MuxPlanningAnswer = boards.MuxPlanningAnswer
+			return nil, out, nil
+		}
+		entry, err := cat.Wiring(desc.Type, part)
+		if err != nil {
+			switch {
+			case errors.Is(err, boards.ErrNoWiring):
+				out.WiringAnswer = boards.NoWiringAnswer
+				return nil, out, nil
+			case errors.Is(err, boards.ErrUnsupportedBoardType):
+				return nil, GetWiringOutput{}, unsupportedBoardTypeError(boardType)
+			default:
+				return nil, GetWiringOutput{}, err
+			}
+		}
+		out.Part = entry.Part
+		out.Wiring = &entry
+		return nil, out, nil
 	})
 
 	mcp.AddTool(srv, &mcp.Tool{
