@@ -167,10 +167,36 @@ func TestTranscribeRestrictProviders(t *testing.T) {
 		if !se.NotCharged {
 			t.Errorf("NotCharged = false want true for 4xx rejection")
 		}
+		if strings.Contains(err.Error(), "No endpoints found") {
+			t.Errorf("error includes raw response body: %v", err)
+		}
 		if got := atomic.LoadInt32(&hits); got != 1 {
 			t.Errorf("server saw %d requests, want 1 (no retry without restriction)", got)
 		}
 	})
+}
+
+func TestSpeechSamplesAreSmallGeneratedClips(t *testing.T) {
+	cases := []struct {
+		file  string
+		magic []byte
+	}{
+		{"sample.webm", []byte{0x1a, 0x45, 0xdf, 0xa3}},
+		{"sample.m4a", []byte("ftyp")},
+	}
+	for _, tc := range cases {
+		raw := speechSample(t, tc.file)
+		if len(raw) == 0 || len(raw) >= 50*1024 {
+			t.Errorf("%s size = %d, want 1..50KB", tc.file, len(raw))
+		}
+		if tc.file == "sample.m4a" {
+			if !bytes.Contains(raw[:min(len(raw), 64)], tc.magic) {
+				t.Errorf("%s missing 'ftyp' box near start", tc.file)
+			}
+		} else if !bytes.HasPrefix(raw, tc.magic) {
+			t.Errorf("%s missing EBML magic", tc.file)
+		}
+	}
 }
 
 func TestTranscribeCostAndGenerationID(t *testing.T) {
@@ -225,10 +251,11 @@ func TestTranscribeErrorClassification(t *testing.T) {
 	// 4xx
 	t.Run("4xx", func(t *testing.T) {
 		hits := new(int32)
+		const secretMarker = "raw-body-secret-4xx-9931"
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			atomic.AddInt32(hits, 1)
 			w.WriteHeader(http.StatusBadRequest)
-			w.Write([]byte(`{"error":{"message":"bad request"}}`))
+			w.Write([]byte(`{"error":{"message":"bad request ` + secretMarker + `"}}`))
 		}))
 		defer srv.Close()
 		c := NewClient("k", srv.URL, option.WithHTTPClient(srv.Client()))
@@ -240,6 +267,9 @@ func TestTranscribeErrorClassification(t *testing.T) {
 		if !se.NotCharged {
 			t.Errorf("NotCharged = false, want true")
 		}
+		if strings.Contains(err.Error(), secretMarker) {
+			t.Errorf("error includes raw response body: %v", err)
+		}
 		if got := atomic.LoadInt32(hits); got != 1 {
 			t.Errorf("hits = %d, want 1", got)
 		}
@@ -248,10 +278,11 @@ func TestTranscribeErrorClassification(t *testing.T) {
 	// 5xx
 	t.Run("5xx", func(t *testing.T) {
 		hits := new(int32)
+		const secretMarker = "raw-body-secret-5xx-4417"
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			atomic.AddInt32(hits, 1)
 			w.WriteHeader(http.StatusInternalServerError)
-			w.Write([]byte(`{"error":{"message":"upstream failure"}}`))
+			w.Write([]byte(`{"error":{"message":"upstream failure ` + secretMarker + `"}}`))
 		}))
 		defer srv.Close()
 		c := NewClient("k", srv.URL, option.WithHTTPClient(srv.Client()))
@@ -262,6 +293,9 @@ func TestTranscribeErrorClassification(t *testing.T) {
 		}
 		if se.NotCharged {
 			t.Errorf("NotCharged = true, want false for 5xx")
+		}
+		if strings.Contains(err.Error(), secretMarker) {
+			t.Errorf("error includes raw response body: %v", err)
 		}
 		if got := atomic.LoadInt32(hits); got != 1 {
 			t.Errorf("hits = %d, want 1", got)
@@ -343,6 +377,24 @@ func (h *captureHandler) Handle(ctx context.Context, r slog.Record) error {
 }
 func (h *captureHandler) WithAttrs(attrs []slog.Attr) slog.Handler { return h }
 func (h *captureHandler) WithGroup(name string) slog.Handler       { return h }
+
+func TestTranscribeDecodeErrorOmitsBody(t *testing.T) {
+	const rawBody = "not-json-secret-body-7721"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(rawBody))
+	}))
+	defer srv.Close()
+	c := NewClient("k", srv.URL, option.WithHTTPClient(srv.Client()))
+	_, err := c.Transcribe(context.Background(), TranscriptionRequest{Model: "m", Audio: []byte("x"), Format: "webm"})
+	var se *SpeechError
+	if !errors.As(err, &se) {
+		t.Fatalf("expected SpeechError, got %v", err)
+	}
+	if strings.Contains(err.Error(), rawBody) {
+		t.Errorf("decode error includes raw response body: %v", err)
+	}
+}
 
 func TestTranscribeDoesNotLeakAudioOrTranscript(t *testing.T) {
 	audio := speechSample(t, "sample.webm")
