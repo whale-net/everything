@@ -74,6 +74,17 @@ func DecideSticker(in StickerInput) StickerView {
 	}
 }
 
+// OnEraseStart forwards progress to report and calls onErase when a write
+// begins its whole-board erase, which destroys the board's sticker password.
+func OnEraseStart(report ProgressReporter, onErase func()) ProgressReporter {
+	return func(p Progress) {
+		if p.Step == StepErase && onErase != nil {
+			onErase()
+		}
+		report.report(p)
+	}
+}
+
 // ReadStickerBoard reads only the connected board's identity partition and parses it.
 func ReadStickerBoard(ctx context.Context, flasher SerialFlasher) (Board, error) {
 	return ReadStickerBoardWithProgress(ctx, flasher, nil)

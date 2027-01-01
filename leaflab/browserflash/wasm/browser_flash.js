@@ -624,6 +624,9 @@ function renderStickerView(view) {
 }
 
 function showStickerPassword(state) {
+  if (state && state.sticker_password_erased) {
+    forgetSticker();
+  }
   if (state && state.sticker_password_available && state.sticker_password) {
     rememberSticker(state.device_id || activeDeviceID, state.sticker_password);
     renderStickerPanel();
@@ -957,6 +960,10 @@ function progressFor(attempt) {
       return;
     }
     touchAttempt(attempt, update.step);
+    // The whole-board erase destroys the old sticker password, so it leaves the page as soon as the erase begins.
+    if (update.step === "erase") {
+      forgetSticker();
+    }
     showActivity({ text: update.label, warn: writeInProgress, done: update.done, total: update.total });
   };
 }
