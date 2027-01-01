@@ -213,7 +213,7 @@ func TestWhagentClaim_ValidClaimMapsSubjectAndIgnoresActor(t *testing.T) {
 	token := key.mint(t, whagent.MintRequest{
 		Actor: whagent.Actor{Subject: "admin-actor", AgentID: "some-agent-v9"},
 	})
-	interceptor := selectiveUnaryInterceptorWithClaims(oidcMustNotRun(t), nil, auth)
+	interceptor := selectiveUnaryInterceptorWithClaims(oidcMustNotRun(t), nil, auth, grpcauth.AuthModeOIDC)
 
 	var gotClaim *whagent.Claim
 	var gotClaims *grpcauth.Claims
@@ -249,7 +249,7 @@ func TestWhagentAuth_UnsetConfigRefusesClaimBearer(t *testing.T) {
 
 	key := newWhagentTestKey(t)
 	token := key.mint(t, whagent.MintRequest{})
-	interceptor := selectiveUnaryInterceptorWithClaims(unaryAuth, nil, nil)
+	interceptor := selectiveUnaryInterceptorWithClaims(unaryAuth, nil, nil, grpcauth.AuthModeOIDC)
 	handler, reached := reachedHandler()
 	_, err = interceptor(whagentBearerCtx(token), nil,
 		&grpc.UnaryServerInfo{FullMethod: claimMethodPrefix + "ListBoards"}, handler)
@@ -388,7 +388,7 @@ func TestWhagentClaim_RefusalsAndVerificationFailuresLogAndTraceCause(t *testing
 	var tokens []string
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			interceptor := selectiveUnaryInterceptorWithClaims(oidcMustNotRun(t), nil, tc.auth)
+			interceptor := selectiveUnaryInterceptorWithClaims(oidcMustNotRun(t), nil, tc.auth, grpcauth.AuthModeOIDC)
 			handler, reached := reachedHandler()
 			logsBefore, tracesBefore := capture.Logs(), capture.Traces()
 			_, err := interceptor(whagentBearerCtx(tc.token), "PLANTED-REQUEST-ARG",
@@ -408,7 +408,7 @@ func TestWhagentClaim_RefusalsAndVerificationFailuresLogAndTraceCause(t *testing
 	}
 
 	t.Run("stream refused", func(t *testing.T) {
-		interceptor := selectiveStreamInterceptorWithClaims(streamAuthMustNotRun(t), nil, auth)
+		interceptor := selectiveStreamInterceptorWithClaims(streamAuthMustNotRun(t), nil, auth, grpcauth.AuthModeOIDC)
 		reached := false
 		logsBefore, tracesBefore := capture.Logs(), capture.Traces()
 		err := interceptor(nil, &fakeServerStream{ctx: whagentBearerCtx(validToken)},
@@ -445,7 +445,7 @@ func TestWhagentClaim_ClosedAllowlistCoversEveryServiceRPC(t *testing.T) {
 	key := newWhagentTestKey(t)
 	auth := newWhagentTestAuth(t, key, whagentTestIssuer)
 	token := key.mint(t, whagent.MintRequest{})
-	interceptor := selectiveUnaryInterceptorWithClaims(oidcMustNotRun(t), nil, auth)
+	interceptor := selectiveUnaryInterceptorWithClaims(oidcMustNotRun(t), nil, auth, grpcauth.AuthModeOIDC)
 
 	gs := grpc.NewServer()
 	pb.RegisterLeafLabAPIServer(gs, &pb.UnimplementedLeafLabAPIServer{})
@@ -500,7 +500,7 @@ func TestWhagentClaim_DeniedActionsRefusedIndependentlyOfReadWriteRule(t *testin
 	key := newWhagentTestKey(t)
 	auth := newWhagentTestAuth(t, key, whagentTestIssuer)
 	token := key.mint(t, whagent.MintRequest{})
-	interceptor := selectiveUnaryInterceptorWithClaims(oidcMustNotRun(t), nil, auth)
+	interceptor := selectiveUnaryInterceptorWithClaims(oidcMustNotRun(t), nil, auth, grpcauth.AuthModeOIDC)
 
 	denied := map[string]string{}
 	for method, action := range apitoken.CredentialDenied {
@@ -1038,7 +1038,7 @@ func TestWhagentClaim_BoardOwnerReadsRunningBuildAndLatestUpdateResult(t *testin
 	key := newWhagentTestKey(t)
 	auth := newWhagentTestAuth(t, key, whagentTestIssuer)
 	token := key.mint(t, whagent.MintRequest{})
-	interceptor := selectiveUnaryInterceptorWithClaims(oidcMustNotRun(t), nil, auth)
+	interceptor := selectiveUnaryInterceptorWithClaims(oidcMustNotRun(t), nil, auth, grpcauth.AuthModeOIDC)
 	resp, err := interceptor(whagentBearerCtx(token), &pb.GetBoardFirmwareStatusRequest{BoardId: 10},
 		&grpc.UnaryServerInfo{FullMethod: claimMethodPrefix + "GetBoardFirmwareStatus"},
 		func(ctx context.Context, req interface{}) (interface{}, error) {
