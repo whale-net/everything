@@ -56,15 +56,27 @@ mapfile -t SOURCE_ROWS < <(python3 -c '
 import json, sys
 lock = json.load(open(sys.argv[1]))
 for s in lock["sources"]:
-    print(s["file"], s["sha256"], s["url"])
+    print(s["file"], s["sha256"], s["url"], *s.get("mirrors", []))
 ' "$LOCK")
 
 for row in "${SOURCE_ROWS[@]}"; do
-  read -r file sha url <<<"$row"
+  read -r file sha url_list <<<"$row"
   dest="$SOURCE_CACHE/$file"
   if [ ! -f "$dest" ]; then
     echo "fetching $file" >&2
-    curl -fsSL --retry 3 --max-time 600 -o "$dest.part" "$url"
+    fetched=0
+    for url in $url_list; do
+      if curl -fsSL --retry 2 --max-time 300 -o "$dest.part" "$url"; then
+        fetched=1
+        break
+      fi
+      echo "fetch failed from $url" >&2
+    done
+    if [ "$fetched" -ne 1 ]; then
+      echo "could not fetch $file from any mirror" >&2
+      rm -f "$dest.part"
+      exit 1
+    fi
     mv "$dest.part" "$dest"
   fi
   actual="$(sha256sum "$dest" | awk '{print $1}')"

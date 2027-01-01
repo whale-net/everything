@@ -71,6 +71,19 @@ func allFieldClasses() map[FieldClass]bool {
 	}
 }
 
+// friendFieldClasses is the disclosure set for a friend (view-only) grant.
+// Location, configuration, wiring, sensor changes, firmware, enrolment and
+// owner contact are never disclosed.
+func friendFieldClasses() map[FieldClass]bool {
+	return map[FieldClass]bool{
+		FieldBoardName:  true,
+		FieldOwnerName:  true,
+		FieldSensorName: true,
+		FieldSensorType: true,
+		FieldReadings:   true,
+	}
+}
+
 // ReadingLimit narrows readings by location and time. Empty RegionIDs means
 // no location limit; a zero From and nil To mean no time limit.
 type ReadingLimit struct {
@@ -98,15 +111,16 @@ type Thing struct {
 // Callers use it to decide visibility, disclosure and the history window,
 // and may only narrow results by the reported grant.
 type AccessAnswer struct {
-	UserID       int64
-	Thing        Thing
-	MaySee       bool
-	MayChange    bool
-	Level        AccessLevel
-	Disclose     map[FieldClass]bool
-	Earliest     time.Time
-	ReadingLimit *ReadingLimit
-	Grant        *GrantRef
+	UserID           int64
+	Thing            Thing
+	MaySee           bool
+	MayChange        bool
+	Level            AccessLevel
+	Disclose         map[FieldClass]bool
+	Earliest         time.Time
+	ReadingLimit     *ReadingLimit
+	Grant            *GrantRef
+	OwnerDisplayName string
 }
 
 // Discloses reports whether the answer allows disclosing class.
@@ -115,10 +129,11 @@ func (a AccessAnswer) Discloses(class FieldClass) bool {
 }
 
 type boardGrant struct {
-	historyID int64
-	from      time.Time
-	full      bool
-	deviceID  string
+	historyID        int64
+	from             time.Time
+	full             bool
+	deviceID         string
+	ownerDisplayName string
 }
 
 type regionGrant struct {
@@ -128,11 +143,13 @@ type regionGrant struct {
 }
 
 // accessResolver holds the grants for one user so every thing is decided by
-// the same owner/field logic. Grant kinds are added here only: board_share
-// (friend) rows are not honoured yet.
+// the same owner/field logic. Grant kinds are added here only: owner grants
+// come from board_owner_history and friend grants from open board_share rows
+// on a still-open ownership period.
 type accessResolver struct {
 	userID  int64
 	boards  map[int64]boardGrant
+	friends map[int64]friendGrant
 	regions map[int64]regionGrant
 }
 
@@ -140,6 +157,7 @@ func (r *Repository) loadAccessResolver(ctx context.Context, userID int64) (*acc
 	res := &accessResolver{
 		userID:  userID,
 		boards:  map[int64]boardGrant{},
+		friends: map[int64]friendGrant{},
 		regions: map[int64]regionGrant{},
 	}
 	if userID == 0 {
@@ -147,9 +165,11 @@ func (r *Repository) loadAccessResolver(ctx context.Context, userID int64) (*acc
 	}
 
 	rows, err := r.db.Query(ctx, `
-		SELECT boh.board_id, boh.board_owner_history_id, boh.valid_from, boh.full_history, b.device_id
+		SELECT boh.board_id, boh.board_owner_history_id, boh.valid_from, boh.full_history, b.device_id,
+		       COALESCE(NULLIF(u.display_name, ''), NULLIF(u.preferred_username, ''), '')
 		FROM board_owner_history boh
 		JOIN board b ON b.board_id = boh.board_id
+		JOIN leaflab_user u ON u.leaflab_user_id = boh.leaflab_user_id
 		WHERE boh.leaflab_user_id = $1 AND boh.valid_to IS NULL
 	`, userID)
 	if err != nil {
@@ -158,7 +178,7 @@ func (r *Repository) loadAccessResolver(ctx context.Context, userID int64) (*acc
 	for rows.Next() {
 		var boardID int64
 		var g boardGrant
-		if err := rows.Scan(&boardID, &g.historyID, &g.from, &g.full, &g.deviceID); err != nil {
+		if err := rows.Scan(&boardID, &g.historyID, &g.from, &g.full, &g.deviceID, &g.ownerDisplayName); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("scan board grant for user %d: %w", userID, err)
 		}
@@ -169,6 +189,38 @@ func (r *Repository) loadAccessResolver(ctx context.Context, userID int64) (*acc
 		return nil, fmt.Errorf("iterate board grants for user %d: %w", userID, err)
 	}
 	rows.Close()
+
+	frows, err := r.db.Query(ctx, `
+		SELECT bs.board_share_id, bs.board_id, bs.board_owner_history_id, boh.valid_from,
+		       boh.full_history, b.device_id,
+		       COALESCE(NULLIF(u.display_name, ''), NULLIF(u.preferred_username, ''), '')
+		FROM board_share bs
+		JOIN board_owner_history boh ON boh.board_owner_history_id = bs.board_owner_history_id
+		JOIN board b ON b.board_id = bs.board_id
+		JOIN leaflab_user u ON u.leaflab_user_id = boh.leaflab_user_id
+		WHERE bs.recipient_leaflab_user_id = $1
+		  AND bs.valid_to IS NULL
+		  AND boh.valid_to IS NULL
+		  AND boh.board_id = bs.board_id
+		ORDER BY bs.board_share_id
+	`, userID)
+	if err != nil {
+		return nil, fmt.Errorf("load friend grants for user %d: %w", userID, err)
+	}
+	for frows.Next() {
+		var g friendGrant
+		if err := frows.Scan(&g.shareID, &g.boardID, &g.ownerHistoryID, &g.validFrom,
+			&g.fullHistory, &g.deviceID, &g.ownerDisplayName); err != nil {
+			frows.Close()
+			return nil, fmt.Errorf("scan friend grant for user %d: %w", userID, err)
+		}
+		res.friends[g.boardID] = g
+	}
+	if err := frows.Err(); err != nil {
+		frows.Close()
+		return nil, fmt.Errorf("iterate friend grants for user %d: %w", userID, err)
+	}
+	frows.Close()
 
 	rrows, err := r.db.Query(ctx, `
 		SELECT rg.region_id, rg.name, rg.parent_region_id, COALESCE(u.display_name, '')
@@ -198,18 +250,32 @@ func (r *Repository) loadAccessResolver(ctx context.Context, userID int64) (*acc
 
 func (a *accessResolver) boardAnswer(thing Thing) AccessAnswer {
 	ans := AccessAnswer{UserID: a.userID, Thing: thing, Level: AccessNone}
-	g, ok := a.boards[thing.ID]
+	if g, ok := a.boards[thing.ID]; ok {
+		ans.MaySee = true
+		ans.MayChange = true
+		ans.Level = AccessChange
+		ans.Disclose = allFieldClasses()
+		ans.Grant = &GrantRef{Kind: GrantOwner, ID: g.historyID}
+		ans.OwnerDisplayName = g.ownerDisplayName
+		if !g.full {
+			ans.Earliest = g.from
+			ans.ReadingLimit = &ReadingLimit{From: g.from}
+		}
+		return ans
+	}
+	g, ok := a.friends[thing.ID]
 	if !ok {
 		return ans
 	}
 	ans.MaySee = true
-	ans.MayChange = true
-	ans.Level = AccessChange
-	ans.Disclose = allFieldClasses()
-	ans.Grant = &GrantRef{Kind: GrantOwner, ID: g.historyID}
-	if !g.full {
-		ans.Earliest = g.from
-		ans.ReadingLimit = &ReadingLimit{From: g.from}
+	ans.MayChange = false
+	ans.Level = AccessView
+	ans.Disclose = friendFieldClasses()
+	ans.Grant = &GrantRef{Kind: GrantFriend, ID: g.shareID}
+	ans.OwnerDisplayName = g.ownerDisplayName
+	if !g.fullHistory {
+		ans.Earliest = g.validFrom
+		ans.ReadingLimit = &ReadingLimit{From: g.validFrom}
 	}
 	return ans
 }
@@ -267,8 +333,7 @@ func (r *Repository) sensorAccess(ctx context.Context, res *accessResolver, thin
 }
 
 // Access is the one access rule deciding what userID may see and change on
-// thing. Today it resolves owner access only; the friend grant kind is
-// defined but not yet honoured.
+// thing. It resolves owner grants and open friend shares.
 func (r *Repository) Access(ctx context.Context, userID int64, thing Thing) (AccessAnswer, error) {
 	res, err := r.loadAccessResolver(ctx, userID)
 	if err != nil {

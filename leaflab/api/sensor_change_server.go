@@ -149,6 +149,9 @@ func (s *LeafLabAPIServer) ListSensorChanges(ctx context.Context, req *pb.ListSe
 	if err != nil {
 		return nil, err
 	}
+	if v.Shared {
+		return nil, status.Errorf(codes.NotFound, "board %d not found", req.BoardId)
+	}
 	hidden, err := s.hiddenSensorIDsForCaller(ctx)
 	if err != nil {
 		return nil, err
@@ -198,6 +201,9 @@ func (s *LeafLabAPIServer) callerBoardReadWindow(ctx context.Context, boardID in
 	}
 	if err != nil {
 		return nil, nil, err
+	}
+	if v.Shared {
+		return nil, nil, nil
 	}
 	hidden, err := s.hiddenSensorIDsForCaller(ctx)
 	if err != nil {

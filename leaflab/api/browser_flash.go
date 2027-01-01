@@ -208,6 +208,9 @@ func (s *LeafLabAPIServer) GetBrowserFlashCheckIn(ctx context.Context, req *pb.G
 	if err != nil {
 		return nil, err
 	}
+	if v.Shared {
+		return &pb.GetBrowserFlashCheckInResponse{}, nil
+	}
 	row, reported, err := s.browserFlash.BrowserFlashCheckIn(ctx, deviceID, v.Clamp(req.GetSince().AsTime()))
 	if err != nil {
 		s.logger.Error("browser flash check-in lookup failed", "device_id", deviceID, "error", err)

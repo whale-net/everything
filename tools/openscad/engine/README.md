@@ -7,7 +7,9 @@ manifest, licence bundle and complete corresponding source.
 ## Contents
 
 - `versions.lock` — pinned OpenSCAD version, upstream source archives and
-  sha256 digests, toolchain image digest, Emscripten version, and the metadata
+  sha256 digests (each with an optional `mirrors` list `build.sh` falls back to
+  when the primary URL is unreachable; every download is sha256-checked),
+  toolchain image digest, Emscripten version, and the metadata
   (version, SPDX licence, copyright, licence file, source sha256, kind,
   archive patterns) of every linked component.
 - `Dockerfile` — pinned build container. It starts from the digest-pinned

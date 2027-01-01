@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"time"
 
 	pb "github.com/whale-net/everything/leaflab/api/proto"
@@ -34,7 +35,9 @@ type ExportRow struct {
 	LocationPath      string
 	PlacementInferred bool
 	OwnerDisplayName  string
-	IsInvalid         bool
+	// AccessLevel is the caller's level on the board ("change" or "view").
+	AccessLevel string
+	IsInvalid   bool
 }
 
 type exportQueryParams struct {
@@ -44,8 +47,8 @@ type exportQueryParams struct {
 	Regions     []regionInterval
 	From        time.Time
 	To          time.Time
-	// VisibleBoards are the caller's owned boards; each contributes only readings
-	// from its history window start.
+	// VisibleBoards are the boards the export covers (owned, or shared
+	// view-only); each contributes only readings from its history window start.
 	VisibleBoards []VisibleBoard
 	// HiddenSensorIDs are the caller's sensors retired before their ownership began.
 	HiddenSensorIDs []int64
@@ -118,22 +121,28 @@ func statusCodeString(err error) *string {
 // exportStreamWriter adapts a gRPC server stream to an io.Writer that emits
 // bounded chunks, attaching resolved window metadata to the very first chunk.
 type exportStreamWriter struct {
-	stream     pb.LeafLabAPI_ExportReadingsServer
-	start      *timestamppb.Timestamp
-	end        *timestamppb.Timestamp
-	zone       string
-	buf        []byte
-	sentHeader bool
-	pendingRow int64
+	stream        pb.LeafLabAPI_ExportReadingsServer
+	start         *timestamppb.Timestamp
+	end           *timestamppb.Timestamp
+	zone          string
+	owners        []*pb.ContentOwner
+	sharedLeftOut bool
+	checkAccess   func() error
+	buf           []byte
+	sentHeader    bool
+	pendingRow    int64
 }
 
-func newExportStreamWriter(stream pb.LeafLabAPI_ExportReadingsServer, from, to time.Time, zone string) *exportStreamWriter {
+func newExportStreamWriter(stream pb.LeafLabAPI_ExportReadingsServer, from, to time.Time, zone string, owners []*pb.ContentOwner, sharedLeftOut bool, checkAccess func() error) *exportStreamWriter {
 	return &exportStreamWriter{
-		stream: stream,
-		start:  timestamppb.New(from),
-		end:    timestamppb.New(to),
-		zone:   zone,
-		buf:    make([]byte, 0, exportChunkSize),
+		stream:        stream,
+		start:         timestamppb.New(from),
+		end:           timestamppb.New(to),
+		zone:          zone,
+		owners:        owners,
+		sharedLeftOut: sharedLeftOut,
+		checkAccess:   checkAccess,
+		buf:           make([]byte, 0, exportChunkSize),
 	}
 }
 
@@ -170,6 +179,11 @@ func (w *exportStreamWriter) flush() error {
 	if len(w.buf) == 0 && w.sentHeader {
 		return nil
 	}
+	if w.checkAccess != nil {
+		if err := w.checkAccess(); err != nil {
+			return err
+		}
+	}
 	chunk := &pb.ExportReadingsChunk{
 		Payload:  append([]byte(nil), w.buf...),
 		RowCount: w.pendingRow,
@@ -178,6 +192,8 @@ func (w *exportStreamWriter) flush() error {
 		chunk.Start = w.start
 		chunk.End = w.end
 		chunk.Zone = w.zone
+		chunk.SharedLeftOut = w.sharedLeftOut
+		chunk.Owners = w.owners
 		w.sentHeader = true
 	}
 	w.buf = w.buf[:0]
@@ -332,8 +348,9 @@ func (s *LeafLabAPIServer) ExportReadings(req *pb.ExportReadingsRequest, stream 
 		return ok && !hidden[sensorID]
 	}
 
+	var explicitSensors []querySensor
 	if len(sensorIDs) > 0 {
-		explicitSensors, err := s.repo.QuerySensors(ctx, sensorIDs)
+		explicitSensors, err = s.repo.QuerySensors(ctx, sensorIDs)
 		if err != nil {
 			return fail("error", status.Errorf(codes.Internal, "query sensors: %v", err))
 		}
@@ -354,9 +371,14 @@ func (s *LeafLabAPIServer) ExportReadings(req *pb.ExportReadingsRequest, stream 
 			return fail("invalid", status.Errorf(codes.NotFound, "region %d not found", id))
 		}
 	}
+	namedSharedBoards := map[int64]bool{}
 	for _, id := range boardIDs {
-		if _, ok := visibleBoards[id]; !ok {
+		v, ok := visibleBoards[id]
+		if !ok {
 			return fail("invalid", status.Errorf(codes.NotFound, "board %d not found", id))
+		}
+		if v.Shared {
+			namedSharedBoards[id] = true
 		}
 	}
 	if len(sensorTypes) > 0 {
@@ -375,14 +397,34 @@ func (s *LeafLabAPIServer) ExportReadings(req *pb.ExportReadingsRequest, stream 
 		}
 	}
 
-	// Non-blocking replica-wide concurrency cap (2 simultaneous exports per replica).
-	sem := s.exportSemaphore()
-	select {
-	case sem <- struct{}{}:
-		defer func() { <-sem }()
-	default:
-		return fail("resource_exhausted", status.Errorf(codes.ResourceExhausted, "maximum concurrent exports (%d) reached on this replica; please retry shortly", maxConcurrentExports))
+	includeShared := req.GetIncludeShared()
+	namedSharedSensorBoards := map[int64]bool{}
+	for _, sensor := range explicitSensors {
+		if canSeeSensor(sensor.SensorID, sensor.BoardID) && visibleBoards[sensor.BoardID].Shared {
+			namedSharedSensorBoards[sensor.BoardID] = true
+		}
 	}
+	scopedBoards := scopedVisibleBoards(visibleBoards, includeShared, namedSharedBoards, namedSharedSensorBoards)
+	selectedBoards := scopedBoards
+	switch {
+	case len(boardIDs) > 0:
+		selectedBoards = map[int64]VisibleBoard{}
+		for _, id := range boardIDs {
+			selectedBoards[id] = visibleBoards[id]
+		}
+	case len(sensorIDs) > 0:
+		selectedBoards = map[int64]VisibleBoard{}
+		for _, sensor := range explicitSensors {
+			if canSeeSensor(sensor.SensorID, sensor.BoardID) {
+				selectedBoards[sensor.BoardID] = visibleBoards[sensor.BoardID]
+			}
+		}
+	}
+	selectedIDs := make([]int64, 0, len(selectedBoards))
+	for id := range selectedBoards {
+		selectedIDs = append(selectedIDs, id)
+	}
+	sort.Slice(selectedIDs, func(i, j int) bool { return selectedIDs[i] < selectedIDs[j] })
 
 	var regions []regionInterval
 	if len(regionIDs) > 0 {
@@ -395,8 +437,36 @@ func (s *LeafLabAPIServer) ExportReadings(req *pb.ExportReadingsRequest, stream 
 			return fail("error", status.Errorf(codes.Internal, "query region intervals: %v", err))
 		}
 	}
+	sharedLeftOut := false
+	if !includeShared && len(boardIDs) == 0 && len(sensorIDs) == 0 {
+		sharedLeftOut, err = s.hasExcludedSharedQueryContent(ctx, visibleBoards, hidden, sensorTypes, regions, from, effectiveEnd)
+		if err != nil {
+			return fail("error", status.Errorf(codes.Internal, "check shared content: %v", err))
+		}
+	}
 
-	sw := newExportStreamWriter(stream, from, effectiveEnd, tzName)
+	// Non-blocking replica-wide concurrency cap (2 simultaneous exports per replica).
+	sem := s.exportSemaphore()
+	select {
+	case sem <- struct{}{}:
+		defer func() { <-sem }()
+	default:
+		return fail("resource_exhausted", status.Errorf(codes.ResourceExhausted, "maximum concurrent exports (%d) reached on this replica; please retry shortly", maxConcurrentExports))
+	}
+
+	checkAccess := func() error {
+		current, err := s.repo.ListVisibleBoards(ctx, readerID)
+		if err != nil {
+			return status.Errorf(codes.Internal, "check export access: %v", err)
+		}
+		for _, id := range selectedIDs {
+			if _, ok := current[id]; !ok {
+				return status.Error(codes.PermissionDenied, "access to exported content ended")
+			}
+		}
+		return nil
+	}
+	sw := newExportStreamWriter(stream, from, effectiveEnd, tzName, contentOwnersForBoards(selectedBoards), sharedLeftOut, checkAccess)
 	var writer exportRowWriter
 	switch req.Format {
 	case pb.ExportFormat_EXPORT_FORMAT_CSV:
@@ -418,12 +488,12 @@ func (s *LeafLabAPIServer) ExportReadings(req *pb.ExportReadingsRequest, stream 
 		Regions:         regions,
 		From:            from,
 		To:              effectiveEnd,
-		VisibleBoards:   make([]VisibleBoard, 0, len(visibleBoards)),
+		VisibleBoards:   make([]VisibleBoard, 0, len(selectedBoards)),
 		HiddenSensorIDs: make([]int64, 0, len(hidden)),
 		OwnedRegions:    make([]VisibleRegion, 0, len(ownedRegions)),
 	}
-	for _, b := range visibleBoards {
-		params.VisibleBoards = append(params.VisibleBoards, b)
+	for _, id := range selectedIDs {
+		params.VisibleBoards = append(params.VisibleBoards, selectedBoards[id])
 	}
 	for id := range hidden {
 		params.HiddenSensorIDs = append(params.HiddenSensorIDs, id)
@@ -433,6 +503,12 @@ func (s *LeafLabAPIServer) ExportReadings(req *pb.ExportReadingsRequest, stream 
 	}
 
 	streamErr := s.repo.StreamExportReadings(ctx, params, func(row ExportRow) error {
+		if board, ok := selectedBoards[row.BoardID]; ok {
+			row.AccessLevel = boardAccessLevelString(board)
+			if board.Shared {
+				row.OwnerDisplayName = board.OwnerDisplayName
+			}
+		}
 		if err := writer.WriteRow(row); err != nil {
 			return err
 		}
