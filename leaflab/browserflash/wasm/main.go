@@ -690,6 +690,7 @@ func stickerFlow(_ []js.Value) map[string]any {
 	view := browserflash.DecideSticker(input)
 	out := map[string]any{
 		"state":       "sticker",
+		"device_id":   deviceID,
 		"shown":       view.Show,
 		"reason":      string(view.Reason),
 		"message":     view.Message,
@@ -699,6 +700,23 @@ func stickerFlow(_ []js.Value) map[string]any {
 		out["sticker_password"] = view.Password
 	}
 	return out
+}
+
+// stickerFileFlow builds the downloadable sticker record for a board. It takes
+// the device ID and password as arguments; nothing is sent to LeafLab.
+func stickerFileFlow(args []js.Value) map[string]any {
+	if len(args) < 2 {
+		return errorState("The sticker file needs a device ID and password.")
+	}
+	file, err := browserflash.BuildStickerFile(valueString(args[0]), valueString(args[1]))
+	if err != nil {
+		return errorState(err.Error())
+	}
+	return map[string]any{
+		"state":   "sticker_file",
+		"name":    file.Name,
+		"content": file.Content,
+	}
 }
 
 func errorState(message string) map[string]any {
@@ -745,6 +763,7 @@ func main() {
 	api.Set("guard", promiseExport(guardFlow))
 	api.Set("write", promiseExport(writeFlow))
 	api.Set("sticker", promiseExport(stickerFlow))
+	api.Set("stickerFile", promiseExport(stickerFileFlow))
 	js.Global().Set("leafLabBrowserFlash", api)
 	select {}
 }

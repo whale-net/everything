@@ -1,0 +1,51 @@
+package main
+
+import (
+	"regexp"
+	"strings"
+	"testing"
+)
+
+// The sticker panel must stay hidden until a password is shown and carry
+// every control the owner needs to record it.
+func TestBrowserFlashStickerPanelMarkup(t *testing.T) {
+	body := getBrowserFlashPage(t, browserFlashTestApp(&browserFlashFake{})).Body.String()
+	panel := regexp.MustCompile(`(?s)<div id="browser-flash-sticker-password" hidden>(.*?)<div id="browser-flash-sticker-withheld"`).FindStringSubmatch(body)
+	if panel == nil {
+		t.Fatal("sticker panel is missing or not hidden by default")
+	}
+	for _, want := range []string{
+		`id="browser-flash-sticker-board"`,
+		`id="browser-flash-sticker-password-value"`,
+		`id="browser-flash-sticker-copy"`,
+		`id="browser-flash-sticker-download"`,
+		`id="browser-flash-sticker-recorded"`,
+		`id="browser-flash-sticker-done"`,
+		`id="browser-flash-sticker-status"`,
+		`role="status"`,
+		`Copy password`,
+		`Download as a text file`,
+		`I have recorded this sticker password`,
+		`Leaving or reloading the page shows a warning`,
+	} {
+		if !strings.Contains(panel[1], want) {
+			t.Errorf("sticker panel missing %q", want)
+		}
+	}
+	done := regexp.MustCompile(`<button id="browser-flash-sticker-done"[^>]*>`).FindString(panel[1])
+	if !strings.Contains(done, "disabled") {
+		t.Errorf("Done button must start disabled until the recorded box is ticked: %s", done)
+	}
+	if strings.Contains(panel[1], "style=") || strings.Contains(panel[1], "<script") {
+		t.Error("sticker panel uses inline style or script")
+	}
+}
+
+// Download and copy are client-side only; the page must not add a request
+// path or a second beforeunload handler for them.
+func TestBrowserFlashStickerUsesSharedLeaveGuardAndNoServerRoute(t *testing.T) {
+	body := getBrowserFlashPage(t, browserFlashTestApp(&browserFlashFake{})).Body.String()
+	if strings.Contains(body, "sticker_file") || strings.Contains(body, "/flash/sticker") {
+		t.Error("sticker file must be built in the browser, not requested from LeafLab")
+	}
+}

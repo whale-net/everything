@@ -1,6 +1,10 @@
 package browserflash
 
-import "context"
+import (
+	"context"
+	"errors"
+	"strings"
+)
 
 // StickerReason explains why the sticker password is or is not shown.
 type StickerReason string
@@ -77,4 +81,43 @@ func ReadStickerBoard(ctx context.Context, flasher SerialFlasher) (Board, error)
 		return Board{}, err
 	}
 	return ParseBoard(nil, identity)
+}
+
+// StickerFile is the text file a board owner saves with the sticker password.
+type StickerFile struct {
+	Name    string
+	Content string
+}
+
+// BuildStickerFile names and fills the saved record of a board's sticker password.
+// The hotspot name is the device ID, so the record tells the owner which network to join.
+func BuildStickerFile(deviceID, password string) (StickerFile, error) {
+	if deviceID == "" || password == "" {
+		return StickerFile{}, errors.New("a sticker file needs the board's device ID and password")
+	}
+	var content strings.Builder
+	content.WriteString("LeafLab board sticker password\n")
+	content.WriteString("\n")
+	content.WriteString("Board: " + deviceID + "\n")
+	content.WriteString("Hotspot name: " + deviceID + "\n")
+	content.WriteString("Sticker password: " + password + "\n")
+	content.WriteString("\n")
+	content.WriteString("What it is for: a board with no Wi-Fi network stored opens a setup hotspot with the name above. ")
+	content.WriteString("Join it with this password to open the board's setup page.\n")
+	content.WriteString("LeafLab keeps no copy of this password. Keep this file somewhere safe.\n")
+	return StickerFile{Name: stickerFileNameFor(deviceID), Content: content.String()}, nil
+}
+
+// stickerFileNameFor keeps only characters that are safe in a download name.
+func stickerFileNameFor(deviceID string) string {
+	var name strings.Builder
+	for _, r := range deviceID {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_':
+			name.WriteRune(r)
+		default:
+			name.WriteRune('-')
+		}
+	}
+	return name.String() + "-sticker-password.txt"
 }
