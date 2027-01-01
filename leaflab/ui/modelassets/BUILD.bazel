@@ -133,8 +133,13 @@ sh_test(
     size = "small",
     srcs = ["model_viewer_node_test.sh"],
     data = [
+        ":three_core_min_js",
+        ":three_module_min_js",
+        ":three_orbit_controls_js",
+        ":three_stl_loader_js",
         "model_viewer.js",
         "model_viewer_test.mjs",
+        "//leaflab/models:packaged",
         "//tools/openscad:node_bin",
     ],
 )

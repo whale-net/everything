@@ -14,7 +14,10 @@ fi
 
 work="$TEST_TMPDIR/flat"
 mkdir -p "$work"
-cp "$pkg/model_viewer.js" "$pkg/model_viewer_test.mjs" "$work/"
+for f in model_viewer.js model_viewer_test.mjs three.module.min.js three.core.min.js STLLoader.js OrbitControls.js; do
+  cp "$pkg/$f" "$work/$f"
+done
+cp "$root"/leaflab/models/leaflab-*.stl "$work/"
 printf '{"type":"module"}\n' > "$work/package.json"
 
 cd "$work"
