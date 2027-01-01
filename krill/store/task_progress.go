@@ -30,10 +30,12 @@ import (
 // as named int fields rather than a map keyed by a free string, so a typo
 // cannot become a lane.
 //
-// A container's five counts always partition its total: every task the
-// container holds is counted in exactly one of them, whatever lane it was
-// last left in. Total is therefore the sum and can never disagree with
-// the breakdown rendered above it.
+// A container's five counts always partition its total: every outstanding
+// task the container holds is counted in exactly one of them, whatever lane
+// it was last left in. Cancelled tasks that never reached Done are not
+// outstanding work, so they are counted in Cancelled and in none of these
+// lanes; Total is the sum and can never disagree with the breakdown
+// rendered above it.
 type TaskLaneCounts struct {
 	Scaffold       int
 	Implementation int
@@ -42,9 +44,9 @@ type TaskLaneCounts struct {
 	Done           int
 }
 
-// Total is the container's whole task count -- the "M" of "N of M tasks
-// done". It is the sum of the five per-lane counts by definition, never a
-// separately counted number that could drift from them.
+// Total is the container's outstanding task count -- the "M" of "N of M
+// tasks done". It is the sum of the five per-lane counts by definition,
+// never a separately counted number that could drift from them.
 func (c TaskLaneCounts) Total() int {
 	return c.Scaffold + c.Implementation + c.Testing + c.Validation + c.Done
 }
@@ -64,20 +66,23 @@ type ContainerTaskProgress struct {
 	// is nil when the row IS a milestone.
 	Milepebble *ProductTaskMilepebbleRef
 
-	// PerLane partitions this container's tasks by current_lane. For a
-	// milestone row the partition covers the milestone's own direct tasks
-	// plus every one of its milepebbles' tasks, so the milestone's total
-	// is the whole cut's, never just its own slice of it.
+	// PerLane partitions this container's outstanding tasks by
+	// current_lane. A cancelled task that never reached Done is excluded
+	// from its lane count; one cancelled after completing stays in Done.
+	// For a milestone row the partition covers the milestone's own direct
+	// tasks plus every one of its milepebbles' tasks, so the milestone's
+	// total is the whole cut's, never just its own slice of it.
 	PerLane TaskLaneCounts
 
 	// Cancelled is how many of this container's tasks are cancelled
-	// (task.cancelled_at set). It is reported so the definition below is
-	// inspectable from one read rather than re-derived per display.
+	// (task.cancelled_at set), including any cancelled after completing.
+	// It is reported so the definition below is inspectable from one read
+	// rather than re-derived per display.
 	Cancelled int
 }
 
-// Total is the container's whole task count, and the "M" of "N of M tasks
-// done" -- the sum of the five per-lane counts by definition.
+// Total is the container's outstanding task count, and the "M" of "N of M
+// tasks done" -- the sum of the five per-lane counts by definition.
 func (p ContainerTaskProgress) Total() int { return p.PerLane.Total() }
 
 // Done is the container's "N": the number of its tasks whose current lane
@@ -89,21 +94,20 @@ func (p ContainerTaskProgress) Done() int { return p.PerLane.Done }
 // how a cancelled task counts toward a container's progress -- the rule
 // every progress display renders identically:
 //
-//   - A cancelled task counts in the container's Total, in the lane it was
-//     left in, and in Cancelled. It is work the container was given and
-//     will never be done, so hiding it would make a container look
-//     emptier than it was.
+//   - A cancelled task that never reached Done counts in Cancelled only --
+//     not in Total and not in its lane count. It is not outstanding work,
+//     so counting it would make a finished container look incomplete.
 //   - Cancelling never moves a task: task_cancel.go leaves current_lane
-//     exactly where it was (a cancelled task is not "in" any lane). So a
-//     cancelled task is Done only if it had already completed when it was
-//     cancelled -- dead-lettering finished work does not un-complete it.
+//     exactly where it was. A cancelled task is Done only if it had
+//     already completed when it was cancelled -- dead-lettering finished
+//     work does not un-complete it, so it stays in Done and in Total.
 //   - Because Total, Done, Cancelled and the per-lane counts are all
 //     read in one statement, the four can never be drawn from different
 //     snapshots of a moving board.
 //
 // The corollary every caller relies on: the five per-lane counts sum to
-// Total exactly, whether or not any of those tasks is cancelled.
-const CancelledTaskCounting = "cancelled tasks count in the total and in the lane they were left in, never in Done unless they had already completed"
+// Total exactly, with cancelled tasks excluded unless they are Done.
+const CancelledTaskCounting = "cancelled tasks count in Cancelled and, only if they had already completed, in Done and the total; never in an incomplete lane"
 
 // ProductTaskProgress is one product's whole per-container task progress:
 // every milestone and milepebble of the product in scope, in the roadmap
@@ -278,17 +282,23 @@ func (s taskStore) SummarizeProductTaskProgress(ctx context.Context, params Prod
 		if lane != nil && laneCount > 0 {
 			cur := &out.Containers[len(out.Containers)-1]
 			cur.Cancelled += cancelledCount
+			// A cancelled task that never reached Done is not outstanding
+			// work; one cancelled after completing stays in Done.
+			outstanding := laneCount
+			if Lane(*lane) != LaneDone {
+				outstanding -= cancelledCount
+			}
 			switch Lane(*lane) {
 			case LaneScaffold:
-				cur.PerLane.Scaffold += laneCount
+				cur.PerLane.Scaffold += outstanding
 			case LaneImplementation:
-				cur.PerLane.Implementation += laneCount
+				cur.PerLane.Implementation += outstanding
 			case LaneTesting:
-				cur.PerLane.Testing += laneCount
+				cur.PerLane.Testing += outstanding
 			case LaneValidation:
-				cur.PerLane.Validation += laneCount
+				cur.PerLane.Validation += outstanding
 			case LaneDone:
-				cur.PerLane.Done += laneCount
+				cur.PerLane.Done += outstanding
 			default:
 				// task.current_lane is CHECK-constrained to the five lanes,
 				// so this is unreachable; failing beats a silent zero.
