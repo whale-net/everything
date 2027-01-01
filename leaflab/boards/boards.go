@@ -62,6 +62,7 @@ type Description struct {
 	FirstReading        []Entry           `yaml:"first_reading"`
 	Troubleshooting     []Troubleshooting `yaml:"troubleshooting"`
 	Wiring              []WiringEntry     `yaml:"wiring,omitempty"`
+	BoardOnlySettings   []string          `yaml:"board_only_settings,omitempty"`
 }
 
 // NoWiringAnswer is the explicit answer for a board with no wiring entries.

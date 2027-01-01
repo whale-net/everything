@@ -39,6 +39,10 @@ type Config struct {
 	WhagentJWKSURL  string
 	WhagentIssuer   string
 	WhagentAudience string
+
+	// SetupAgentChangesEnabled offers the approval-gated setup change
+	// proposal tools to claim callers. Off by default.
+	SetupAgentChangesEnabled bool
 }
 
 // LeafLabMCPClient is the subset of leaflab-api RPCs used by leaflab-mcp.
@@ -70,6 +74,9 @@ type LeafLabMCPClient interface {
 	ReparentRegion(ctx context.Context, in *leaflabapipb.ReparentRegionRequest, opts ...grpc.CallOption) (*leaflabapipb.ReparentRegionResponse, error)
 	CreateEnrolmentCode(ctx context.Context, in *leaflabapipb.CreateEnrolmentCodeRequest, opts ...grpc.CallOption) (*leaflabapipb.CreateEnrolmentCodeResponse, error)
 	CreateRepairCode(ctx context.Context, in *leaflabapipb.CreateRepairCodeRequest, opts ...grpc.CallOption) (*leaflabapipb.CreateRepairCodeResponse, error)
+
+	ProposeSetupChange(ctx context.Context, in *leaflabapipb.ProposeSetupChangeRequest, opts ...grpc.CallOption) (*leaflabapipb.ProposeSetupChangeResponse, error)
+	GetSetupChangeProposal(ctx context.Context, in *leaflabapipb.GetSetupChangeProposalRequest, opts ...grpc.CallOption) (*leaflabapipb.GetSetupChangeProposalResponse, error)
 }
 
 // Implementation identifies leaflab-mcp to MCP clients.
@@ -103,6 +110,9 @@ func NewMCPHandlerWithOptions(cfg Config, client LeafLabMCPClient, verifier Toke
 	registerDiagnoseTools(srv, client)
 	registerHelpTools(srv)
 	registerMuxPlanTools(srv, client)
+	if cfg.SetupAgentChangesEnabled {
+		registerSetupChangeTools(srv, client)
+	}
 
 	// Trace every tools/call (including unknown/refused tool calls) with
 	// tool name, caller identity, and outcome. The claim tool gate runs inside

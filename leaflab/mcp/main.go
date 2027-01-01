@@ -51,6 +51,8 @@ func loadConfig() Config {
 		WhagentJWKSURL:     whagentCfg.JWKSURL,
 		WhagentIssuer:      whagentCfg.Issuer,
 		WhagentAudience:    whagentCfg.Audience,
+
+		SetupAgentChangesEnabled: getEnv("LEAFLAB_MCP_SETUP_AGENT_CHANGES_ENABLED", "false") == "true",
 	}
 }
 
