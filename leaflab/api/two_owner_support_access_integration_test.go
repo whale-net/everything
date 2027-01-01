@@ -3,8 +3,8 @@
 package main
 
 // Two-owner cases for the support-access RPCs added as Unimplemented stubs in
-// M16-02. They prove every credential class is refused at the auth layer and a
-// signed-in web caller reaches the stub; the handlers land in later M16 tasks.
+// M16-02 and the owner support trail RPCs; every credential class is refused
+// at the auth layer and a signed-in web caller reaches its own trail only.
 
 import (
 	"context"
@@ -97,30 +97,100 @@ func twoOwnerSupportFindSupportUsers(t *testing.T, f *twoOwnerFixture) {
 	twoOwnerSupportAccessUnimplemented(t, f, "admin", f.admin, call)
 }
 
+func twoOwnerSupportWebEnv(t *testing.T) {
+	t.Helper()
+	t.Setenv("GRPC_WEB_CLIENT_ID", twoOwnerUIClient)
+	t.Setenv("GRPC_GRANT_CLIENT_ID", twoOwnerGrantClient)
+}
+
+func twoOwnerSupportSeedTrail(t *testing.T, f *twoOwnerFixture, targetUserID int64,
+	reason string, kind SupportViewKind, itemID int64, name string) SupportAccess {
+	t.Helper()
+	access, err := f.repo.Create(f.ctx, f.adminID, targetUserID, reason)
+	require.NoError(t, err)
+	require.NoError(t, f.repo.RecordView(f.ctx, access.SupportAccessID, kind, itemID, name))
+	return access
+}
+
 func twoOwnerSupportListSupportTrail(t *testing.T, f *twoOwnerFixture) {
+	twoOwnerSupportWebEnv(t)
 	call := func(ctx context.Context) error {
 		_, err := f.client.ListSupportTrail(ctx, &pb.ListSupportTrailRequest{})
 		return err
 	}
+	own := twoOwnerSupportSeedTrail(t, f, f.ownerAID, "diagnose sensor",
+		SupportViewBoard, f.boardA, "two-owner-a-board")
+	other := twoOwnerSupportSeedTrail(t, f, f.ownerBID, "review reading",
+		SupportViewBoard, f.boardB, "two-owner-b-board")
 	twoOwnerSupportAccessRefuseOpaqueCredentials(t, f, call)
-	twoOwnerSupportAccessUnimplemented(t, f, "ownerA", f.ownerA, call)
+
+	resp, err := f.client.ListSupportTrail(f.as(f.ownerA), &pb.ListSupportTrailRequest{})
+	require.NoError(t, err)
+	require.Len(t, resp.GetEntries(), 1)
+	entry := resp.GetEntries()[0]
+	require.Equal(t, own.SupportAccessID, entry.GetSupportAccess().GetSupportAccessId())
+	require.Equal(t, f.ownerAID, entry.GetSupportAccess().GetTargetUserId())
+	require.NotEqual(t, other.SupportAccessID, entry.GetSupportAccess().GetSupportAccessId())
+	require.Len(t, entry.GetViews(), 1)
 }
 
 func twoOwnerSupportGetSupportNotice(t *testing.T, f *twoOwnerFixture) {
+	twoOwnerSupportWebEnv(t)
 	call := func(ctx context.Context) error {
 		_, err := f.client.GetSupportNotice(ctx, &pb.GetSupportNoticeRequest{})
 		return err
 	}
+	own := twoOwnerSupportSeedTrail(t, f, f.ownerAID, "diagnose sensor",
+		SupportViewSensor, f.sensorA, "a-probe")
+	other := twoOwnerSupportSeedTrail(t, f, f.ownerBID, "review reading",
+		SupportViewBoard, f.boardB, "two-owner-b-board")
 	twoOwnerSupportAccessRefuseOpaqueCredentials(t, f, call)
-	twoOwnerSupportAccessUnimplemented(t, f, "ownerA", f.ownerA, call)
+
+	resp, err := f.client.GetSupportNotice(f.as(f.ownerA), &pb.GetSupportNoticeRequest{})
+	require.NoError(t, err)
+	require.True(t, resp.GetHasNotice())
+	require.Len(t, resp.GetEntries(), 1)
+	entry := resp.GetEntries()[0]
+	require.Equal(t, own.SupportAccessID, entry.GetSupportAccess().GetSupportAccessId())
+	require.NotEqual(t, other.SupportAccessID, entry.GetSupportAccess().GetSupportAccessId())
 }
 
 func twoOwnerSupportMarkSupportTrailOpened(t *testing.T, f *twoOwnerFixture) {
+	twoOwnerSupportWebEnv(t)
+	twoOwnerSupportSeedTrail(t, f, f.ownerAID, "diagnose sensor",
+		SupportViewBoard, f.boardA, "two-owner-a-board")
+	twoOwnerSupportSeedTrail(t, f, f.ownerBID, "review reading",
+		SupportViewBoard, f.boardB, "two-owner-b-board")
 	call := func(ctx context.Context) error {
 		_, err := f.client.MarkSupportTrailOpened(ctx, &pb.MarkSupportTrailOpenedRequest{})
 		return err
 	}
 	twoOwnerSupportAccessRefuseOpaqueCredentials(t, f, call)
 	twoOwnerSupportAccessRefused(t, f, "grantA", f.grantA, codes.PermissionDenied, call)
-	twoOwnerSupportAccessUnimplemented(t, f, "ownerA", f.ownerA, call)
+
+	beforeB, err := f.repo.ListTrail(f.ctx, f.ownerBID)
+	require.NoError(t, err)
+	noticeBeforeB, err := f.client.GetSupportNotice(f.as(f.ownerB), &pb.GetSupportNoticeRequest{})
+	require.NoError(t, err)
+	_, foundA, err := f.repo.LastOpened(f.ctx, f.ownerAID)
+	require.NoError(t, err)
+	require.False(t, foundA)
+
+	resp, err := f.client.MarkSupportTrailOpened(f.as(f.ownerA), &pb.MarkSupportTrailOpenedRequest{})
+	require.NoError(t, err)
+	require.NotNil(t, resp.GetOpenedAt())
+
+	_, foundA, err = f.repo.LastOpened(f.ctx, f.ownerAID)
+	require.NoError(t, err)
+	require.True(t, foundA)
+	_, foundB, err := f.repo.LastOpened(f.ctx, f.ownerBID)
+	require.NoError(t, err)
+	require.False(t, foundB, "ownerA opening does not mark ownerB")
+	afterB, err := f.repo.ListTrail(f.ctx, f.ownerBID)
+	require.NoError(t, err)
+	require.Equal(t, beforeB, afterB, "ownerA opening leaves ownerB trail unchanged")
+	noticeAfterB, err := f.client.GetSupportNotice(f.as(f.ownerB), &pb.GetSupportNoticeRequest{})
+	require.NoError(t, err)
+	require.Equal(t, noticeBeforeB.GetHasNotice(), noticeAfterB.GetHasNotice())
+	require.Len(t, noticeAfterB.GetEntries(), len(noticeBeforeB.GetEntries()))
 }
