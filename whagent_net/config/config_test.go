@@ -1,6 +1,7 @@
 package config
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 
@@ -439,6 +440,86 @@ func TestRealAgentsYAML_ManmanV2Ops(t *testing.T) {
 		"stop_deployment", "restart_deployment", "execute_action",
 	}, got.ToolSet[0].AllowedTools)
 	assert.Contains(t, RequiredRoles(agents), "whagent-manmanv2-ops")
+}
+
+// TestRealAgentsYAML_LeafLabSetupHelp pins the setup-help agent's server
+// URL, read-only tool allowlist, role, privacy and prompt rules.
+func TestRealAgentsYAML_LeafLabSetupHelp(t *testing.T) {
+	_, agents, err := Load()
+	require.NoError(t, err)
+
+	var got *AgentDefinitionConfig
+	for i := range agents {
+		if agents[i].AgentID == "leaflab-setup-help" {
+			got = &agents[i]
+		}
+	}
+	require.NotNil(t, got, "agents.yaml must define leaflab-setup-help")
+	assert.Nil(t, got.Scope, "setup help is started by leaflab-ui's service account, so it has no delegated-grant scope")
+	assert.Equal(t, "z-ai/glm-5.3-flash", got.Model)
+	assert.False(t, got.WebSearch, "setup help must not use web search")
+	assert.Equal(t, "whagent-leaflab-setup-help", got.RequiredRole)
+	assert.Contains(t, RequiredRoles(agents), "whagent-leaflab-setup-help")
+	assert.True(t, got.PrivateSessions, "setup help conversations must be readable only by their user")
+
+	require.Len(t, got.ToolSet, 1)
+	assert.Equal(t, "http://leaflab-mcp.leaflab-local-dev.svc.cluster.local:8082/", got.ToolSet[0].ServerURL,
+		"server_url must equal leaflab-mcp's LEAFLAB_MCP_WHAGENT_AUDIENCE verbatim")
+	require.NotNil(t, got.ToolSet[0].AllowedTools, "allowed_tools must be an explicit list, never null")
+	assert.Equal(t, []string{
+		"list_board_types", "get_board_description", "troubleshoot_board", "list_boards", "get_board",
+	}, got.ToolSet[0].AllowedTools)
+	for _, forbidden := range []string{
+		"add_sensor_chip", "rewire_chip", "push_device_config", "rename_board", "set_board_region",
+		"rename_sensor", "retire_sensor", "place_sensor", "create_location", "rename_location",
+		"move_location", "create_enrolment_code", "create_repair_code",
+		"find_locations", "find_sensors", "reading_summary", "reading_series", "list_chip_types",
+		"list_sensor_changes", "get_sensor_change", "get_sensor_wiring_history", "get_enrolment_code_status",
+	} {
+		assert.NotContains(t, got.ToolSet[0].AllowedTools, forbidden, "setup help must not be offered %s", forbidden)
+	}
+
+	require.NotEmpty(t, got.SystemPrompt)
+	prompt := strings.Join(strings.Fields(got.SystemPrompt), " ")
+	for _, want := range []string{
+		"ask which board it is",
+		"what is visible on the board",
+		"list_board_types",
+		"get_board_description",
+		"one step at a time",
+		"what the person should see",
+		"Before the phone changes network",
+		"give together every step",
+		"last connection and enrolment results",
+		"setup page",
+		"reopening setup mode if needed",
+		"troubleshoot_board",
+		"give its cause and next step",
+		`"no network"`,
+		"possible causes with how to check each",
+		"without claiming which one it is",
+		"Never ask for or accept a Wi-Fi password, sticker password, enrolment code",
+		"cannot make changes",
+		"LeafLab's pages",
+		"no wiring",
+		"not yet offered",
+		"propose no layout or plan",
+		"state what is erased",
+		"re-enrolling from scratch",
+		"Never mention internal files",
+	} {
+		assert.Contains(t, prompt, want)
+	}
+
+	boardFacts := regexp.MustCompile(`(?i)(GPIO\d|\bBOOT\b|\bLED\b|button|\bpins?\b|blink|flash every|Elegoo|SHT3|CCS811|BH1750|TCA9548)`)
+	assert.Empty(t, boardFacts.FindString(prompt), "system prompt must hold no board facts")
+
+	developerRefs := regexp.MustCompile(`(?i)(` +
+		`[a-z0-9_./-]+\.(go|yaml|yml|md|ts|tsx|json|bazel|py|sql|proto|sh)\b` +
+		`|//|github\.com|/home/|readme|makefile|repository|\brepo\b` +
+		`|\b(bazel|go build|go test|npm|pnpm|cargo|docker|kubectl|esptool|idf\.py|arduino|platformio|curl|wget|git|bash|shell|terminal|command[- ]line|ssh|vscode|vs code|serial monitor|psql|postgres|database|sql|sudo|script|cli|api|json|python|node)\b` +
+		`)`)
+	assert.Empty(t, developerRefs.FindString(prompt), "system prompt must contain no developer-only reference")
 }
 
 func TestParse_RejectsVersionKey(t *testing.T) {
