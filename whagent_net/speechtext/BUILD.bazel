@@ -1,0 +1,22 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "speechtext",
+    srcs = ["speechtext.go"],
+    importpath = "github.com/whale-net/everything/whagent_net/speechtext",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//whagent_net/events",
+        "@com_github_yuin_goldmark//:goldmark",
+        "@com_github_yuin_goldmark//ast:ast",
+        "@com_github_yuin_goldmark//extension/ast:ast",
+        "@com_github_yuin_goldmark//extension:extension",
+        "@com_github_yuin_goldmark//text:text",
+    ],
+)
+
+go_test(
+    name = "speechtext_test",
+    srcs = ["speechtext_test.go"],
+    embed = [":speechtext"],
+)
