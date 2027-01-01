@@ -1231,12 +1231,12 @@ func TestTaskStore_SummarizeProductTaskProgress_EmptyContainerReportsZeroTotal(t
 	assert.Equal(t, 0, row.Cancelled)
 }
 
-// TestTaskStore_SummarizeProductTaskProgress_CancelledCountsInTotalNotDone
+// TestTaskStore_SummarizeProductTaskProgress_CancelledNotDoneExcludedFromTotal
 // is the CancelledTaskCounting rule against real rows: a cancelled task
-// counts in its container's total and in the lane it was left in, is
-// reported in Cancelled, and is never counted as Done -- while the five
-// per-lane counts still sum to the total.
-func TestTaskStore_SummarizeProductTaskProgress_CancelledCountsInTotalNotDone(t *testing.T) {
+// that never reached Done is reported in Cancelled and excluded from its
+// incomplete lane and from Total; a task cancelled after completing stays
+// in Done and Total -- while the five per-lane counts still sum to Total.
+func TestTaskStore_SummarizeProductTaskProgress_CancelledNotDoneExcludedFromTotal(t *testing.T) {
 	ctx := context.Background()
 	s, db := newTaskTestStore(t)
 	scopeID := newTaskTestScope(t, ctx, db)
@@ -1246,16 +1246,18 @@ func TestTaskStore_SummarizeProductTaskProgress_CancelledCountsInTotalNotDone(t 
 	cancelled := createLaneTask(t, ctx, s, scopeID, fx.uncutID, "cancelled in testing", store.LaneTesting, self)
 	cancelTask(t, ctx, s, scopeID, cancelled.ID, self)
 	createLaneTask(t, ctx, s, scopeID, fx.uncutID, "still testing", store.LaneTesting, self)
+	doneCancelled := createLaneTask(t, ctx, s, scopeID, fx.uncutID, "done then cancelled", store.LaneDone, self)
+	cancelTask(t, ctx, s, scopeID, doneCancelled.ID, self)
 
 	progress := summarizeIncomplete(t, ctx, s, scopeID, fx.productID)
 	row := containerRow(t, progress, fx.uncutID, uuid.Nil)
 
-	assert.Equal(t, store.TaskLaneCounts{Testing: 2}, row.PerLane,
-		"the cancelled task stays in the lane it was left in")
-	assert.Equal(t, 2, row.Total(), "a cancelled task counts in the total: the container was given that work")
-	assert.Equal(t, 0, row.Done(), "cancelled is never Done")
-	assert.Equal(t, 1, row.Cancelled)
-	assert.Equal(t, row.Total(), row.PerLane.Total(), "the partition still sums to the total with a cancelled task in it")
+	assert.Equal(t, store.TaskLaneCounts{Testing: 1, Done: 1}, row.PerLane,
+		"a cancelled incomplete task leaves its lane; a completed one stays in Done")
+	assert.Equal(t, 2, row.Total(), "a cancelled incomplete task is not outstanding work")
+	assert.Equal(t, 1, row.Done(), "a task cancelled after completing stays Done")
+	assert.Equal(t, 2, row.Cancelled)
+	assert.Equal(t, row.Total(), row.PerLane.Total(), "the partition still sums to the total")
 }
 
 // TestTaskStore_SummarizeProductTaskProgress_AgreesWithTheProductTaskRead is

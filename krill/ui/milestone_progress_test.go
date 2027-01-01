@@ -102,21 +102,36 @@ func TestContainerProgressOfDoesNotSumChildRows(t *testing.T) {
 	assert.Equal(t, 0, p.Tasks.Done)
 }
 
-// TestContainerProgressOfCancelledTasksStayInTheTotal: cancelled tasks count
-// in the total and their lane, matching store.CancelledTaskCounting.
-func TestContainerProgressOfCancelledTasksStayInTheTotal(t *testing.T) {
+// TestContainerProgressOfCancelledTasksDoNotCountAsIncomplete: a cancelled
+// task that never reached Done is not outstanding work, matching
+// store.CancelledTaskCounting, so it does not block "all tasks are done".
+func TestContainerProgressOfCancelledTasksDoNotCountAsIncomplete(t *testing.T) {
+	c := progressContainer(store.MilestoneStatusInProgress)
 	row := store.ContainerTaskProgress{
-		Milestone: store.ProductTaskMilestoneRef{ID: progressContainer(store.MilestoneStatusInProgress).ID},
-		PerLane:   store.TaskLaneCounts{Done: 1, Implementation: 2},
+		Milestone: store.ProductTaskMilestoneRef{ID: c.ID},
+		PerLane:   store.TaskLaneCounts{Done: 1, Implementation: 1},
 		Cancelled: 1,
 	}
-	p := containerProgressOf(progressContainer(store.MilestoneStatusInProgress), milestoneRailReads{
+	p := containerProgressOf(c, milestoneRailReads{
 		Progress: row,
 		Delivery: progressBreakdown(0, 1),
 	})
 	assert.Equal(t, 1, p.Tasks.Done)
-	assert.Equal(t, 3, p.Tasks.Total, "a cancelled task still counts in the total")
-	assert.Empty(t, p.TasksAllDoneWarning, "1 of 3 done is not all tasks done")
+	assert.Equal(t, 2, p.Tasks.Total, "only outstanding tasks count in the total")
+	assert.Empty(t, p.TasksAllDoneWarning, "1 of 2 done is not all tasks done")
+
+	completed := store.ContainerTaskProgress{
+		Milestone: store.ProductTaskMilestoneRef{ID: c.ID},
+		PerLane:   store.TaskLaneCounts{Done: 1},
+		Cancelled: 1,
+	}
+	p = containerProgressOf(c, milestoneRailReads{
+		Progress: completed,
+		Delivery: progressBreakdown(0, 1),
+	})
+	assert.Equal(t, 1, p.Tasks.Done)
+	assert.Equal(t, 1, p.Tasks.Total, "a cancelled incomplete task leaves the total alone")
+	assert.Contains(t, p.TasksAllDoneWarning, "All tasks are done")
 }
 
 // TestContainerProgressOfWarnsWhenAllTasksDoneButItemsRemain: the exact
@@ -453,7 +468,7 @@ func TestContainerProgressOfCancelledLaneSemantics(t *testing.T) {
 	c := progressContainer(store.MilestoneStatusInProgress)
 	undone := store.ContainerTaskProgress{
 		Milestone: store.ProductTaskMilestoneRef{ID: c.ID},
-		PerLane:   store.TaskLaneCounts{Implementation: 2},
+		PerLane:   store.TaskLaneCounts{Implementation: 1},
 		Cancelled: 1,
 	}
 	p := containerProgressOf(c, milestoneRailReads{
@@ -461,7 +476,7 @@ func TestContainerProgressOfCancelledLaneSemantics(t *testing.T) {
 		Delivery: progressBreakdown(0, 1),
 	})
 	assert.Equal(t, 0, p.Tasks.Done)
-	assert.Equal(t, 2, p.Tasks.Total)
+	assert.Equal(t, 1, p.Tasks.Total)
 	assert.Empty(t, p.TasksAllDoneWarning)
 
 	doneWasCancelled := store.ContainerTaskProgress{
