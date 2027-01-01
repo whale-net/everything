@@ -16,9 +16,10 @@ func (app *App) handleHome(w http.ResponseWriter, r *http.Request) {
 	user := htmxauth.GetUser(r.Context())
 
 	layoutData := components.LayoutData{
-		Title:     "LeafLab",
-		User:      user,
-		SetupHelp: app.setupHelpOffered(),
+		Title:         "LeafLab",
+		User:          user,
+		SetupHelp:     app.setupHelpOffered(),
+		SupportNotice: app.supportNotice(r.Context()),
 	}
 
 	if err := RenderTempl(w, r, "LeafLab", pages.Home(layoutData)); err != nil {

@@ -28,9 +28,10 @@ func (app *App) handleSetupProposalPage(w http.ResponseWriter, r *http.Request) 
 	data := pages.SetupProposalPageData{
 		Title: setupProposalTitle,
 		User: &components.LayoutData{
-			Title:     setupProposalTitle,
-			User:      info,
-			SetupHelp: app.setupHelpOffered(),
+			Title:         setupProposalTitle,
+			User:          info,
+			SetupHelp:     app.setupHelpOffered(),
+			SupportNotice: app.supportNotice(r.Context()),
 		},
 	}
 	resp, err := app.api.GetSetupChangeProposal(r.Context(), proposalID)

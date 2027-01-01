@@ -1,0 +1,71 @@
+package pages
+
+import (
+	"github.com/whale-net/everything/leaflab/ui/components"
+)
+
+// SupportTrailGroup is one kind of item viewed under an access, with each
+// name as it was kept when viewed.
+type SupportTrailGroup struct {
+	Label string
+	Names []string
+}
+
+// SupportTrailItem is one support access rendered for the owner's own trail.
+type SupportTrailItem struct {
+	AdminName string
+	Reason    string
+	Started   string
+	Ended     string
+	Groups    []SupportTrailGroup
+}
+
+// SupportTrail renders the owner's own list of support accesses, newest
+// first, with each access's admin name, reason, start and end and viewed
+// items.
+templ SupportTrail(data components.LayoutData, items []SupportTrailItem, loadErr error) {
+	@components.Layout(data) {
+		<h1 class="text-2xl font-bold mb-4">Support trail</h1>
+		if loadErr != nil {
+			<div role="alert" class="alert alert-error mb-4">
+				<span class="text-sm">Failed to load your support trail.</span>
+			</div>
+		} else if len(items) == 0 {
+			<div class="card bg-base-100 border border-base-300 shadow-sm">
+				<div class="card-body items-center text-center py-12">
+					<p class="text-base-content/60">No admin has viewed your content.</p>
+				</div>
+			</div>
+		} else {
+			<div class="flex flex-col gap-4">
+				for _, item := range items {
+					<div class="card bg-base-100 border border-base-300 shadow-sm">
+						<div class="card-body">
+							<h2 class="card-title text-base">{ item.AdminName }</h2>
+							<p class="text-sm">Reason: { item.Reason }</p>
+							<p class="text-xs text-base-content/70">
+								Started { item.Started }
+								if item.Ended != "" {
+									<span> · { item.Ended }</span>
+								}
+							</p>
+							<p class="text-xs text-base-content/70">An admin could look but could not change anything.</p>
+							if len(item.Groups) == 0 {
+								<p class="text-sm text-base-content/60">Nothing was viewed.</p>
+							} else {
+								<div class="flex flex-col gap-1 mt-2">
+									for _, group := range item.Groups {
+										<div class="text-sm">
+											<span class="font-semibold">{ group.Label }:</span>
+											<span>{ joinSupportViewNames(group.Names) }</span>
+										</div>
+									}
+								</div>
+							}
+						</div>
+					</div>
+				}
+			</div>
+		}
+	}
+}

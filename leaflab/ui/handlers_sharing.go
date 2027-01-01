@@ -31,9 +31,10 @@ import (
 func (app *App) handleSharing(w http.ResponseWriter, r *http.Request) {
 	user := htmxauth.GetUser(r.Context())
 	layoutData := components.LayoutData{
-		Title:     "Sharing",
-		User:      user,
-		SetupHelp: app.setupHelpOffered(),
+		Title:         "Sharing",
+		User:          user,
+		SetupHelp:     app.setupHelpOffered(),
+		SupportNotice: app.supportNotice(r.Context()),
 	}
 
 	data := pages.SharingData{ActionErr: r.URL.Query().Get("error")}

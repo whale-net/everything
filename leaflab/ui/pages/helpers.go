@@ -3,6 +3,7 @@ package pages
 import (
 	"math"
 	"strconv"
+	"strings"
 
 	"github.com/a-h/templ"
 	"fmt"
@@ -296,4 +297,9 @@ func boardDetailRecordedRegionID(resp *leaflabapipb.GetBoardDetailResponse) *int
 		return nil
 	}
 	return resp.RecordedRegionId
+}
+
+// joinSupportViewNames lists names for one viewed-item kind on one line.
+func joinSupportViewNames(names []string) string {
+	return strings.Join(names, ", ")
 }
