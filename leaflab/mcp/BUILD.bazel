@@ -76,6 +76,7 @@ go_test(
         "readonly_integration_test.go",
         "retire_gate_test.go",
         "server_test.go",
+        "setup_change_tools_test.go",
         "stateless_test.go",
         "tool_rpc_test.go",
         "tools_test.go",
