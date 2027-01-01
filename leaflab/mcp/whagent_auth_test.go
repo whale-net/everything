@@ -244,6 +244,7 @@ func TestWhagentClaimAuth_EveryAllowedReadToolForwardsClaim(t *testing.T) {
 		{tool: "find_sensors", args: `{}`},
 		{tool: "reading_summary", args: `{"from":"2026-05-01T00:00:00Z","to":"2026-05-02T00:00:00Z","time_zone":"UTC"}`},
 		{tool: "reading_series", args: `{"from":"2026-05-01T00:00:00Z","to":"2026-05-02T00:00:00Z","time_zone":"UTC"}`},
+		{tool: "plan_mux_wiring", args: `{"board_id":3,"board_type":"elegoo_esp32","parts":["SHT31-D"]}`},
 	}
 	for _, tc := range toolRPCReadCases() {
 		if claimToolAllowed(tc.tool) {

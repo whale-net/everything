@@ -1,0 +1,21 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "muxplan",
+    srcs = ["muxplan.go"],
+    importpath = "github.com/whale-net/everything/leaflab/muxplan",
+    visibility = ["//leaflab:__subpackages__"],
+    deps = ["//leaflab/boards"],
+)
+
+go_test(
+    name = "muxplan_test",
+    size = "small",
+    srcs = ["muxplan_test.go"],
+    embed = [":muxplan"],
+    deps = [
+        "//leaflab/boards",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+    ],
+)

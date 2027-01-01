@@ -163,8 +163,9 @@ The migrate job only registers an agent id that has no current row in
    read-only tool list).
 2. If the agent already exists with a different definition, call
    `UpdateAgent` from whagent-net's Agents page or MCP, sending **every field**
-   (the call replaces the whole definition). Keep `server_url` equal to
-   leaflab-mcp's `LEAFLAB_MCP_WHAGENT_AUDIENCE` verbatim, including the trailing slash.
+   (the call replaces the whole definition, including `allowed_tools`). Keep
+   `server_url` equal to leaflab-mcp's `LEAFLAB_MCP_WHAGENT_AUDIENCE` verbatim,
+   including the trailing slash.
 
 ### dev / prod (not performed by the worker)
 
@@ -173,8 +174,8 @@ The migrate job only registers an agent id that has no current row in
    `server_url` = that environment's `LEAFLAB_MCP_WHAGENT_AUDIENCE` (verbatim),
    `required_role: whagent-leaflab-setup-help`, `private_sessions: true`,
    `web_search: false`, and the read-only allowed tool list
-   (`list_board_types`, `get_board_description`, `troubleshoot_board`,
-   `list_boards`, `get_board`).
+   (`list_board_types`, `get_board_description`, `get_wiring`,
+   `troubleshoot_board`, `diagnose_board`, `list_boards`, `get_board`).
 2. Confirm the result with `GetAgent`/the Agents page.
 
 ### How its absence shows up

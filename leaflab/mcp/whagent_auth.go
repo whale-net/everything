@@ -54,6 +54,7 @@ var claimToolAllowlist = map[string]bool{
 	"get_wiring":                true,
 	"troubleshoot_board":        true,
 	"diagnose_board":            true,
+	"plan_mux_wiring":           true,
 }
 
 // claimSetupChangeTools are the approval-gated proposal tools offered to a

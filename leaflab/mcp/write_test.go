@@ -24,6 +24,7 @@ var knownReadTools = []string{
 	"get_sensor_wiring_history", "get_enrolment_code_status",
 	"list_board_types", "get_board_description", "get_wiring", "troubleshoot_board",
 	"diagnose_board",
+	"plan_mux_wiring",
 }
 
 const (

@@ -109,6 +109,7 @@ func NewMCPHandlerWithOptions(cfg Config, client LeafLabMCPClient, verifier Toke
 	registerConfigTools(srv, client)
 	registerDiagnoseTools(srv, client)
 	registerHelpTools(srv)
+	registerMuxPlanTools(srv, client)
 	if cfg.SetupAgentChangesEnabled {
 		registerSetupChangeTools(srv, client)
 	}

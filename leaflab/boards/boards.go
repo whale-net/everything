@@ -69,9 +69,9 @@ type Description struct {
 // LeafLab never invents pin assignments.
 const NoWiringAnswer = "LeafLab has no wiring for this."
 
-// MuxPlanningAnswer is the answer while multiplexer layout planning is not
-// offered; no layout is proposed.
-const MuxPlanningAnswer = "Multiplexer layout planning is not yet offered."
+// MuxPlanningAnswer points a multiplexer layout request at plan_mux_wiring,
+// and keeps the refusal when that tool is not available to the caller.
+const MuxPlanningAnswer = "Multiplexer layout planning is offered by the plan_mux_wiring tool: ask it for a plan for your board. If plan_mux_wiring is not available to you, say LeafLab cannot yet plan one and propose no layout."
 
 // ErrUnsupportedBoardType reports a board type that has no description loaded.
 var ErrUnsupportedBoardType = errors.New("unsupported board type")

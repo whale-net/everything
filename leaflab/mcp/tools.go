@@ -180,6 +180,7 @@ var ownershipScopedToolNames = []string{
 	"list_boards", "get_board", "list_sensor_changes", "get_sensor_change",
 	"get_sensor_wiring_history", "get_enrolment_code_status",
 	"diagnose_board",
+	"plan_mux_wiring",
 }
 
 func registerTools(srv *mcp.Server, client LeafLabMCPClient) {

@@ -467,7 +467,8 @@ func TestRealAgentsYAML_LeafLabSetupHelp(t *testing.T) {
 		"server_url must equal leaflab-mcp's LEAFLAB_MCP_WHAGENT_AUDIENCE verbatim")
 	require.NotNil(t, got.ToolSet[0].AllowedTools, "allowed_tools must be an explicit list, never null")
 	assert.Equal(t, []string{
-		"list_board_types", "get_board_description", "troubleshoot_board", "list_boards", "get_board",
+		"list_board_types", "get_board_description", "get_wiring", "troubleshoot_board",
+		"diagnose_board", "list_boards", "get_board",
 	}, got.ToolSet[0].AllowedTools)
 	for _, forbidden := range []string{
 		"add_sensor_chip", "rewire_chip", "push_device_config", "rename_board", "set_board_region",
@@ -501,9 +502,24 @@ func TestRealAgentsYAML_LeafLabSetupHelp(t *testing.T) {
 		"Never ask for or accept a Wi-Fi password, sticker password, enrolment code",
 		"cannot make changes",
 		"LeafLab's pages",
+		"get_wiring",
+		"unplug the board first",
 		"no wiring",
 		"not yet offered",
 		"propose no layout or plan",
+		"diagnose_board",
+		"cite only its facts",
+		"say which facts are unavailable",
+		"cannot be determined",
+		"not one the person can see",
+		"say which it is",
+		"general guidance for the board type",
+		"summarise what you checked",
+		"fenced help-summary block",
+		"without secrets",
+		"confirm the fix",
+		"where in LeafLab to check for a first reading",
+		"add a sensor by hand",
 		"state what is erased",
 		"re-enrolling from scratch",
 		"Never mention internal files",
