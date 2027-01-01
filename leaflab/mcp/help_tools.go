@@ -30,7 +30,7 @@ type ListBoardTypesOutput struct {
 // GetBoardDescriptionInput is the input schema for get_board_description.
 type GetBoardDescriptionInput struct {
 	BoardType string `json:"board_type" jsonschema:"key of a supported board type from list_board_types"`
-	Section   string `json:"section,omitempty" jsonschema:"identifying_features, pins, button_led, modes, flashing, provisioning, wiring or troubleshooting; omit for all"`
+	Section   string `json:"section,omitempty" jsonschema:"identifying_features, pins, button_led, modes, flashing, provisioning, first_reading, wiring or troubleshooting; omit for all"`
 }
 
 // GetBoardDescriptionOutput is the output schema for get_board_description.
@@ -43,6 +43,7 @@ type GetBoardDescriptionOutput struct {
 	Modes               []boards.Entry           `json:"modes,omitempty"`
 	Flashing            []boards.Entry           `json:"flashing,omitempty"`
 	Provisioning        []boards.Entry           `json:"provisioning,omitempty"`
+	FirstReading        []boards.Entry           `json:"first_reading,omitempty"`
 	Troubleshooting     []boards.Troubleshooting `json:"troubleshooting,omitempty"`
 	Wiring              []boards.WiringEntry     `json:"wiring,omitempty"`
 	WiringAnswer        string                   `json:"wiring_answer,omitempty"`
@@ -85,6 +86,7 @@ var helpSections = []string{
 	"modes",
 	"flashing",
 	"provisioning",
+	"first_reading",
 	"wiring",
 	"troubleshooting",
 }
@@ -136,7 +138,7 @@ func registerHelpToolsWithCatalog(srv *mcp.Server, catalog *boards.Catalog) {
 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "get_board_description",
-		Description: "Describe one supported board type: identifying features, pins, button and LED behaviour, modes, flashing, provisioning, wiring and troubleshooting. An unsupported type is reported as unsupported with no other board's facts." + helpStepGuidance,
+		Description: "Describe one supported board type: identifying features, pins, button and LED behaviour, modes, flashing, provisioning, first reading, wiring and troubleshooting. An unsupported type is reported as unsupported with no other board's facts." + helpStepGuidance,
 		Annotations: readOnly,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in GetBoardDescriptionInput) (*mcp.CallToolResult, GetBoardDescriptionOutput, error) {
 		boardType := strings.TrimSpace(in.BoardType)
@@ -169,7 +171,7 @@ func registerHelpToolsWithCatalog(srv *mcp.Server, catalog *boards.Catalog) {
 				}
 			}
 			if !known {
-				return nil, GetBoardDescriptionOutput{}, fmt.Errorf("unknown section %q: use identifying_features, pins, button_led, modes, flashing, provisioning, wiring or troubleshooting", in.Section)
+				return nil, GetBoardDescriptionOutput{}, fmt.Errorf("unknown section %q: use identifying_features, pins, button_led, modes, flashing, provisioning, first_reading, wiring or troubleshooting", in.Section)
 			}
 		}
 
@@ -190,6 +192,9 @@ func registerHelpToolsWithCatalog(srv *mcp.Server, catalog *boards.Catalog) {
 		}
 		if include("provisioning") {
 			out.Provisioning = desc.Provisioning
+		}
+		if include("first_reading") {
+			out.FirstReading = desc.FirstReading
 		}
 		if include("troubleshooting") {
 			out.Troubleshooting = desc.Troubleshooting
