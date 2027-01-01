@@ -94,7 +94,17 @@ templ Layout(data LayoutData) {
 	}) {
 		if data.SupportNotice != nil {
 			<div role="status" class="alert alert-info mb-4">
-				<a href="/support-trail">An admin looked at your content and could change nothing. View support trail.</a>
+				<a href="/support-trail">
+					An admin looked at your content and could change nothing.
+					if data.SupportNotice.Active {
+						if data.SupportNotice.EndsAt != "" {
+							This support access is ongoing and ends at { data.SupportNotice.EndsAt }.
+						} else {
+							This support access is ongoing.
+						}
+					}
+					View support trail.
+				</a>
 			</div>
 		}
 		{ children... }

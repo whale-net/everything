@@ -143,9 +143,10 @@ func (app *App) handleLocationDashboard(w http.ResponseWriter, r *http.Request) 
 
 	model := pages.DashboardPageModel{
 		Layout: components.LayoutData{
-			Title:     title,
-			User:      user,
-			SetupHelp: app.setupHelpOffered(),
+			Title:         title,
+			User:          user,
+			SetupHelp:     app.setupHelpOffered(),
+			SupportNotice: app.supportNotice(r.Context()),
 		},
 		Title:         title,
 		Subtitle:      "Location dashboard",
@@ -176,9 +177,10 @@ func (app *App) renderLocationDashboardError(
 ) {
 	model := pages.DashboardPageModel{
 		Layout: components.LayoutData{
-			Title:     title,
-			User:      user,
-			SetupHelp: app.setupHelpOffered(),
+			Title:         title,
+			User:          user,
+			SetupHelp:     app.setupHelpOffered(),
+			SupportNotice: app.supportNotice(r.Context()),
 		},
 		Title:     title,
 		Subtitle:  "Location dashboard",

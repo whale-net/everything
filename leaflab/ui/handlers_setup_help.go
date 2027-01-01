@@ -87,13 +87,14 @@ func lastSetupHelpUserMessage(convo setuphelp.Conversation) string {
 	return ""
 }
 
-func (app *App) setupHelpBaseData(info *htmxauth.UserInfo, input string) pages.SetupHelpPageData {
+func (app *App) setupHelpBaseData(ctx context.Context, info *htmxauth.UserInfo, input string) pages.SetupHelpPageData {
 	return pages.SetupHelpPageData{
 		Title: setupHelpTitle,
 		User: &components.LayoutData{
-			Title:     setupHelpTitle,
-			User:      info,
-			SetupHelp: app.setupHelpOffered(),
+			Title:         setupHelpTitle,
+			User:          info,
+			SetupHelp:     app.setupHelpOffered(),
+			SupportNotice: app.supportNotice(ctx),
 		},
 		Input: input,
 	}
@@ -182,7 +183,7 @@ func (app *App) renderSetupHelpConversation(w http.ResponseWriter, r *http.Reque
 func (app *App) handleSetupHelpPage(w http.ResponseWriter, r *http.Request) {
 	info := htmxauth.GetUser(r.Context())
 	user := app.setupHelpUser(r.Context(), info)
-	data := app.loadSetupHelpState(r.Context(), user, app.setupHelpBaseData(info, ""))
+	data := app.loadSetupHelpState(r.Context(), user, app.setupHelpBaseData(r.Context(), info, ""))
 	data.PendingProposals = app.setupHelpPendingProposals(r.Context())
 	if err := RenderTempl(w, r, data.Title, pages.SetupHelpPage(data)); err != nil {
 		app.log().Error("failed to render setup help page", "err", err)
@@ -202,7 +203,7 @@ func (app *App) handleSetupHelpSend(w http.ResponseWriter, r *http.Request) {
 	retry := strings.TrimSpace(r.FormValue("retry")) == "1"
 
 	user := app.setupHelpUser(r.Context(), info)
-	data := app.setupHelpBaseData(info, message)
+	data := app.setupHelpBaseData(r.Context(), info, message)
 	if app.setupHelp == nil {
 		data.Notice = setupHelpOffNotice
 		app.renderSetupHelpPanel(w, r, data)
@@ -361,7 +362,7 @@ func (app *App) handleSetupHelpSend(w http.ResponseWriter, r *http.Request) {
 func (app *App) handleSetupHelpTurn(w http.ResponseWriter, r *http.Request) {
 	info := htmxauth.GetUser(r.Context())
 	user := app.setupHelpUser(r.Context(), info)
-	data := app.setupHelpBaseData(info, "")
+	data := app.setupHelpBaseData(r.Context(), info, "")
 	if app.setupHelp == nil {
 		data.Notice = setupHelpOffNotice
 		app.renderSetupHelpConversation(w, r, data)
