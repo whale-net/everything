@@ -34,6 +34,7 @@ const SerialFlasher = {
       throw new Error("This browser cannot reach a USB serial port.");
     }
     const port = await navigator.serial.requestPort();
+    showStepActivity("connect");
     const transport = new Transport(port, false);
     const loader = new ESPLoader({ transport, baudrate: 115200, romBaudrate: 115200 });
     try {
@@ -64,11 +65,17 @@ const SerialFlasher = {
     const loader = connectedLoader();
     return await loader.chip.readMac(loader);
   },
-  async read(address, length) {
+  // onBytes(received, total) is optional and reports bytes of this read.
+  async read(address, length, onBytes) {
     const loader = connectedLoader();
-    return await loader.readFlash(address, length);
+    return await loader.readFlash(address, length, (_chunk, received) => {
+      if (onBytes) {
+        onBytes(received, length);
+      }
+    });
   },
-  async write(address, data) {
+  // onBytes(written, total) is optional and reports bytes of this segment.
+  async write(address, data, onBytes) {
     const loader = connectedLoader();
     const bytes = new Uint8Array(data);
     await loader.writeFlash({
@@ -79,7 +86,11 @@ const SerialFlasher = {
       flashFreq: "keep",
       eraseAll: false,
       compress: true,
-      reportProgress: () => {},
+      reportProgress: (_fileIndex, written, total) => {
+        if (onBytes) {
+          onBytes(written, total);
+        }
+      },
     });
     const existing = adapterState.lastWrites.findIndex((seg) => seg.address === address);
     const entry = { address, data: bytes };
@@ -111,13 +122,21 @@ const SerialFlasher = {
     await transport.setRTS(false);
     await transport.disconnect();
   },
-  async verify() {
+  // onBytes(done, total) is optional and counts bytes across every written segment.
+  async verify(onBytes) {
     const loader = connectedLoader();
     if (adapterState.lastWrites.length === 0) {
       throw new Error("Nothing has been written to verify.");
     }
+    const total = adapterState.lastWrites.reduce((sum, seg) => sum + seg.data.length, 0);
+    let completed = 0;
     for (const segment of adapterState.lastWrites) {
-      const actual = await loader.readFlash(segment.address, segment.data.length);
+      const base = completed;
+      const actual = await loader.readFlash(segment.address, segment.data.length, (_chunk, received) => {
+        if (onBytes) {
+          onBytes(base + received, total);
+        }
+      });
       if (actual.length !== segment.data.length) {
         throw new Error("Read back a different length than was written.");
       }
@@ -125,6 +144,10 @@ const SerialFlasher = {
         if (actual[i] !== segment.data[i]) {
           throw new Error(`Read back does not match what was written at 0x${segment.address.toString(16)}.`);
         }
+      }
+      completed += segment.data.length;
+      if (onBytes) {
+        onBytes(completed, total);
       }
     }
   },
@@ -259,6 +282,103 @@ function renderState(state) {
   renderError("The flash tool returned an unexpected state.");
 }
 
+// Step labels are defined in Go (leaflab/browserflash/progress.go); the page only shows them.
+function stepLabelFor(stepID) {
+  const api = window.leafLabBrowserFlash;
+  if (api && typeof api.stepLabel === "function") {
+    return api.stepLabel(stepID);
+  }
+  return "Working";
+}
+
+// showActivity shows what the page is doing. spinning false is for waiting on the
+// owner (port picker) and hides the spinner and bar. total 0 is an indeterminate bar.
+function showActivity({ text, spinning = true, warn = false, done = 0, total = 0 }) {
+  setText("browser-flash-activity-step", text);
+  const spinner = byId("browser-flash-activity-spinner");
+  if (spinner) {
+    spinner.hidden = !spinning;
+  }
+  const barWrap = byId("browser-flash-progress-wrap");
+  if (barWrap) {
+    barWrap.hidden = !spinning;
+  }
+  const bar = byId("browser-flash-progress");
+  const measurable = spinning && total > 0;
+  if (bar) {
+    if (measurable) {
+      bar.max = total;
+      bar.value = Math.min(done, total);
+    } else {
+      // A progress element with no value shows an indeterminate bar.
+      bar.removeAttribute("value");
+    }
+  }
+  setText(
+    "browser-flash-activity-percent",
+    measurable ? `${Math.floor((Math.min(done, total) * 100) / total)}%` : "",
+  );
+  const warning = byId("browser-flash-activity-warning");
+  if (warning) {
+    warning.hidden = !warn;
+  }
+  show("browser-flash-activity");
+}
+
+function showStepActivity(stepID, options = {}) {
+  showActivity({ text: stepLabelFor(stepID), ...options });
+}
+
+function hideActivity() {
+  hide("browser-flash-activity");
+}
+
+// writeInProgress is true from the start of a write until the write returns; it
+// turns on the do-not-close warning and the leave guard.
+let writeInProgress = false;
+
+// onFlowProgress renders one JSON update that a Go flow reports.
+function onFlowProgress(raw) {
+  let update;
+  try {
+    update = JSON.parse(raw);
+  } catch (err) {
+    return;
+  }
+  showActivity({ text: update.label, warn: writeInProgress, done: update.done, total: update.total });
+}
+
+// boardBusy is true while a board operation runs. setBoardControlsBusy is the one
+// place that enables and disables the controls that would start another operation.
+let boardBusy = false;
+
+function writeConfirmed() {
+  const mode = currentMode();
+  if (mode === "routine") {
+    const box = byId("browser-flash-routine-confirm");
+    return !!(box && box.checked);
+  }
+  if (mode === "reenrol") {
+    const box = byId("browser-flash-reenrol-confirm");
+    return !!(box && box.checked);
+  }
+  return true;
+}
+
+function setBoardControlsBusy(busy) {
+  boardBusy = busy;
+  for (const id of ["browser-flash-connect", "browser-flash-retry", "browser-flash-routine-confirm", "browser-flash-reenrol-confirm"]) {
+    const el = byId(id);
+    if (el) {
+      el.disabled = busy;
+    }
+  }
+  for (const input of document.querySelectorAll('input[name="browser-flash-mode"]')) {
+    input.disabled = busy;
+  }
+  updateWriteButton();
+}
+
 async function callFlash(name, ...args) {
   const raw = await window.leafLabBrowserFlash[name](...args);
   return JSON.parse(raw);
@@ -325,10 +445,12 @@ async function pollCheckIn(deviceID, flashedBuild, sinceSeconds, generation) {
   if (state) {
     renderReturnState(state);
     if (state.state === "connected" || state.state === "timeout") {
+      hideActivity();
       checkInTimer = null;
       return;
     }
   }
+  showStepActivity("check_in");
   checkInTimer = setTimeout(() => {
     pollCheckIn(deviceID, flashedBuild, sinceSeconds, generation);
   }, 5000);
@@ -520,18 +642,9 @@ function currentMode() {
 }
 
 function updateWriteButton() {
-  const mode = currentMode();
-  let confirmed = true;
-  if (mode === "routine") {
-    const box = byId("browser-flash-routine-confirm");
-    confirmed = !!(box && box.checked);
-  } else if (mode === "reenrol") {
-    const box = byId("browser-flash-reenrol-confirm");
-    confirmed = !!(box && box.checked);
-  }
   const button = byId("browser-flash-write");
   if (button) {
-    button.disabled = !confirmed;
+    button.disabled = boardBusy || !writeConfirmed();
   }
 }
 
@@ -666,36 +779,35 @@ async function handleWrite() {
   hide("browser-flash-return");
   hide("browser-flash-error");
   const mode = currentMode();
-  let confirmed = true;
-  if (mode === "routine") {
-    const box = byId("browser-flash-routine-confirm");
-    confirmed = !!(box && box.checked);
-  } else if (mode === "reenrol") {
-    const box = byId("browser-flash-reenrol-confirm");
-    confirmed = !!(box && box.checked);
-  }
-  const button = byId("browser-flash-write");
-  if (button) {
-    button.disabled = true;
-  }
+  const confirmed = writeConfirmed();
+  writeInProgress = true;
+  setLeaveGuard("write", true);
+  setBoardControlsBusy(true);
+  showActivity({ text: "Starting the flash", warn: true });
   try {
-    const result = await callFlash("write", { mode, confirmed, ...provisioningPayload() });
+    const result = await callFlash("write", { mode, confirmed, ...provisioningPayload() }, onFlowProgress);
+    writeInProgress = false;
+    setLeaveGuard("write", false);
     renderWriteResult(result);
     if (result && result.state === "written") {
       hide("browser-flash-mode-panel");
+      showStepActivity("restart");
       try {
         await SerialFlasher.release();
       } catch (err) {
         setText("browser-flash-message", `${result.message} Unplug the board and plug it back in to restart it.`);
       }
-    }
-    if (result && result.state === "written" && result.device_id && result.build_number) {
-      startCheckInPolling(result.device_id, result.build_number, Math.floor(Date.now() / 1000));
+      if (result.device_id && result.build_number) {
+        startCheckInPolling(result.device_id, result.build_number, Math.floor(Date.now() / 1000));
+      }
     }
   } catch (err) {
     renderError(err && err.message ? err.message : "The flash failed.");
   } finally {
-    updateWriteButton();
+    writeInProgress = false;
+    setLeaveGuard("write", false);
+    hideActivity();
+    setBoardControlsBusy(false);
   }
 }
 
@@ -704,11 +816,16 @@ async function handleRetry() {
   hide("browser-flash-write-failure");
   hide("browser-flash-return");
   hide("browser-flash-error");
+  setBoardControlsBusy(true);
+  showStepActivity("check_board");
   try {
-    const guard = await callFlash("guard");
+    const guard = await callFlash("guard", onFlowProgress);
     renderGuardState(guard);
   } catch (err) {
     renderError(err && err.message ? err.message : "Could not check the board again.");
+  } finally {
+    hideActivity();
+    setBoardControlsBusy(false);
   }
 }
 
@@ -721,14 +838,13 @@ async function handleConnect() {
   hide("browser-flash-mode-panel");
   hide("browser-flash-guard-refused");
   hide("browser-flash-write-failure");
-  const button = byId("browser-flash-connect");
   const label = byId("browser-flash-connect-label");
-  if (button) {
-    button.disabled = true;
-  }
   if (label) {
     label.textContent = "Connecting…";
   }
+  setBoardControlsBusy(true);
+  // No spinner while the owner picks the port; the connect step shows one.
+  showActivity({ text: "Choose your board in the browser's port pop-up.", spinning: false });
   try {
     // Call connect() before awaiting anything so requestPort() stays inside
     // the click's user gesture.
@@ -746,7 +862,7 @@ async function handleConnect() {
       renderError(err && err.message ? err.message : "Could not load the flash tool.");
       return;
     }
-    const preview = await callFlash("preview");
+    const preview = await callFlash("preview", onFlowProgress);
     if (pendingSticker && preview.device_id && pendingSticker.deviceID !== preview.device_id) {
       forgetSticker();
     }
@@ -756,17 +872,16 @@ async function handleConnect() {
     renderState(preview);
     renderStickerView(await callFlash("sticker"));
     if (preview.state === "preview") {
-      const verified = await callFlash("download");
+      const verified = await callFlash("download", onFlowProgress);
       renderState(verified);
-      const guard = await callFlash("guard");
+      const guard = await callFlash("guard", onFlowProgress);
       renderGuardState(guard);
     }
   } catch (err) {
     renderPortFailure(err && err.message ? err.message : "");
   } finally {
-    if (button) {
-      button.disabled = false;
-    }
+    hideActivity();
+    setBoardControlsBusy(false);
     if (label) {
       label.textContent = "Connect board";
     }

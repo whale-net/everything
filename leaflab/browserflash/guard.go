@@ -311,27 +311,53 @@ func writePlanSegments(ctx context.Context, flasher SerialFlasher, plan WritePla
 	if flasher == nil {
 		return fmt.Errorf("browserflash: no serial flasher to write to")
 	}
+	byteFlasher, hasBytes := flasher.(ByteProgressFlasher)
 	if plan.EraseAll {
+		report.Step(StepErase)
 		if err := flasher.EraseAll(ctx); err != nil {
 			return fmt.Errorf("browserflash: erase all: %w", err)
 		}
 	}
+
+	size := segmentBytes(plan)
+	writes := newByteTracker(report, StepWrite, size)
+	writes.begin()
 	for _, seg := range plan.Segments {
 		if len(seg.Data) == 0 {
 			continue
 		}
-		if err := flasher.Write(ctx, seg.Offset, seg.Data); err != nil {
+		n := int64(len(seg.Data))
+		var err error
+		if hasBytes {
+			err = byteFlasher.WriteWithProgress(ctx, seg.Offset, seg.Data, writes.transfer(n))
+		} else {
+			err = flasher.Write(ctx, seg.Offset, seg.Data)
+		}
+		if err != nil {
 			return &segmentWriteError{Name: seg.Name, Offset: seg.Offset, Err: err}
 		}
+		writes.finish(n)
 		if written != nil {
 			written(seg)
 		}
 	}
+
+	// Verification reads every segment back, then the adapter re-reads all of
+	// it in Verify; the step's total covers both passes.
+	checks := newByteTracker(report, StepVerify, 2*size)
+	checks.begin()
 	for _, seg := range plan.Segments {
 		if len(seg.Data) == 0 {
 			continue
 		}
-		got, err := flasher.Read(ctx, seg.Offset, uint32(len(seg.Data)))
+		n := int64(len(seg.Data))
+		var got []byte
+		var err error
+		if hasBytes {
+			got, err = byteFlasher.ReadWithProgress(ctx, seg.Offset, uint32(n), checks.transfer(n))
+		} else {
+			got, err = flasher.Read(ctx, seg.Offset, uint32(n))
+		}
 		if err != nil {
 			return &segmentVerifyError{Name: seg.Name, Offset: seg.Offset, Detail: err.Error()}
 		}
@@ -342,10 +368,18 @@ func writePlanSegments(ctx context.Context, flasher SerialFlasher, plan WritePla
 				Detail: fmt.Sprintf("read back %d bytes that do not match the written data", len(got)),
 			}
 		}
+		checks.finish(n)
 	}
-	if err := flasher.Verify(ctx); err != nil {
-		return fmt.Errorf("browserflash: verify written flash: %w", err)
+	var verifyErr error
+	if hasBytes {
+		verifyErr = byteFlasher.VerifyWithProgress(ctx, checks.transfer(size))
+	} else {
+		verifyErr = flasher.Verify(ctx)
 	}
+	if verifyErr != nil {
+		return fmt.Errorf("browserflash: verify written flash: %w", verifyErr)
+	}
+	checks.finish(size)
 	return nil
 }
 

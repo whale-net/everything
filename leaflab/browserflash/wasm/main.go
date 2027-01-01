@@ -58,18 +58,32 @@ func (f jsSerialFlasher) MAC(context.Context) (string, error) {
 	return valueString(v), nil
 }
 
-func (f jsSerialFlasher) Read(_ context.Context, address, length uint32) ([]byte, error) {
-	v, err := f.call("read", int(address), int(length))
+func (f jsSerialFlasher) Read(ctx context.Context, address, length uint32) ([]byte, error) {
+	return f.ReadWithProgress(ctx, address, length, nil)
+}
+
+// ReadWithProgress passes the adapter a JS callback that receives the bytes
+// read so far in this transfer.
+func (f jsSerialFlasher) ReadWithProgress(_ context.Context, address, length uint32, onBytes browserflash.ByteCallback) ([]byte, error) {
+	cb, release := byteCallbackArg(onBytes)
+	defer release()
+	v, err := f.call("read", int(address), int(length), cb)
 	if err != nil {
 		return nil, err
 	}
 	return valueBytes(v), nil
 }
 
-func (f jsSerialFlasher) Write(_ context.Context, address uint32, data []byte) error {
+func (f jsSerialFlasher) Write(ctx context.Context, address uint32, data []byte) error {
+	return f.WriteWithProgress(ctx, address, data, nil)
+}
+
+func (f jsSerialFlasher) WriteWithProgress(_ context.Context, address uint32, data []byte, onBytes browserflash.ByteCallback) error {
 	u8 := js.Global().Get("Uint8Array").New(len(data))
 	js.CopyBytesToJS(u8, data)
-	_, err := f.call("write", int(address), u8)
+	cb, release := byteCallbackArg(onBytes)
+	defer release()
+	_, err := f.call("write", int(address), u8, cb)
 	return err
 }
 
@@ -78,9 +92,46 @@ func (f jsSerialFlasher) EraseAll(context.Context) error {
 	return err
 }
 
-func (f jsSerialFlasher) Verify(context.Context) error {
-	_, err := f.call("verify")
+func (f jsSerialFlasher) Verify(ctx context.Context) error {
+	return f.VerifyWithProgress(ctx, nil)
+}
+
+func (f jsSerialFlasher) VerifyWithProgress(_ context.Context, onBytes browserflash.ByteCallback) error {
+	cb, release := byteCallbackArg(onBytes)
+	defer release()
+	_, err := f.call("verify", cb)
 	return err
+}
+
+// byteCallbackArg wraps onBytes as a JS function for the adapter. The returned
+// release must run once the adapter call has returned.
+func byteCallbackArg(onBytes browserflash.ByteCallback) (js.Value, func()) {
+	if onBytes == nil {
+		return js.Null(), func() {}
+	}
+	fn := js.FuncOf(func(_ js.Value, args []js.Value) any {
+		if len(args) >= 2 {
+			onBytes(int64(args[0].Float()), int64(args[1].Float()))
+		}
+		return nil
+	})
+	return fn.Value, fn.Release
+}
+
+// progressArg returns a reporter that calls the JS function at args[i] with
+// each update as a JSON string, or nil when no function was passed.
+func progressArg(args []js.Value, i int) browserflash.ProgressReporter {
+	if len(args) <= i || args[i].Type() != js.TypeFunction {
+		return nil
+	}
+	fn := args[i]
+	return func(p browserflash.Progress) {
+		payload, err := browserflash.ProgressPayload(p)
+		if err != nil {
+			return
+		}
+		fn.Invoke(string(payload))
+	}
 }
 
 // httpPartFetcher downloads release parts from LeafLab's own origin using
@@ -281,10 +332,12 @@ var (
 	session   sessionState
 )
 
-func previewFlow(_ []js.Value) map[string]any {
+func previewFlow(args []js.Value) map[string]any {
+	report := progressArg(args, 0)
 	flasher := jsSerialFlasher{adapter: js.Global().Get("leafLabSerialAdapter")}
 	ctx := context.Background()
 
+	report.Step(browserflash.StepCheckBoard)
 	rawChip, err := flasher.Chip(ctx)
 	if err != nil {
 		return errorState("Could not read the board's chip type: " + err.Error())
@@ -310,6 +363,7 @@ func previewFlow(_ []js.Value) map[string]any {
 		return errorState("Could not read the board's MAC address: " + err.Error())
 	}
 
+	report.Step(browserflash.StepDownloadRelease)
 	endpoint := "/flash/release?chip_type=" + url.QueryEscape(chip) + "&flash_size=" + url.QueryEscape(flashSize)
 	var preview browserflash.ReleasePreview
 	if err := fetchJSON(endpoint, &preview); err != nil {
@@ -355,13 +409,14 @@ func previewFlow(_ []js.Value) map[string]any {
 	return out
 }
 
-func downloadFlow(_ []js.Value) map[string]any {
+func downloadFlow(args []js.Value) map[string]any {
 	sessionMu.Lock()
 	current := session
 	sessionMu.Unlock()
 	if !current.previewReady {
 		return errorState("No compatible release has been checked for this board yet.")
 	}
+	progressArg(args, 0).Step(browserflash.StepDownloadRelease)
 	flashSet, err := browserflash.DownloadFlashSet(context.Background(), current.chip, current.flashSize, current.preview, httpPartFetcher{})
 	if err != nil {
 		return errorState("Could not download and verify the release parts: " + err.Error())
@@ -450,7 +505,7 @@ func refreshStickerPassword(ctx context.Context, flasher browserflash.SerialFlas
 	}
 }
 
-func guardFlow(_ []js.Value) map[string]any {
+func guardFlow(args []js.Value) map[string]any {
 	sessionMu.Lock()
 	current := session
 	sessionMu.Unlock()
@@ -461,6 +516,7 @@ func guardFlow(_ []js.Value) map[string]any {
 	flasher := jsSerialFlasher{adapter: js.Global().Get("leafLabSerialAdapter")}
 	ctx := context.Background()
 
+	progressArg(args, 0).Step(browserflash.StepCheckBoard)
 	nvs, _, readErr := browserflash.ReadBoardPartitions(ctx, flasher)
 	guard, guardErr := browserflash.CheckWriteGuard(ctx, flasher, httpBoardChecker{}, current.deviceID)
 	if readErr != nil || guardErr != nil {
@@ -514,6 +570,7 @@ func parseWriteRequest(args []js.Value) flashWriteRequest {
 func writeFlow(args []js.Value) map[string]any {
 	request := parseWriteRequest(args)
 	requestedMode, confirmed := request.Mode, request.Confirmed
+	report := progressArg(args, 1)
 
 	sessionMu.Lock()
 	current := session
@@ -525,6 +582,7 @@ func writeFlow(args []js.Value) map[string]any {
 	flasher := jsSerialFlasher{adapter: js.Global().Get("leafLabSerialAdapter")}
 	ctx := context.Background()
 
+	report.Step(browserflash.StepCheckBoard)
 	nvs, _, readErr := browserflash.ReadBoardPartitions(ctx, flasher)
 	guard, guardErr := browserflash.CheckWriteGuard(ctx, flasher, httpBoardChecker{}, current.deviceID)
 	if readErr != nil || guardErr != nil {
@@ -552,6 +610,7 @@ func writeFlow(args []js.Value) map[string]any {
 
 	flashSet := current.flashSet
 	if !current.flashSetReady || len(flashSet.Parts) == 0 {
+		report.Step(browserflash.StepDownloadRelease)
 		var err error
 		flashSet, err = browserflash.DownloadFlashSet(ctx, current.chip, current.flashSize, current.preview, httpPartFetcher{})
 		if err != nil {
@@ -576,6 +635,7 @@ func writeFlow(args []js.Value) map[string]any {
 		return errorState("Check the Wi-Fi and override settings: " + err.Error())
 	}
 	if browserflash.NeedsEnrolmentCode(guard, mode) {
+		report.Step(browserflash.StepEnrolmentCode)
 		issued, err := (httpEnrolmentCodeIssuer{}).IssueEnrolmentCode(ctx)
 		if err != nil {
 			return errorState("Could not request an enrolment code: " + err.Error())
@@ -609,7 +669,7 @@ func writeFlow(args []js.Value) map[string]any {
 		session.stickerPassword = ""
 		sessionMu.Unlock()
 	}
-	result, err := browserflash.RunGuardedFlash(ctx, flasher, guard, flashSet, opts, mode, confirmed)
+	result, err := browserflash.RunGuardedFlashWithProgress(ctx, flasher, guard, flashSet, opts, mode, confirmed, report)
 	if err != nil {
 		message := err.Error()
 		if result.Message != "" {
@@ -764,6 +824,12 @@ func main() {
 	api.Set("write", promiseExport(writeFlow))
 	api.Set("sticker", promiseExport(stickerFlow))
 	api.Set("stickerFile", promiseExport(stickerFileFlow))
+	api.Set("stepLabel", js.FuncOf(func(_ js.Value, args []js.Value) any {
+		if len(args) == 0 {
+			return browserflash.StepLabel("")
+		}
+		return browserflash.StepLabel(browserflash.FlowStep(valueString(args[0])))
+	}))
 	js.Global().Set("leafLabBrowserFlash", api)
 	select {}
 }

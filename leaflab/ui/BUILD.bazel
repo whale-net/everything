@@ -130,6 +130,7 @@ go_test(
         "handlers_auth_test.go",
         "handlers_board_overview_sensors_test.go",
         "handlers_boards_test.go",
+        "browser_flash_activity_markup_test.go",
         "browser_flash_secrets_test.go",
         "browser_flash_sticker_markup_test.go",
         "handlers_browser_flash_test.go",

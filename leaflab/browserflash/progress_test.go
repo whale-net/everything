@@ -1,0 +1,277 @@
+package browserflash
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"testing"
+)
+
+// progressTestLog records every update a flow reports, in order.
+type progressTestLog []Progress
+
+func (l *progressTestLog) reporter() ProgressReporter {
+	return func(p Progress) { *l = append(*l, p) }
+}
+
+// steps returns the step ids in first-seen order, collapsing repeats.
+func (l progressTestLog) steps() []FlowStep {
+	var out []FlowStep
+	for _, p := range l {
+		if len(out) == 0 || out[len(out)-1] != p.Step {
+			out = append(out, p.Step)
+		}
+	}
+	return out
+}
+
+// within returns the updates reported for one step.
+func (l progressTestLog) within(step FlowStep) []Progress {
+	var out []Progress
+	for _, p := range l {
+		if p.Step == step {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// progressTestByteFlasher reports bytes in four steps per transfer, the way the
+// esptool adapter reports them in packets.
+type progressTestByteFlasher struct {
+	*guardTestFlasher
+}
+
+func (f progressTestByteFlasher) WriteWithProgress(ctx context.Context, address uint32, data []byte, onBytes ByteCallback) error {
+	if err := f.guardTestFlasher.Write(ctx, address, data); err != nil {
+		return err
+	}
+	n := int64(len(data))
+	for i := int64(1); i <= 4; i++ {
+		onBytes(n*i/4, n)
+	}
+	return nil
+}
+
+func (f progressTestByteFlasher) ReadWithProgress(ctx context.Context, address, length uint32, onBytes ByteCallback) ([]byte, error) {
+	out, err := f.guardTestFlasher.Read(ctx, address, length)
+	if err != nil {
+		return nil, err
+	}
+	n := int64(len(out))
+	for i := int64(1); i <= 4; i++ {
+		onBytes(n*i/4, n)
+	}
+	return out, nil
+}
+
+func (f progressTestByteFlasher) VerifyWithProgress(ctx context.Context, onBytes ByteCallback) error {
+	if err := f.guardTestFlasher.Verify(ctx); err != nil {
+		return err
+	}
+	var total int64
+	for _, w := range f.writes {
+		total += int64(w.length)
+	}
+	for i := int64(1); i <= 4; i++ {
+		onBytes(total*i/4, total)
+	}
+	return nil
+}
+
+func TestFlowStepLabelsAreWordsNotIDs(t *testing.T) {
+	steps := []FlowStep{StepConnect, StepCheckBoard, StepDownloadRelease, StepEnrolmentCode,
+		StepErase, StepWrite, StepVerify, StepRestart, StepCheckIn}
+	seen := map[string]bool{}
+	for _, s := range steps {
+		label := StepLabel(s)
+		if label == "" || label == "Working" {
+			t.Errorf("step %q has no plain-words label", s)
+		}
+		if seen[label] {
+			t.Errorf("step %q shares label %q with another step", s, label)
+		}
+		seen[label] = true
+	}
+	if StepLabel(FlowStep("unknown")) != "Working" {
+		t.Error("unknown step must fall back to the generic label")
+	}
+}
+
+func TestProgressPayloadCarriesStepLabelAndCounts(t *testing.T) {
+	raw, err := ProgressPayload(Progress{Step: StepWrite, Done: 512, Total: 2048})
+	if err != nil {
+		t.Fatalf("ProgressPayload: %v", err)
+	}
+	var got struct {
+		Step  string `json:"step"`
+		Label string `json:"label"`
+		Done  int64  `json:"done"`
+		Total int64  `json:"total"`
+	}
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatalf("payload is not JSON: %v", err)
+	}
+	if got.Step != "write" || got.Label != StepLabel(StepWrite) || got.Done != 512 || got.Total != 2048 {
+		t.Fatalf("payload = %+v", got)
+	}
+}
+
+func TestNewBoardFlashReportsWriteThenVerifyToCompletion(t *testing.T) {
+	nvs := boardWithIdentity(t)
+	blank := bytes.Repeat([]byte{0xFF}, IdentityPartitionSize)
+	guard := WriteGuard{Allowed: true, DefaultMode: ModeNewBoard, DisplayName: "Fresh board"}
+
+	f := progressTestByteFlasher{guardTestFlasherFor(t, nvs, blank)}
+	var log progressTestLog
+	res, err := RunGuardedFlashWithProgress(context.Background(), f, guard, testFlashSet(), PlanOptions{NVS: nvs}, ModeNewBoard, true, log.reporter())
+	if err != nil || !res.Verified {
+		t.Fatalf("flash not verified: err=%v res=%+v", err, res)
+	}
+
+	steps := log.steps()
+	if len(steps) != 2 || steps[0] != StepWrite || steps[1] != StepVerify {
+		t.Fatalf("steps = %v, want [write verify] (new board erases nothing)", steps)
+	}
+	writes := log.within(StepWrite)
+	verifies := log.within(StepVerify)
+	assertProgressRunsToTotal(t, "write", writes)
+	assertProgressRunsToTotal(t, "verify", verifies)
+	if verifies[len(verifies)-1].Total != 2*writes[len(writes)-1].Total {
+		t.Errorf("verify total %d, want both read-back passes = %d", verifies[len(verifies)-1].Total, 2*writes[len(writes)-1].Total)
+	}
+}
+
+func TestReenrolFlashReportsEraseWithoutBytesBeforeWrite(t *testing.T) {
+	nvs := boardWithIdentity(t)
+	guard := WriteGuard{Allowed: true, Existing: true, DefaultMode: ModeRoutine, DisplayName: "Kitchen"}
+	f := guardTestFlasherFor(t, nvs, nil)
+	var log progressTestLog
+	res, err := RunGuardedFlashWithProgress(context.Background(), f, guard, testFlashSet(), PlanOptions{NVS: nvs}, ModeReenrol, true, log.reporter())
+	if err != nil || !res.Verified {
+		t.Fatalf("re-enrol not verified: err=%v res=%+v", err, res)
+	}
+	steps := log.steps()
+	if len(steps) < 3 || steps[0] != StepErase || steps[1] != StepWrite {
+		t.Fatalf("steps = %v, want erase before write", steps)
+	}
+	for _, p := range log.within(StepErase) {
+		if p.Total != 0 {
+			t.Errorf("erase reported a byte total %d; a full erase has no measurable progress", p.Total)
+		}
+	}
+}
+
+func TestFailureMidWriteStopsProgressBeforeVerify(t *testing.T) {
+	nvs := boardWithIdentity(t)
+	blank := bytes.Repeat([]byte{0xFF}, IdentityPartitionSize)
+	guard := WriteGuard{Allowed: true, DefaultMode: ModeNewBoard, DisplayName: "Fresh board"}
+
+	f := progressTestByteFlasher{guardTestFlasherFor(t, nvs, blank)}
+	f.failWriteAt = 2
+	var log progressTestLog
+	res, err := RunGuardedFlashWithProgress(context.Background(), f, guard, testFlashSet(), PlanOptions{NVS: nvs}, ModeNewBoard, true, log.reporter())
+	if err != nil {
+		t.Fatalf("RunGuardedFlashWithProgress returned error instead of a result: %v", err)
+	}
+	if res.Verified {
+		t.Fatal("failed write reported verified")
+	}
+	for _, p := range log.within(StepVerify) {
+		t.Fatalf("verify progress %+v reported after a failed write", p)
+	}
+	writes := log.within(StepWrite)
+	last := writes[len(writes)-1]
+	if last.Done >= last.Total {
+		t.Errorf("write progress reached %d/%d before the failure", last.Done, last.Total)
+	}
+}
+
+func TestWritesWithoutByteProgressStillAdvancePerSegment(t *testing.T) {
+	nvs := boardWithIdentity(t)
+	blank := bytes.Repeat([]byte{0xFF}, IdentityPartitionSize)
+	guard := WriteGuard{Allowed: true, DefaultMode: ModeNewBoard, DisplayName: "Fresh board"}
+
+	f := guardTestFlasherFor(t, nvs, blank)
+	var log progressTestLog
+	if _, err := RunGuardedFlashWithProgress(context.Background(), f, guard, testFlashSet(), PlanOptions{NVS: nvs}, ModeNewBoard, true, log.reporter()); err != nil {
+		t.Fatalf("flash: %v", err)
+	}
+	assertProgressRunsToTotal(t, "write", log.within(StepWrite))
+	assertProgressRunsToTotal(t, "verify", log.within(StepVerify))
+}
+
+func TestByteTrackerScalesTransfersIntoOneStep(t *testing.T) {
+	var got []Progress
+	report := ProgressReporter(func(p Progress) { got = append(got, p) })
+	tr := newByteTracker(report, StepWrite, 300)
+	tr.begin()
+
+	first := tr.transfer(100)
+	first(50, 200) // 25 of the first 100 bytes
+	first(200, 200)
+	tr.finish(100)
+
+	second := tr.transfer(200)
+	second(1, 2) // 100 bytes into the whole step, 200 total
+	tr.finish(200)
+
+	var done []int64
+	for _, p := range got {
+		done = append(done, p.Done)
+	}
+	// The finish(100) update repeats the 33% already reported and is dropped.
+	want := []int64{0, 25, 100, 200, 300}
+	if len(done) != len(want) {
+		t.Fatalf("done values = %v, want %v", done, want)
+	}
+	for i := range want {
+		if done[i] != want[i] {
+			t.Fatalf("done values = %v, want %v", done, want)
+		}
+	}
+	for _, p := range got {
+		if p.Total != 300 || p.Step != StepWrite {
+			t.Fatalf("update %+v does not carry the step total 300", p)
+		}
+	}
+}
+
+func TestByteTrackerDropsUpdatesThatDoNotMovePercent(t *testing.T) {
+	var got []Progress
+	tr := newByteTracker(func(p Progress) { got = append(got, p) }, StepVerify, 10000)
+	cb := tr.transfer(10000)
+	for i := int64(0); i <= 10000; i += 10 {
+		cb(i, 10000)
+	}
+	if len(got) > 101 {
+		t.Errorf("%d updates for a 0-100%% run, want at most one per percent", len(got))
+	}
+}
+
+func TestByteTrackerWithoutReporterDoesNotPanic(t *testing.T) {
+	tr := newByteTracker(nil, StepWrite, 100)
+	tr.begin()
+	tr.transfer(100)(50, 100)
+	tr.finish(100)
+}
+
+// assertProgressRunsToTotal checks one step's updates never move backwards and
+// end at their own total.
+func assertProgressRunsToTotal(t *testing.T, name string, updates []Progress) {
+	t.Helper()
+	if len(updates) == 0 {
+		t.Fatalf("%s reported no progress", name)
+	}
+	prev := int64(-1)
+	for _, p := range updates {
+		if p.Done < prev {
+			t.Fatalf("%s progress went backwards: %d after %d", name, p.Done, prev)
+		}
+		prev = p.Done
+	}
+	last := updates[len(updates)-1]
+	if last.Total == 0 || last.Done != last.Total {
+		t.Fatalf("%s ended at %d of %d, want complete", name, last.Done, last.Total)
+	}
+}
