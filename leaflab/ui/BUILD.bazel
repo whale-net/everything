@@ -187,6 +187,7 @@ go_test(
         "handlers_support_trail_test.go",
         "handlers_setup_proposals_test.go",
         "handlers_support_start_test.go",
+        "handlers_support_view_test.go",
         "access_inventory_test.go",
         "handlers_timeline_test.go",
         "dev_token_forwarding_test.go",
