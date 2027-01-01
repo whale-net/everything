@@ -602,6 +602,13 @@ func writeFlow(args []js.Value) map[string]any {
 		}
 		opts.Identity = identityImage
 	}
+	if mode == browserflash.ModeReenrol {
+		// The erase destroys the old sticker password, so it must not be shown again.
+		sticker = ""
+		sessionMu.Lock()
+		session.stickerPassword = ""
+		sessionMu.Unlock()
+	}
 	result, err := browserflash.RunGuardedFlash(ctx, flasher, guard, flashSet, opts, mode, confirmed)
 	if err != nil {
 		message := err.Error()
@@ -657,9 +664,41 @@ func writeFlow(args []js.Value) map[string]any {
 	return out
 }
 
-// stickerFlow is the stored-sticker-password view export. Stub until implementation.
+// stickerFlow decides whether the connected board's stored sticker password
+// may be shown. It reads the board and LeafLab's ownership check, not a release,
+// so it works with no release or an incompatible chip.
 func stickerFlow(_ []js.Value) map[string]any {
-	return map[string]any{"state": "sticker_stub"}
+	flasher := jsSerialFlasher{adapter: js.Global().Get("leafLabSerialAdapter")}
+	ctx := context.Background()
+
+	input := browserflash.StickerInput{}
+	board, readErr := browserflash.ReadStickerBoard(ctx, flasher)
+	input.BoardReadErr = readErr
+	input.Board = board
+
+	mac, macErr := flasher.MAC(ctx)
+	var deviceID string
+	if macErr == nil {
+		deviceID, macErr = browserflash.DeviceIDFromMACString(mac)
+	}
+	if readErr == nil && macErr == nil {
+		input.Check, input.CheckErr = httpBoardChecker{}.CheckBoard(ctx, deviceID)
+	} else if macErr != nil {
+		input.CheckErr = macErr
+	}
+
+	view := browserflash.DecideSticker(input)
+	out := map[string]any{
+		"state":       "sticker",
+		"shown":       view.Show,
+		"reason":      string(view.Reason),
+		"message":     view.Message,
+		"what_to_try": view.WhatToTry,
+	}
+	if view.Show {
+		out["sticker_password"] = view.Password
+	}
+	return out
 }
 
 func errorState(message string) map[string]any {
