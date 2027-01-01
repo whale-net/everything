@@ -59,6 +59,9 @@ func (r *Repository) SetUserTimeZone(ctx context.Context, userID int64, zone str
 // GetUserSettings returns the calling user's persisted settings.
 // A caller with no leaflab_user row receives an empty time_zone.
 func (s *LeafLabAPIServer) GetUserSettings(ctx context.Context, _ *pb.GetUserSettingsRequest) (*pb.GetUserSettingsResponse, error) {
+	if err := s.refuseSupportCall(ctx); err != nil {
+		return nil, err
+	}
 	userID, err := s.callerUserIDForRead(ctx)
 	if err != nil {
 		return nil, err
@@ -77,6 +80,9 @@ func (s *LeafLabAPIServer) GetUserSettings(ctx context.Context, _ *pb.GetUserSet
 // SetUserTimeZone sets or clears the calling user's persisted time zone.
 // Empty string clears it; any unrecognised name (including "Local") returns InvalidArgument.
 func (s *LeafLabAPIServer) SetUserTimeZone(ctx context.Context, req *pb.SetUserTimeZoneRequest) (*pb.SetUserTimeZoneResponse, error) {
+	if err := s.refuseSupportCall(ctx); err != nil {
+		return nil, err
+	}
 	userID, err := s.callerUserID(ctx)
 	if err != nil {
 		return nil, err

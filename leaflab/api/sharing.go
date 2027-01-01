@@ -275,6 +275,9 @@ func (s *LeafLabAPIServer) logShareRefusal(ctx context.Context, reason string, b
 
 // ShareBoard shares one board view-only with one verified recipient.
 func (s *LeafLabAPIServer) ShareBoard(ctx context.Context, req *pb.ShareBoardRequest) (*pb.ShareBoardResponse, error) {
+	if err := s.refuseSupportCall(ctx); err != nil {
+		return nil, err
+	}
 	if err := s.refuseSharingWrite(ctx); err != nil {
 		return nil, err
 	}
@@ -341,6 +344,9 @@ func (s *LeafLabAPIServer) ShareBoard(ctx context.Context, req *pb.ShareBoardReq
 
 // EndBoardShare withdraws a share or removes a share granted to the caller.
 func (s *LeafLabAPIServer) EndBoardShare(ctx context.Context, req *pb.EndBoardShareRequest) (*pb.EndBoardShareResponse, error) {
+	if err := s.refuseSupportCall(ctx); err != nil {
+		return nil, err
+	}
 	if err := s.refuseSharingWrite(ctx); err != nil {
 		return nil, err
 	}
@@ -367,6 +373,9 @@ func (s *LeafLabAPIServer) EndBoardShare(ctx context.Context, req *pb.EndBoardSh
 
 // ListShares lists shares granted to and by the caller.
 func (s *LeafLabAPIServer) ListShares(ctx context.Context, _ *pb.ListSharesRequest) (*pb.ListSharesResponse, error) {
+	if err := s.refuseSupportCall(ctx); err != nil {
+		return nil, err
+	}
 	store, err := s.sharingStore()
 	if err != nil {
 		return nil, err

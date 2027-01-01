@@ -352,6 +352,9 @@ func (s *LeafLabAPIServer) lockSetupProposal(proposalID int64) func() {
 // ProposeSetupChange records a change proposal for the calling user to
 // approve on a LeafLab page.
 func (s *LeafLabAPIServer) ProposeSetupChange(ctx context.Context, req *pb.ProposeSetupChangeRequest) (*pb.ProposeSetupChangeResponse, error) {
+	if err := s.refuseSupportCall(ctx); err != nil {
+		return nil, err
+	}
 	if err := refuseProposalCredential(ctx, "propose a change"); err != nil {
 		return nil, err
 	}
@@ -425,6 +428,9 @@ func (s *LeafLabAPIServer) ProposeSetupChange(ctx context.Context, req *pb.Propo
 
 // GetSetupChangeProposal returns one of the calling user's proposals.
 func (s *LeafLabAPIServer) GetSetupChangeProposal(ctx context.Context, req *pb.GetSetupChangeProposalRequest) (*pb.GetSetupChangeProposalResponse, error) {
+	if err := s.refuseSupportCall(ctx); err != nil {
+		return nil, err
+	}
 	if err := refuseProposalCredential(ctx, "read a change proposal"); err != nil {
 		return nil, err
 	}
@@ -456,6 +462,9 @@ func (s *LeafLabAPIServer) GetSetupChangeProposal(ctx context.Context, req *pb.G
 
 // ListSetupChangeProposals returns the calling user's proposals, newest first.
 func (s *LeafLabAPIServer) ListSetupChangeProposals(ctx context.Context, req *pb.ListSetupChangeProposalsRequest) (*pb.ListSetupChangeProposalsResponse, error) {
+	if err := s.refuseSupportCall(ctx); err != nil {
+		return nil, err
+	}
 	if err := refuseProposalCredential(ctx, "list change proposals"); err != nil {
 		return nil, err
 	}
@@ -494,6 +503,9 @@ func (s *LeafLabAPIServer) ListSetupChangeProposals(ctx context.Context, req *pb
 // ApproveSetupChange applies the stored proposal once, for the proposing user
 // only.
 func (s *LeafLabAPIServer) ApproveSetupChange(ctx context.Context, req *pb.ApproveSetupChangeRequest) (*pb.ApproveSetupChangeResponse, error) {
+	if err := s.refuseSupportCall(ctx); err != nil {
+		return nil, err
+	}
 	if err := refuseProposalDecisionCaller(ctx, "approve a change proposal"); err != nil {
 		return nil, err
 	}
@@ -627,6 +639,9 @@ func (s *LeafLabAPIServer) approveResponse(ctx context.Context, store setupPropo
 // DeclineSetupChange marks the stored proposal declined, for the proposing
 // user only.
 func (s *LeafLabAPIServer) DeclineSetupChange(ctx context.Context, req *pb.DeclineSetupChangeRequest) (*pb.DeclineSetupChangeResponse, error) {
+	if err := s.refuseSupportCall(ctx); err != nil {
+		return nil, err
+	}
 	if err := refuseProposalDecisionCaller(ctx, "decline a change proposal"); err != nil {
 		return nil, err
 	}
