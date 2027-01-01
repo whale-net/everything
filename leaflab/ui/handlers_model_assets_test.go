@@ -102,7 +102,7 @@ func TestModelAssets_ServedWithHeadersAndBytes(t *testing.T) {
 		assert.Equal(t, asset.Data, rec.Body.Bytes(), asset.Name)
 		assert.Equal(t, asset.ContentType, rec.Header().Get("Content-Type"), asset.Name)
 		assert.Equal(t, "nosniff", rec.Header().Get("X-Content-Type-Options"), asset.Name)
-		assert.Equal(t, modelsCSP, rec.Header().Get("Content-Security-Policy"), asset.Name)
+		assert.Equal(t, modelAssetCSP(asset.Name), rec.Header().Get("Content-Security-Policy"), asset.Name)
 		assert.Equal(t, "private, max-age=31536000, immutable", rec.Header().Get("Cache-Control"), asset.Name)
 		assert.Equal(t, rec.Body.Len(), mustAtoi(t, rec.Header().Get("Content-Length")), asset.Name)
 		if asset.ContentType == "model/stl" {
@@ -277,7 +277,7 @@ func TestModelAssetsRoute_SignedInServesIdenticalBytes(t *testing.T) {
 		require.Equal(t, http.StatusOK, rec.Code, asset.Name)
 		assert.Equal(t, asset.Data, rec.Body.Bytes(), asset.Name)
 		assert.Equal(t, asset.ContentType, rec.Header().Get("Content-Type"), asset.Name)
-		assert.Equal(t, modelsCSP, rec.Header().Get("Content-Security-Policy"), asset.Name)
+		assert.Equal(t, modelAssetCSP(asset.Name), rec.Header().Get("Content-Security-Policy"), asset.Name)
 		assert.Equal(t, "nosniff", rec.Header().Get("X-Content-Type-Options"), asset.Name)
 		if strings.HasSuffix(asset.Name, ".stl") {
 			assert.Equal(t, `attachment; filename="leaflab-`+asset.Name+`"`, rec.Header().Get("Content-Disposition"), asset.Name)

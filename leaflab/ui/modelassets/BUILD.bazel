@@ -148,6 +148,7 @@ go_test(
         "engine_test.go",
         "licences_test.go",
         "modelassets_test.go",
+        "scad_bundle_test.go",
     ],
     embed = [":modelassets"],
     deps = [
@@ -183,6 +184,19 @@ sh_test(
         ":three_module_min_js",
         ":three_orbit_controls_js",
         ":three_stl_loader_js",
+        "//tools/openscad:node_bin",
+    ],
+)
+
+sh_test(
+    name = "scad_render_node_test",
+    size = "small",
+    srcs = ["scad_render_node_test.sh"],
+    data = [
+        "model_renderer.js",
+        "model_renderer_test.mjs",
+        "openscad_worker.js",
+        "openscad_worker_test.mjs",
         "//tools/openscad:node_bin",
     ],
 )
