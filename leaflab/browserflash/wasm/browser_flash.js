@@ -318,7 +318,7 @@ function renderPortFailure(detail) {
 
 function renderState(state) {
   if (state.state === "error") {
-    renderError(state.message || "Something went wrong.");
+    renderFlowOutcome(state);
     return;
   }
   hide("browser-flash-error");
@@ -757,10 +757,11 @@ function renderGuardState(state) {
     hide("browser-flash-error");
     setText("browser-flash-guard-refusal-message", state.message || "");
     show("browser-flash-guard-refused");
+    renderFlowOutcome(state);
     return;
   }
   if (state.state === "error") {
-    renderError(state.message || "Something went wrong.");
+    renderFlowOutcome(state);
     return;
   }
   if (state.state !== "guard_allowed") {
@@ -835,7 +836,7 @@ function renderWriteResult(state) {
     return;
   }
   if (state.state === "error") {
-    renderError(state.message || "Something went wrong.");
+    renderFlowOutcome(state);
     return;
   }
   renderError("The flash tool returned an unexpected state.");
@@ -997,6 +998,28 @@ function renderOutcomeView(outcome) {
   show("browser-flash-outcome");
 }
 
+// renderFlowOutcome ends the page on a flow result that did not finish. The step
+// comes from the result when Go named one, else from the running attempt.
+function renderFlowOutcome(state) {
+  const message = state.message || "Something went wrong.";
+  const step = state.step || (currentAttempt ? currentAttempt.step : "");
+  hide("browser-flash-error");
+  hide("browser-flash-port-error");
+  hide("browser-flash-release");
+  hide("browser-flash-mode-panel");
+  renderOutcomeView(callFlowOutcome(state.state, step, message));
+}
+
+// callFlowOutcome asks Go to name an error or refused result's ending.
+function callFlowOutcome(flowState, step, message) {
+  const api = window.leafLabBrowserFlash;
+  if (api && typeof api.flowOutcome === "function") {
+    return JSON.parse(api.flowOutcome(flowState, step || "", message || ""));
+  }
+  const refused = flowState === "refused" || flowState === "guard_refused";
+  return callOutcome(refused ? "refused" : "failed", step, message);
+}
+
 function clearOutcome() {
   hide("browser-flash-outcome");
 }
@@ -1135,10 +1158,14 @@ async function handleConnect() {
     try {
       await wasmPromise;
     } catch (err) {
-      renderError(errorMessage(err) || "Could not load the flash tool.");
+      renderOutcomeView(callOutcome("failed", "connect", errorMessage(err) || "Could not load the flash tool."));
       return;
     }
     const preview = await watch(attempt, "check_board", () => callFlash("preview", progressFor(attempt)));
+    if (preview.state === "error") {
+      renderFlowOutcome(preview);
+      return;
+    }
     if (pendingSticker && preview.device_id && pendingSticker.deviceID !== preview.device_id) {
       forgetSticker();
     }
@@ -1153,11 +1180,11 @@ async function handleConnect() {
     if (preview.state === "preview") {
       const verified = await watch(attempt, "download_release", () => callFlash("download", progressFor(attempt)));
       renderState(verified);
+      if (verified.state === "error") {
+        return;
+      }
       const guard = await watch(attempt, "check_board", () => callFlash("guard", progressFor(attempt)));
       renderGuardState(guard);
-      if (guard && guard.state === "guard_refused") {
-        renderOutcomeView(callOutcome("refused", "check_board", guard.message || ""));
-      }
     }
   } catch (err) {
     if (err instanceof StallError) {
