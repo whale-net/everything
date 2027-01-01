@@ -52,6 +52,7 @@ go_library(
         "setup_agent_settings.go",
         "setup_proposals.go",
         "sharing.go",
+        "support_access_server.go",
         "support_access_store.go",
         "units.go",
         "user_settings.go",

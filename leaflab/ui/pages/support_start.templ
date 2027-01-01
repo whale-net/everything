@@ -1,0 +1,13 @@
+package pages
+
+import (
+	"github.com/whale-net/everything/leaflab/ui/components"
+)
+
+// SupportStart is the admin-only page for picking one user to support,
+// entering a reason and confirming, and for ending an active support access.
+templ SupportStart(data components.LayoutData) {
+	@components.Layout(data) {
+		<h1 class="text-2xl font-bold mb-4">Support Access</h1>
+	}
+}

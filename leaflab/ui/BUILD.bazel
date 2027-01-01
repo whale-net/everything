@@ -78,6 +78,7 @@ go_library(
         "handlers_setup_proposals.go",
         "handlers_settings.go",
         "handlers_sharing.go",
+        "handlers_support_start.go",
         "handlers_timeline.go",
         "main.go",
         "period_figures.go",
