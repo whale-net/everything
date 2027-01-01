@@ -48,6 +48,7 @@ genrule(
 go_library(
     name = "ui_lib",
     srcs = [
+        "access_token.go",
         "dashboards.go",
         "grpc_client.go",
         "handlers_admin.go",
@@ -178,6 +179,7 @@ go_test(
         "handlers_setup_proposals_test.go",
         "access_inventory_test.go",
         "handlers_timeline_test.go",
+        "dev_token_forwarding_test.go",
         "main_test.go",
         "two_owner_routes_test.go",
     ],
@@ -196,6 +198,7 @@ go_test(
         "//leaflab/models",
         "//leaflab/sensorchange",
         "//leaflab/ui/modelassets",
+        "//leaflab/ui/pages",
         "//leaflab/ui/setuphelp",
         "//libs/go/auth",
         "//libs/go/grpcauth",
