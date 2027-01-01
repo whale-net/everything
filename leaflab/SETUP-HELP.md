@@ -160,12 +160,23 @@ The migrate job only registers an agent id that has no current row in
    `agents.yaml` automatically (server_url
    `http://leaflab-mcp.leaflab-local-dev.svc.cluster.local:8082/`,
    `required_role: whagent-leaflab-setup-help`, `private_sessions: true`,
-   read-only tool list).
+   the read-only tools plus `plan_mux_wiring`, `get_board_configuration`,
+   `propose_board_change` and `get_board_change_status`).
 2. If the agent already exists with a different definition, call
    `UpdateAgent` from whagent-net's Agents page or MCP, sending **every field**
    (the call replaces the whole definition, including `allowed_tools`). Keep
    `server_url` equal to leaflab-mcp's `LEAFLAB_MCP_WHAGENT_AUDIENCE` verbatim,
-   including the trailing slash.
+   including the trailing slash. Include the full allowed tool list:
+   `list_board_types`, `get_board_description`, `get_wiring`,
+   `troubleshoot_board`, `diagnose_board`, `list_boards`, `get_board`,
+   `plan_mux_wiring`, `get_board_configuration`, `propose_board_change`,
+   `get_board_change_status`. The migrate job never updates an existing row, so
+   an existing local database needs this `UpdateAgent` call to pick up mux
+   planning and the change tools.
+   The change tools are only offered when both
+   `LEAFLAB_MCP_SETUP_AGENT_CHANGES_ENABLED` and
+   `LEAFLAB_API_SETUP_AGENT_CHANGES_ENABLED` are on (see section 6); mux
+   guidance stays subject to the human hardware check in section 7.
 
 ### dev / prod (not performed by the worker)
 
@@ -173,9 +184,11 @@ The migrate job only registers an agent id that has no current row in
    `leaflab-setup-help` for that environment with:
    `server_url` = that environment's `LEAFLAB_MCP_WHAGENT_AUDIENCE` (verbatim),
    `required_role: whagent-leaflab-setup-help`, `private_sessions: true`,
-   `web_search: false`, and the read-only allowed tool list
+   `web_search: false`, and the allowed tool list
    (`list_board_types`, `get_board_description`, `get_wiring`,
-   `troubleshoot_board`, `diagnose_board`, `list_boards`, `get_board`).
+   `troubleshoot_board`, `diagnose_board`, `list_boards`, `get_board`,
+   `plan_mux_wiring`, `get_board_configuration`, `propose_board_change`,
+   `get_board_change_status`).
 2. Confirm the result with `GetAgent`/the Agents page.
 
 ### How its absence shows up
@@ -305,10 +318,18 @@ byte-identical everywhere.
 `LEAFLAB_MCP_WHAGENT_JWKS_URL`, `LEAFLAB_MCP_WHAGENT_ISSUER`,
 `LEAFLAB_MCP_WHAGENT_AUDIENCE` as in step 5.
 
+`LEAFLAB_MCP_SETUP_AGENT_CHANGES_ENABLED` — keep `false` in every non-local
+environment until the enable gate below is confirmed. Local Tilt defaults it to
+`true`. While `false`, no setup-change tool is offered to a claim caller.
+
 ### leaflab-api (`leaflab/api/ENV.md`)
 
 `LEAFLAB_API_WHAGENT_JWKS_URL`, `LEAFLAB_API_WHAGENT_ISSUER`,
 `LEAFLAB_API_WHAGENT_CLAIM_AUDIENCE`, `GRPC_OIDC_ISSUER` as in step 5.
+
+`LEAFLAB_API_SETUP_AGENT_CHANGES_ENABLED` — keep `false` in every non-local
+environment until the enable gate below is confirmed. Local Tilt defaults it to
+`true`. While `false`, `ProposeSetupChange` stays refused to claim callers.
 
 ### whagent-net (`whagent_net/ENV.md`)
 
@@ -329,6 +350,24 @@ agent definition in step 3.
   help limit. You can try again at … (UTC)”; log INFO `setup help daily limit
   reached` `cause=over_limit`.
 - Database error: page unavailable; log `cause=database_error`.
+- `LEAFLAB_MCP_SETUP_AGENT_CHANGES_ENABLED` false or unset (and not overridden
+  locally): `get_board_configuration`, `propose_board_change` and
+  `get_board_change_status` are absent from a claim caller's tool list; a direct
+  call is refused with “this tool is not offered to the setup agent; use
+  LeafLab's pages instead” and leaflab-mcp logs
+  `cause=claim_tool_not_allowed`. The agent prompt tells it to point the person
+  to LeafLab's pages where change tools are absent.
+- `LEAFLAB_API_SETUP_AGENT_CHANGES_ENABLED` false or unset (and not overridden
+  locally): `propose_board_change` fails with `PermissionDenied: the setup
+  agent is read-only; use LeafLab's pages instead`; leaflab-api logs
+  `cause=claim_write_refused`; reading the board configuration and change
+  status still works, and approvals and declines are never allowed from a
+  claim anyway.
+- The user's own setup-agent change setting is off (both flags on): LeafLab
+  refuses the proposal with `PermissionDenied` naming “Allow the setup agent to
+  change my configuration” in LeafLab's Settings page (`/settings`), and
+  `get_board_change_status` reports `refused` with that reason. The agent says
+  where to allow it.
 
 ## 7. Enabling the switch (gate)
 
@@ -346,12 +385,18 @@ until all three are confirmed first, by a person, in that environment:**
 **Status of this task: none of the three was confirmed or marked done.** The
 worker did not mark any of them and changed no non-local configuration.
 `leaflab/Tiltfile` (local) is the only committed configuration defaulting
-`LEAFLAB_SETUP_HELP_ENABLED` to `true`; the application default and all
-non-local documentation keep it `false`.
+`LEAFLAB_SETUP_HELP_ENABLED`, `LEAFLAB_API_SETUP_AGENT_CHANGES_ENABLED` and
+`LEAFLAB_MCP_SETUP_AGENT_CHANGES_ENABLED` to `true`; the application defaults
+and all non-local documentation keep them `false`. Mux guidance stays subject
+to the third item (a person checking the board content against real hardware)
+before it is offered to users.
 
-After all three are confirmed, set `LEAFLAB_SETUP_HELP_ENABLED=true` in that
-environment's deploy-repo configuration for leaflab-ui, roll the deployment,
-and verify the page loads with the user signed in.
+After all three are confirmed, set `LEAFLAB_SETUP_HELP_ENABLED=true`, and
+then `LEAFLAB_API_SETUP_AGENT_CHANGES_ENABLED=true` on leaflab-api and
+`LEAFLAB_MCP_SETUP_AGENT_CHANGES_ENABLED=true` on leaflab-mcp, in that
+environment's deploy-repo configuration, roll the deployments, and verify the
+page loads with the user signed in and that a proposal needs the owner's
+LeafLab page approval before anything changes.
 
 ## Local Tilt walkthrough (turn with a tool call)
 
@@ -378,6 +423,22 @@ live turn, and therefore no live missing-dependency symptom, was exercised.
    `list_board_types` or `get_board_description`, and that the tool call went
    through leaflab-mcp to leaflab-api (traces/logs under `leaflab-mcp` and
    `leaflab-api`).
+5. Ask the agent to show a board's current configuration. Confirm it calls
+   `get_board_configuration` and shows the board's name, location and each
+   sensor's chip, address, mux position and location, the changes it can offer
+   and the settings that can only be changed on the board itself.
+6. Ask the agent for one chosen change (for example renaming the board) and
+   confirm it calls `propose_board_change` for that change only, names any
+   sensor that would be retired, gives the LeafLab approval page link, and does
+   not say the change is done. Before approving, confirm LeafLab has applied
+   nothing and `get_board_change_status` reports awaiting approval.
+7. Open the approval page, confirm it shows the exact change (and any retired
+   sensors), approve it there, then ask the agent for the change status and
+   confirm it reports applied, waiting on the board, or refused with LeafLab's
+   reason — never done while pending. Repeat with the setup-agent change
+   setting off on `/settings`: confirm the proposal is refused and the agent
+   says where to allow it. Also confirm that anything said in chat is not
+   treated as approval.
 
 ### Verification status of missing-dependency symptoms
 
@@ -389,6 +450,7 @@ live turn, and therefore no live missing-dependency symptom, was exercised.
 | Network reachability | **Unverified** — not run; cross-namespace names match the checked-in Tiltfiles and `agents.yaml`. |
 | JWKS / issuer / audience | **Unverified** — not run. Unit tests cover claim refusal causes in `leaflab/mcp` and `leaflab/api`. |
 | Env vars / switch off / limit | **Unverified** — not run; page text and log causes are taken from `leaflab/ui/handlers_setup_help.go` and `leaflab/ui/setuphelp/service.go`. |
+| Setup change flags (`LEAFLAB_MCP_SETUP_AGENT_CHANGES_ENABLED`, `LEAFLAB_API_SETUP_AGENT_CHANGES_ENABLED`) | **Unverified** — not run. Unit tests cover flag-off refusal causes in `leaflab/mcp` and `leaflab/api`; the propose/approve/status walkthrough above and both missing-flag symptoms await a live local run. |
 
 A human with Keycloak and OpenRouter access should run the walkthrough above
 and replace each “Unverified” with the observed result; do not enable any

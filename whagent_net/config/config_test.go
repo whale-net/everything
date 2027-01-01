@@ -443,7 +443,8 @@ func TestRealAgentsYAML_ManmanV2Ops(t *testing.T) {
 }
 
 // TestRealAgentsYAML_LeafLabSetupHelp pins the setup-help agent's server
-// URL, read-only tool allowlist, role, privacy and prompt rules.
+// URL, read-only and approval-gated tool allowlist, role, privacy and prompt
+// rules.
 func TestRealAgentsYAML_LeafLabSetupHelp(t *testing.T) {
 	_, agents, err := Load()
 	require.NoError(t, err)
@@ -468,7 +469,8 @@ func TestRealAgentsYAML_LeafLabSetupHelp(t *testing.T) {
 	require.NotNil(t, got.ToolSet[0].AllowedTools, "allowed_tools must be an explicit list, never null")
 	assert.Equal(t, []string{
 		"list_board_types", "get_board_description", "get_wiring", "troubleshoot_board",
-		"diagnose_board", "list_boards", "get_board",
+		"diagnose_board", "list_boards", "get_board", "plan_mux_wiring",
+		"get_board_configuration", "propose_board_change", "get_board_change_status",
 	}, got.ToolSet[0].AllowedTools)
 	for _, forbidden := range []string{
 		"add_sensor_chip", "rewire_chip", "push_device_config", "rename_board", "set_board_region",
@@ -500,13 +502,45 @@ func TestRealAgentsYAML_LeafLabSetupHelp(t *testing.T) {
 		"possible causes with how to check each",
 		"without claiming which one it is",
 		"Never ask for or accept a Wi-Fi password, sticker password, enrolment code",
-		"cannot make changes",
+		"never apply one yourself",
+		"get_board_configuration",
+		"show the board's current name, location and sensors",
+		"settings that can only",
+		"changed on the board itself",
+		"Propose only the change the person chose",
+		"propose_board_change",
+		"LeafLab page link",
+		"retired",
+		"past readings are kept",
+		"person's own control on that LeafLab page approves a change",
+		"nothing said in this chat is approval",
+		"one approval applies that one",
+		"change once",
+		"Never call a change done",
+		"awaiting approval",
+		"waiting on the board",
+		"get_board_change_status",
+		"refused",
+		"LeafLab's reason",
+		"setup-agent change setting is off",
+		"where on LeafLab they can allow it",
+		"enrolment codes, re-pair codes, firmware updates",
+		"board ownership or credential actions",
+		"Where the configuration and change tools are not available to you",
+		"point",
+		"person to LeafLab's pages for any change",
 		"LeafLab's pages",
 		"get_wiring",
 		"unplug the board first",
 		"no wiring",
-		"not yet offered",
-		"propose no layout or plan",
+		"plan_mux_wiring",
+		"multiplexer connections and address",
+		"channel",
+		"main bus and mux position",
+		"move or be retired",
+		"reading history",
+		"cannot be fitted",
+		"unplug the board before mux wiring",
 		"diagnose_board",
 		"cite only its facts",
 		"say which facts are unavailable",
@@ -526,6 +560,14 @@ func TestRealAgentsYAML_LeafLabSetupHelp(t *testing.T) {
 	} {
 		assert.Contains(t, prompt, want)
 	}
+
+	// Show the current configuration before proposing, and check status only after proposing.
+	configIdx := strings.Index(prompt, "get_board_configuration")
+	proposeIdx := strings.Index(prompt, "propose_board_change")
+	statusIdx := strings.Index(prompt, "get_board_change_status")
+	require.True(t, configIdx >= 0 && proposeIdx >= 0 && statusIdx >= 0)
+	assert.Less(t, configIdx, proposeIdx, "prompt must show configuration before proposing a change")
+	assert.Less(t, proposeIdx, statusIdx, "prompt must propose before checking change status")
 
 	boardFacts := regexp.MustCompile(`(?i)(GPIO\d|\bBOOT\b|\bLED\b|button|\bpins?\b|blink|flash every|Elegoo|SHT3|CCS811|BH1750|TCA9548)`)
 	assert.Empty(t, boardFacts.FindString(prompt), "system prompt must hold no board facts")
