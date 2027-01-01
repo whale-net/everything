@@ -76,7 +76,13 @@ func DecideSticker(in StickerInput) StickerView {
 
 // ReadStickerBoard reads only the connected board's identity partition and parses it.
 func ReadStickerBoard(ctx context.Context, flasher SerialFlasher) (Board, error) {
-	identity, err := readBoardPartition(ctx, flasher, IdentityPartitionOffset, IdentityPartitionSize, "identity")
+	return ReadStickerBoardWithProgress(ctx, flasher, nil)
+}
+
+// ReadStickerBoardWithProgress is ReadStickerBoard that reports byte progress of
+// the identity read to report.
+func ReadStickerBoardWithProgress(ctx context.Context, flasher SerialFlasher, report ProgressReporter) (Board, error) {
+	identity, err := readBoardPartition(ctx, flasher, IdentityPartitionOffset, IdentityPartitionSize, "identity", report)
 	if err != nil {
 		return Board{}, err
 	}
