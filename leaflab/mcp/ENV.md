@@ -18,6 +18,9 @@
 | `GRANT_REDIRECT_URI` | No | — | Redirect URI configured on the grant client. |
 | `GRANT_ENCRYPTION_KEY` | No | — | Secret used to derive the encryption key for reading stored delegated grants from `grpcauth_delegated_grant`. |
 | `LOG_LEVEL` | No | `info` | Minimum log level (`debug`, `info`, `warn`, `error`). |
+| `LEAFLAB_MCP_WHAGENT_JWKS_URL` | No (required for whagent-net claim callers) | — | JWKS URL of whagent-net's claim signing keys. Unset refuses every claim. |
+| `LEAFLAB_MCP_WHAGENT_ISSUER` | No (required for whagent-net claim callers) | — | Expected `iss` of a whagent-net claim. Unset refuses every claim. |
+| `LEAFLAB_MCP_WHAGENT_AUDIENCE` | No (required for whagent-net claim callers) | — | This server's claim audience. The agent definition's `server_url` must equal it verbatim (trailing slash included). Unset refuses every claim. |
 
 ## OAuth Discovery
 
@@ -33,6 +36,10 @@ Unauthenticated or failed requests receive `WWW-Authenticate: Bearer resource_me
 ## Delegated Grant Exchange (`grantflow`)
 
 With `GRPC_AUTH_MODE=oidc` or `OIDC_ISSUER` set, agent access needs `OIDC_ISSUER`, `UI_OIDC_CLIENT_ID` and a `GRANT_OIDC_CLIENT_ID` that differs from it; otherwise every authenticated request is answered `503` saying agent access is unavailable. When configured, `leaflab-mcp` exchanges each verified `sign_in` credential's subject for a short-lived grant-client JWT via `libs/go/grpcauth/grantflow.Exchanger` before calling `leaflab-api`. The OAuth2 authorization server and one-time Keycloak consent flow live in `leaflab-ui` (see [`../ui/ENV.md`](../ui/ENV.md)).
+
+## whagent-net Claim Callers
+
+When all three `LEAFLAB_MCP_WHAGENT_*` variables are set, a bearer whose unverified `iss` matches `LEAFLAB_MCP_WHAGENT_ISSUER` is treated as a whagent-net claim: verified against `LEAFLAB_MCP_WHAGENT_JWKS_URL` and `LEAFLAB_MCP_WHAGENT_AUDIENCE`, then forwarded to `leaflab-api` as the credential. Claim callers are offered and may call only tools in `claimToolAllowlist`; every other tool is filtered from `tools/list` and refused on `tools/call`.
 
 ## Observability
 

@@ -32,6 +32,7 @@ func firstEnv(keys ...string) string {
 }
 
 func loadConfig() Config {
+	whagentCfg := whagentAuthConfigFromEnv()
 	return Config{
 		Addr:               getEnv("LEAFLAB_MCP_ADDR", ":8082"),
 		DatabaseURL:        os.Getenv("PG_DATABASE_URL"),
@@ -47,6 +48,9 @@ func loadConfig() Config {
 		GrantEncryptionKey: getEnv(grantflow.EnvEncryptionKey, ""),
 		GRPCOIDCClientID:   getEnv("GRPC_OIDC_CLIENT_ID", ""),
 		UIClientID:         getEnv("UI_OIDC_CLIENT_ID", ""),
+		WhagentJWKSURL:     whagentCfg.JWKSURL,
+		WhagentIssuer:      whagentCfg.Issuer,
+		WhagentAudience:    whagentCfg.Audience,
 	}
 }
 

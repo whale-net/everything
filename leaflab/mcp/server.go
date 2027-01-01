@@ -34,6 +34,10 @@ type Config struct {
 	GRPCOIDCClientID   string
 	// UIClientID is the web UI's login client, which grants must never use.
 	UIClientID string
+
+	WhagentJWKSURL  string
+	WhagentIssuer   string
+	WhagentAudience string
 }
 
 // LeafLabMCPClient is the subset of leaflab-api RPCs used by leaflab-mcp.
