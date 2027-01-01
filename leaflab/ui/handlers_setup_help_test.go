@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	leaflabapipb "github.com/whale-net/everything/leaflab/api/proto"
 	"github.com/whale-net/everything/leaflab/ui/setuphelp"
 	"github.com/whale-net/everything/libs/go/htmxauth"
 )
@@ -270,6 +271,83 @@ func TestSetupHelpEnabled_ReachedFromMenuAndFlashPage(t *testing.T) {
 	}
 	if !strings.Contains(page.Body.String(), "Setup help") {
 		t.Errorf("GET /help/setup does not render setup help: %s", page.Body.String())
+	}
+}
+
+func TestBoardDetailSetupHelpControl_OfflineAndHelpOnOnly(t *testing.T) {
+	cases := []struct {
+		name            string
+		enabled         bool
+		online          bool
+		availability    setuphelp.Availability
+		availabilityErr error
+		want            bool
+	}{
+		{
+			name:         "offline board with help on",
+			enabled:      true,
+			availability: setuphelp.Availability{State: setuphelp.AvailabilityOn},
+			want:         true,
+		},
+		{
+			name:         "online board with help on",
+			enabled:      true,
+			online:       true,
+			availability: setuphelp.Availability{State: setuphelp.AvailabilityOn},
+			want:         false,
+		},
+		{
+			name:         "offline board with help off",
+			enabled:      false,
+			availability: setuphelp.Availability{State: setuphelp.AvailabilityOn},
+			want:         false,
+		},
+		{
+			name:         "offline board over the daily limit",
+			enabled:      true,
+			availability: setuphelp.Availability{State: setuphelp.AvailabilityOverLimit},
+			want:         false,
+		},
+		{
+			name:            "offline board while availability lookup fails",
+			enabled:         true,
+			availabilityErr: errors.New("help service unavailable"),
+			want:            false,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			backend := newSetupHelpFake()
+			backend.defaultAvailability = tc.availability
+			backend.availabilityErr = tc.availabilityErr
+			apiFake := &fakeLeafLabAPIClient{boardDetailResp: &leaflabapipb.GetBoardDetailResponse{
+				BoardId:  7,
+				DeviceId: "leaflab-offline",
+				Online:   tc.online,
+			}}
+			app := &App{
+				api:       &LeafLabClient{api: apiFake},
+				config:    &Config{SetupHelp: setuphelp.Config{Enabled: tc.enabled}},
+				setupHelp: backend,
+			}
+			rec := httptest.NewRecorder()
+			app.handleBoardDetail(rec, newBoardDetailRequest("7"))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("GET /boards/7 status = %d, want %d; body: %s", rec.Code, http.StatusOK, rec.Body.String())
+			}
+			body := rec.Body.String()
+			hasLink := strings.Contains(body, `id="board-setup-help-link"`)
+			if hasLink != tc.want {
+				t.Errorf("setup help link present = %v, want %v; body: %s", hasLink, tc.want, body)
+			}
+			if tc.want {
+				for _, want := range []string{`href="/help/setup"`, "Get setup help"} {
+					if !strings.Contains(body, want) {
+						t.Errorf("setup help link missing %q: %s", want, body)
+					}
+				}
+			}
+		})
 	}
 }
 

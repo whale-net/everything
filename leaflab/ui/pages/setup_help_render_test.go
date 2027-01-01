@@ -1,6 +1,8 @@
 package pages
 
 import (
+	"encoding/json"
+	"html"
 	"regexp"
 	"strings"
 	"testing"
@@ -103,5 +105,65 @@ func TestSetupHelpLinksGatedByFeatureFlagOnFlashPage(t *testing.T) {
 	}))
 	if !strings.Contains(on, `href="/help/setup"`) {
 		t.Errorf("flash page has no setup help link while switched on: %s", on)
+	}
+}
+
+func TestSetupHelpSummaryBlockCopiesWholeEscapedSummaryInOneClick(t *testing.T) {
+	summary := "Board: Soil node <script>alert('x')</script>\nPin: GPIO4 & 3V3\nSee https://example.test/guide?a=1&b=2"
+	text := "Before the fence.\n```help-summary\n" + summary + "\n```\nAfter the fence."
+	body := renderPage(t, SetupHelpConversation(SetupHelpPageData{
+		Messages: []SetupHelpMessage{{Role: "assistant", Text: text}},
+	}))
+
+	for _, want := range []string{
+		"Before the fence.",
+		"After the fence.",
+		`data-setup-help-summary`,
+		`data-setup-help-summary-copy`,
+		`>Copy summary</button>`,
+		"&lt;script&gt;alert",
+		"navigator.clipboard.writeText(text)",
+		`document.execCommand("copy")`,
+		`document.createElement("textarea")`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("help-summary block missing %q: %s", want, body)
+		}
+	}
+	if strings.Contains(body, "<script>alert") {
+		t.Errorf("summary content rendered unescaped: %s", body)
+	}
+	if strings.Contains(body, "```help-summary") {
+		t.Errorf("help-summary fence rendered as literal text: %s", body)
+	}
+
+	onclick := regexp.MustCompile(`onclick="([^"]+)"`).FindAllStringSubmatch(body, -1)
+	if len(onclick) != 1 {
+		t.Fatalf("rendered %d copy controls with onclick, want 1: %s", len(onclick), body)
+	}
+	call := html.UnescapeString(onclick[0][1])
+	open, close := strings.Index(call, "("), strings.LastIndex(call, ")")
+	if open < 0 || close <= open {
+		t.Fatalf("copy control onclick %q is not a script call", call)
+	}
+	var copied string
+	if err := json.Unmarshal([]byte(call[open+1:close]), &copied); err != nil {
+		t.Fatalf("copy control argument in %q is not a encoded string: %v", call, err)
+	}
+	if copied != summary {
+		t.Errorf("copy control carries %q, want the whole summary %q", copied, summary)
+	}
+}
+
+func TestSetupHelpSummaryUnclosedFenceStaysPlainText(t *testing.T) {
+	text := "Before\n```help-summary\nBoard: not closed"
+	body := renderPage(t, SetupHelpConversation(SetupHelpPageData{
+		Messages: []SetupHelpMessage{{Role: "assistant", Text: text}},
+	}))
+	if strings.Contains(body, `data-setup-help-summary`) || strings.Contains(body, `data-setup-help-summary-copy`) {
+		t.Errorf("unclosed help-summary fence rendered a copy block: %s", body)
+	}
+	if !strings.Contains(body, "Board: not closed") {
+		t.Errorf("unclosed help-summary fence dropped its text: %s", body)
 	}
 }

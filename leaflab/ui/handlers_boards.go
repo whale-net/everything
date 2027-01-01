@@ -16,6 +16,7 @@ import (
 	leaflabapipb "github.com/whale-net/everything/leaflab/api/proto"
 	"github.com/whale-net/everything/leaflab/ui/components"
 	"github.com/whale-net/everything/leaflab/ui/pages"
+	"github.com/whale-net/everything/leaflab/ui/setuphelp"
 	"github.com/whale-net/everything/libs/go/htmxauth"
 )
 
@@ -94,12 +95,26 @@ func (app *App) handleBoardDetail(w http.ResponseWriter, r *http.Request) {
 			page.ActionErr = q.Get("firmware_error")
 		}
 	}
+	page.SetupHelpControl = app.boardOffersSetupHelpLink(r.Context(), user, page.Detail)
 
 	layoutData := components.LayoutData{Title: "Board Detail", User: user, SetupHelp: app.setupHelpOffered()}
 	if renderErr := RenderTempl(w, r, "Board Detail", pages.BoardDetail(layoutData, page)); renderErr != nil {
 		app.log().Error("failed to render board detail page", "board_id", boardID, "err", renderErr)
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
 	}
+}
+
+// boardOffersSetupHelpLink reports whether the board page links to setup
+// help: an offline board while setup help is switched on and available.
+func (app *App) boardOffersSetupHelpLink(ctx context.Context, info *htmxauth.UserInfo, d *leaflabapipb.GetBoardDetailResponse) bool {
+	if d == nil || d.GetOnline() || !app.setupHelpOffered() || app.setupHelp == nil {
+		return false
+	}
+	availability, err := app.setupHelp.Availability(ctx, app.setupHelpUser(ctx, info))
+	if err != nil {
+		return false
+	}
+	return availability.State == setuphelp.AvailabilityOn
 }
 
 // loadBoardPage fetches what one tab shows. The board comes first (it decides

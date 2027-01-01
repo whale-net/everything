@@ -145,7 +145,68 @@ func setupHelpTextParts(text string) []SetupHelpTextPart {
 	return parts
 }
 
+// setupHelpSummaryFenceLang is the fenced code block language a setup help
+// reply uses for the copyable help summary.
+const setupHelpSummaryFenceLang = "help-summary"
+
+// SetupHelpReplyBlock is one piece of a reply: plain text or a help-summary
+// fenced block the user can copy in one action.
+type SetupHelpReplyBlock struct {
+	Summary bool
+	Text    string
+}
+
+// setupHelpReplyBlocks splits a reply on help-summary fences. An unclosed
+// fence stays plain text.
+func setupHelpReplyBlocks(text string) []SetupHelpReplyBlock {
+	lines := strings.Split(text, "\n")
+	var blocks []SetupHelpReplyBlock
+	var plain []string
+	flushPlain := func() {
+		if len(plain) == 0 {
+			return
+		}
+		if joined := strings.Join(plain, "\n"); joined != "" {
+			blocks = append(blocks, SetupHelpReplyBlock{Text: joined})
+		}
+		plain = nil
+	}
+	for i := 0; i < len(lines); i++ {
+		if strings.TrimSpace(lines[i]) == "```"+setupHelpSummaryFenceLang {
+			end := -1
+			for j := i + 1; j < len(lines); j++ {
+				if strings.TrimSpace(lines[j]) == "```" {
+					end = j
+					break
+				}
+			}
+			if end >= 0 {
+				flushPlain()
+				blocks = append(blocks, SetupHelpReplyBlock{
+					Summary: true,
+					Text:    strings.Join(lines[i+1:end], "\n"),
+				})
+				i = end
+				continue
+			}
+		}
+		plain = append(plain, lines[i])
+	}
+	flushPlain()
+	return blocks
+}
+
 templ setupHelpMessageText(text string) {
+	for _, block := range setupHelpReplyBlocks(text) {
+		if block.Summary {
+			@setupHelpSummaryBlock(block.Text)
+		} else {
+			@setupHelpTextLinks(block.Text)
+		}
+	}
+}
+
+templ setupHelpTextLinks(text string) {
 	for _, part := range setupHelpTextParts(text) {
 		if part.URL != "" {
 			<a class="link" href={ templ.SafeURL(part.URL) } target="_blank" rel="noopener noreferrer">{ part.URL }</a>
@@ -153,4 +214,55 @@ templ setupHelpMessageText(text string) {
 			{ part.Text }
 		}
 	}
+}
+
+// copySetupHelpSummary copies one help-summary block in one action, with a
+// selection fallback for browsers that refuse the async clipboard API.
+script copySetupHelpSummary(text string) {
+	var button = window.event ? window.event.currentTarget : null;
+	var label = button ? button.textContent : "";
+	function done(ok) {
+		if (!button) {
+			return;
+		}
+		button.textContent = ok ? "Copied" : "Copy failed";
+		window.setTimeout(function() { button.textContent = label; }, 2000);
+	}
+	function fallbackCopy() {
+		var area = document.createElement("textarea");
+		area.value = text;
+		area.setAttribute("readonly", "");
+		area.style.position = "fixed";
+		area.style.opacity = "0";
+		document.body.appendChild(area);
+		area.focus();
+		area.select();
+		area.setSelectionRange(0, text.length);
+		var ok = false;
+		try {
+			ok = document.execCommand("copy");
+		} catch (err) {
+			ok = false;
+		}
+		area.remove();
+		return ok;
+	}
+	if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+		navigator.clipboard.writeText(text).then(
+			function() { done(true); },
+			function() { done(fallbackCopy()); }
+		);
+		return;
+	}
+	done(fallbackCopy());
+}
+
+// setupHelpSummaryBlock is the help-summary block with its copy control.
+templ setupHelpSummaryBlock(text string) {
+	<div class="setup-help-summary my-1 rounded-box border border-base-300 bg-base-200 p-2" data-setup-help-summary>
+		<pre class="whitespace-pre-wrap font-mono text-sm">{ text }</pre>
+		<div class="mt-2 flex justify-end">
+			<button type="button" class="btn btn-sm" data-setup-help-summary-copy onclick={ copySetupHelpSummary(text) }>Copy summary</button>
+		</div>
+	</div>
 }

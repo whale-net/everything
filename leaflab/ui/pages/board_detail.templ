@@ -89,6 +89,10 @@ type BoardPageData struct {
 
 	// Live updates' heartbeat, for the connection indicator.
 	HeartbeatMs int
+
+	// SetupHelpControl shows the /help/setup link on an offline board while
+	// setup help is switched on.
+	SetupHelpControl bool
 }
 
 // BoardDetail is the board page. A board_id that does not exist never reaches
@@ -157,6 +161,9 @@ templ boardPageHeader(page BoardPageData) {
 			}
 		</div>
 		<div class="flex gap-2">
+			if page.SetupHelpControl {
+				@boardSetupHelpControl()
+			}
 			<a href={ templ.URL(fmt.Sprintf("/boards/%d/dashboard", d.GetBoardId())) } class="btn btn-ghost">Dashboard</a>
 			if d.GetOwnedByCaller() {
 				if page.Tab == TabEdit {
@@ -167,6 +174,11 @@ templ boardPageHeader(page BoardPageData) {
 			}
 		</div>
 	</div>
+}
+
+// boardSetupHelpControl links an offline board to the setup help conversation.
+templ boardSetupHelpControl() {
+	<a id="board-setup-help-link" href="/help/setup" class="btn btn-primary">Get setup help</a>
 }
 
 // BoardHeader is the title fragment a rename re-renders ("#board-header"). The
