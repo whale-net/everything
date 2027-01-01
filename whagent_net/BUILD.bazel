@@ -11,7 +11,10 @@ filegroup(
 filegroup(
     name = "tiltfile",
     srcs = ["Tiltfile"],
-    visibility = ["//whagent_net/conformance:__pkg__"],
+    visibility = [
+        "//leaflab/conformance:__pkg__",
+        "//whagent_net/conformance:__pkg__",
+    ],
 )
 
 # This BUILD.bazel itself, as text data for //whagent_net/conformance's
@@ -20,7 +23,10 @@ filegroup(
 filegroup(
     name = "build_file",
     srcs = ["BUILD.bazel"],
-    visibility = ["//whagent_net/conformance:__pkg__"],
+    visibility = [
+        "//leaflab/conformance:__pkg__",
+        "//whagent_net/conformance:__pkg__",
+    ],
 )
 
 # Composes the M1 binaries (migrate, api, worker, mcp) and M2's ui into one

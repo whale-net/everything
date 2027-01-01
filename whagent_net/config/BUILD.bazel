@@ -3,6 +3,12 @@ validate shape (issue #2121)."""
 
 load("@rules_go//go:def.bzl", "go_library", "go_test")
 
+# Read as data by //leaflab/conformance's setup-help wiring test.
+exports_files(
+    ["agents.yaml"],
+    visibility = ["//leaflab/conformance:__pkg__"],
+)
+
 go_library(
     name = "config",
     srcs = ["config.go"],

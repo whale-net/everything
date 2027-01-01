@@ -1,0 +1,19 @@
+load("@rules_go//go:def.bzl", "go_test")
+
+# Structural conformance tests for LeafLab's setup-help cross-domain wiring,
+# documentation coverage and enablement gate.
+go_test(
+    name = "conformance_test",
+    size = "small",
+    srcs = ["setup_help_wiring_test.go"],
+    data = [
+        "//leaflab:setup_help_conformance_data",
+        "//leaflab/api:ENV.md",
+        "//leaflab/mcp:ENV.md",
+        "//leaflab/ui:ENV.md",
+        "//whagent_net:build_file",
+        "//whagent_net:docs",
+        "//whagent_net:tiltfile",
+        "//whagent_net/config:agents.yaml",
+    ],
+)

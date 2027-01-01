@@ -1,4 +1,10 @@
 load("@rules_go//go:def.bzl", "go_binary", "go_library", "go_test")
+
+# Read as data by //leaflab/conformance's setup-help doc test.
+exports_files(
+    ["ENV.md"],
+    visibility = ["//leaflab/conformance:__pkg__"],
+)
 load("//tools/bazel:release.bzl", "release_app")
 
 go_library(
