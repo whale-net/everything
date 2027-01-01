@@ -65,7 +65,7 @@ module breakout_lid(ix, iy, vents = false) {
         }
         if (vents) {
             n = 4;
-            span = min(ix - 10, 14);
+            span = min(ix - 10, iy - 4, 14);
             for (i = [0 : n - 1])
                 translate([-ix/2 + 5 + i * (ix - 10) / (n - 1),
                            -span/2, -plug_h - eps])

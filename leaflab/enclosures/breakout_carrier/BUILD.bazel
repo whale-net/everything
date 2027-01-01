@@ -1,10 +1,20 @@
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("//tools/openscad:openscad.bzl", "scad_library", "scad_object")
+load("//tools/openscad:sim.bzl", "scad_sim_test")
 
 scad_library(
     name = "carrier_lib",
     srcs = ["carrier_lib.scad"],
-    deps = ["//leaflab/enclosures/breakout_box:box_lib"],
+    deps = [
+        ":perfboard_lib",
+        "//leaflab/enclosures/breakout_box:box_lib",
+    ],
+)
+
+scad_library(
+    name = "perfboard_lib",
+    srcs = ["perfboard.scad"],
+    visibility = ["//leaflab/enclosures:__subpackages__"],
 )
 
 scad_object(
@@ -44,6 +54,19 @@ scad_object(
     ],
     srcs = ["port_blank.scad"],
     deps = [":carrier_lib"],
+)
+
+scad_sim_test(
+    name = "carrier_fit_test",
+    srcs = ["carrier_fit.scad"],
+    deps = [
+        ":carrier_lib",
+        ":perfboard_lib",
+    ],
+    params = {
+        "board_l": ["73.5", "80", "100"],
+        "board_w": ["16", "20", "30"],
+    },
 )
 
 build_test(

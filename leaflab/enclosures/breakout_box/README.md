@@ -19,8 +19,25 @@ hung with a 3M Command strip later.
 | `mux_lid.scad` | Mux friction-fit lid | — | Plain lid |
 | `sensor_box.scad` | Sensor enclosure body | 22 × 16 × 14 | One Ø4.5 cable exit; fits SHT31-D or BH1750 |
 | `sensor_lid.scad` | Sensor friction-fit lid | — | Four vent slots for air and light |
+| `mux_dims.scad` | Shared mux dimensions | — | `mux_board_l`, `mux_board_w`, `mux_hole_inset`, derived mux cavity, `mux_box()` |
+| `sensor_dims.scad` | Shared sensor dimensions | — | `sensor_ix`, `sensor_iy`, `sensor_ih`, `sensor_box()` |
 | `box_lib.scad` | Shared library | — | `breakout_box()`, `breakout_lid()`, mounting tabs |
 | `family.scad` | Preview layout | — | Renders the whole family for screenshots |
+
+## Parameters
+
+All dimensions in mm; the lid and body of a mated pair share the same values.
+The mux and sensor cavities derive from their board/cavity sizes, keeping the
+fixed 4.5 × 4.6 mm mux clearance and 0.3 mm lid plug clearance.
+
+| Model(s) | Variable | Default | Range `[min:step:max]` | Meaning |
+| --- | --- | --- | --- | --- |
+| `mux_box`, `mux_lid` | `mux_board_l` | 31.5 | `24:0.1:40` | TCA9548A board length (long edge) |
+| `mux_box`, `mux_lid` | `mux_board_w` | 21.4 | `20.5:0.1:30` | TCA9548A board width (short edge) |
+| `mux_box` | `mux_hole_inset` | 4.5 | `3:0.5:6` | Board mounting hole inset from each corner |
+| `sensor_box`, `sensor_lid` | `sensor_ix` | 22 | `18:1:30` | Sensor cavity length |
+| `sensor_box`, `sensor_lid` | `sensor_iy` | 16 | `12:1:24` | Sensor cavity width |
+| `sensor_box` | `sensor_ih` | 14 | `12:1:24` | Sensor cavity height |
 
 The mounting ears are 8 mm long and 1.6 mm thick with a 4.2 × 5.5 mm slot,
 flush with the box floor so the part prints flat without supports. That flat
