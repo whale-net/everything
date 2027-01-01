@@ -1142,8 +1142,12 @@ func TestTwoOwnerSetupHelpRouteIsolation(t *testing.T) {
 	if len(sends) != 2 {
 		t.Fatalf("Send calls = %+v, want one for bravo and one for admin", sends)
 	}
-	if sends[0].sub != "setup-owner-bravo" || sends[1].sub != "setup-owner-admin" {
-		t.Fatalf("Send acted for %q and %q, want setup-owner-bravo and setup-owner-admin", sends[0].sub, sends[1].sub)
+	sentFor := map[string]bool{}
+	for _, send := range sends {
+		sentFor[send.sub] = true
+	}
+	if !sentFor["setup-owner-bravo"] || !sentFor["setup-owner-admin"] || len(sentFor) != 2 {
+		t.Fatalf("Send calls = %+v, want one for setup-owner-bravo and one for setup-owner-admin", sends)
 	}
 	for _, send := range sends {
 		if strings.Contains(send.text, "ALPHA") {
