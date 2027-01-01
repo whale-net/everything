@@ -142,6 +142,9 @@ type AgentDefinitionConfig struct {
 	WebSearchMaxSearches *int `yaml:"web_search_max_searches,omitempty"`
 	// CodeExecution enables the built-in sandboxed run_python tool; on when unset (set false to opt out).
 	CodeExecution *bool `yaml:"code_execution,omitempty"`
+	// PrivateSessions restricts reading this agent's sessions to their user
+	// and the delegating client; false when unset.
+	PrivateSessions bool `yaml:"private_sessions,omitempty"`
 }
 
 // document is agents.yaml's top-level shape.

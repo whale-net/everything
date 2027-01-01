@@ -39,6 +39,9 @@ func (s *SessionServer) GetSessionUsage(ctx context.Context, req *pb.GetSessionU
 	if sess == nil {
 		return nil, status.Error(codes.NotFound, "session not found")
 	}
+	if !s.canReadContext(ctx, sess) {
+		return nil, status.Error(codes.NotFound, "session not found")
+	}
 
 	// A nil definition resolves through the session resolvers' platform defaults.
 	var def session.AgentDefinition
@@ -96,7 +99,8 @@ func (s *SessionServer) GetUsageReport(ctx context.Context, req *pb.GetUsageRepo
 		return nil, status.Errorf(codes.InvalidArgument, "invalid period %d", req.GetPeriod())
 	}
 
-	q := session.UsageReportQuery{Period: period, ByAgent: req.GetByAgent(), ByModel: req.GetByModel()}
+	vis := s.requestVisibility(ctx)
+	q := session.UsageReportQuery{Period: period, ByAgent: req.GetByAgent(), ByModel: req.GetByModel(), Visibility: &vis}
 	if req.GetFrom() != nil {
 		t := req.GetFrom().AsTime()
 		q.From = &t

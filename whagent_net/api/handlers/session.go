@@ -280,12 +280,10 @@ func (s *SessionServer) GetSession(ctx context.Context, req *pb.GetSessionReques
 	if sess == nil {
 		return nil, status.Error(codes.NotFound, "session not found")
 	}
+	if !s.canReadContext(ctx, sess) {
+		return nil, status.Error(codes.NotFound, "session not found")
+	}
 
-	// Read access is unconditional for any authenticated caller (FR2/C14) --
-	// callerSubject is not even consulted here. RequireClaimsUnaryInterceptor
-	// already rejected any call with no claims before this handler ran, so
-	// there is no anonymous read path despite the absence of an explicit
-	// check.
 	resp := &pb.GetSessionResponse{Session: sessionToProto(sess)}
 	def, err := s.currentDefinition(ctx, id)
 	if err != nil {
@@ -340,6 +338,8 @@ func (s *SessionServer) currentDefinition(ctx context.Context, sessionID uuid.UU
 // pre-#2237 per-row check.
 func (s *SessionServer) ListSessions(ctx context.Context, req *pb.ListSessionsRequest) (*pb.ListSessionsResponse, error) {
 	filter := session.SessionFilter{}
+	vis := s.requestVisibility(ctx)
+	filter.Visibility = &vis
 	if req.AgentId != nil {
 		filter.AgentID = req.AgentId
 	}
@@ -403,6 +403,9 @@ func (s *SessionServer) ReadTranscript(ctx context.Context, req *pb.ReadTranscri
 		return nil, status.Errorf(codes.Internal, "get session: %v", err)
 	}
 	if sess == nil {
+		return nil, status.Error(codes.NotFound, "session not found")
+	}
+	if !s.canReadContext(ctx, sess) {
 		return nil, status.Error(codes.NotFound, "session not found")
 	}
 
@@ -539,6 +542,65 @@ func (s *SessionServer) canControl(sess *session.Session, caller session.Subject
 		return true
 	}
 	return subjectsEqual(sess.Subject, caller) && s.clientAllowlisted(clientID)
+}
+
+// canRead reports whether caller may read sess's content and identity. A
+// non-private session keeps the read-any-session rule; a private session is
+// readable only by its on_behalf_of subject, or by the subject that started
+// it while calling from an allowlisted client. Parent/derived sessions inherit
+// the restriction fail-closed.
+func (s *SessionServer) canRead(ctx context.Context, sess *session.Session, caller session.Subject, clientID string) bool {
+	if sess == nil {
+		return false
+	}
+	vis := session.SessionVisibility{Caller: caller, Allowlisted: s.clientAllowlisted(clientID)}
+	cur := sess
+	for i := 0; i < 32 && cur != nil; i++ {
+		if !vis.Allows(cur) {
+			return false
+		}
+		if cur.ParentSessionID == nil {
+			return true
+		}
+		if s.store == nil {
+			return false
+		}
+		parent, err := s.store.Sessions().GetByID(ctx, *cur.ParentSessionID)
+		if err != nil {
+			return false
+		}
+		if parent == nil {
+			return true
+		}
+		cur = parent
+	}
+	return false
+}
+
+// canReadContext enforces canRead for handler callers, returning true for a
+// non-private/rootless session without requiring claims context.
+func (s *SessionServer) canReadContext(ctx context.Context, sess *session.Session) bool {
+	if sess == nil {
+		return false
+	}
+	if !sess.PrivateSessions && sess.ParentSessionID == nil {
+		return true
+	}
+	caller, clientID, err := s.callerIdentity(ctx)
+	if err != nil {
+		return false
+	}
+	return s.canRead(ctx, sess, caller, clientID)
+}
+
+// requestVisibility builds the SQL/list private-session filter for the
+// current caller. Missing claims fail closed (no private sessions visible).
+func (s *SessionServer) requestVisibility(ctx context.Context) session.SessionVisibility {
+	caller, clientID, err := s.callerIdentity(ctx)
+	if err != nil {
+		return session.SessionVisibility{}
+	}
+	return session.SessionVisibility{Caller: caller, Allowlisted: s.clientAllowlisted(clientID)}
 }
 
 // hasRole reports whether required is present in roles (FR9's role check:

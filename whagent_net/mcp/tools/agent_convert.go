@@ -26,6 +26,7 @@ type AgentDefinitionInput struct {
 	CodeExecution         *bool                  `json:"code_execution,omitempty" jsonschema:"Whether the agent has the sandboxed run_python tool; on update omit to keep the current value, on create omit for true (set false to opt out)"`
 	ToolResultOffloadMode *string                `json:"tool_result_offload_mode,omitempty" jsonschema:"off, threshold or always; on update omit to keep the current value, on create omit for threshold"`
 	ResponseSettings      *agentResponseSettings `json:"response_settings,omitempty" jsonschema:"Optional response contract defaults (schema and attempt_limit 1-10); on update omit to clear both, on create omit for none"`
+	PrivateSessions       *bool                  `json:"private_sessions,omitempty" jsonschema:"Whether sessions from this agent are readable only by their user and the delegating client; on update omit to keep the current value, on create omit for false"`
 }
 
 func (in AgentDefinitionInput) createRequest() *pb.CreateAgentRequest {
@@ -48,6 +49,7 @@ func (in AgentDefinitionInput) createRequest() *pb.CreateAgentRequest {
 		CodeExecution:         in.CodeExecution,
 		ToolResultOffloadMode: in.ToolResultOffloadMode,
 		ResponseSettings:      agentResponseSettingsProto(in.ResponseSettings),
+		PrivateSessions:       in.PrivateSessions,
 	}
 }
 
@@ -71,6 +73,7 @@ func (in AgentDefinitionInput) updateRequest() *pb.UpdateAgentRequest {
 		CodeExecution:         in.CodeExecution,
 		ToolResultOffloadMode: in.ToolResultOffloadMode,
 		ResponseSettings:      agentResponseSettingsProto(in.ResponseSettings),
+		PrivateSessions:       in.PrivateSessions,
 	}
 }
 
@@ -99,6 +102,7 @@ type AgentDefinitionOutput struct {
 	ValidTo               string                 `json:"valid_to,omitempty" jsonschema:"When this revision was superseded or retired (RFC 3339)"`
 	Retired               bool                   `json:"retired" jsonschema:"True on the latest definition of a retired agent"`
 	ResponseSettings      *agentResponseSettings `json:"response_settings,omitempty" jsonschema:"Optional response contract defaults"`
+	PrivateSessions       bool                   `json:"private_sessions" jsonschema:"Whether sessions from this agent are readable only by their user and the delegating client"`
 }
 
 func agentDefinitionOutput(d *pb.AgentDefinition) AgentDefinitionOutput {
@@ -123,6 +127,7 @@ func agentDefinitionOutput(d *pb.AgentDefinition) AgentDefinitionOutput {
 		CodeExecution:         d.GetCodeExecution(),
 		ToolResultOffloadMode: d.GetToolResultOffloadMode(),
 		ResponseSettings:      agentResponseSettingsOutput(d.GetResponseSettings()),
+		PrivateSessions:       d.GetPrivateSessions(),
 	}
 	if d.GetValidFrom() != nil {
 		out.ValidFrom = d.GetValidFrom().AsTime().Format(time.RFC3339Nano)

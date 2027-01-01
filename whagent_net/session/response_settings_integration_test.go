@@ -139,6 +139,10 @@ func TestMigration030_ResponseSettings_UpDownUp(t *testing.T) {
 	`).Scan(&raw))
 	assert.False(t, raw.Valid, "legacy row must keep response_settings NULL")
 
+	// Later migrations add columns the store's queries require; migrate to
+	// latest before exercising the store so this test stays anchored on 030.
+	require.NoError(t, runner.Migrate(latest))
+
 	store := session.New(db.Pool, nil)
 	legacy, err := store.AgentDefinitions().GetCurrent(ctx, "legacy-response-settings")
 	require.NoError(t, err)

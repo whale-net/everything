@@ -36,6 +36,9 @@ func (s *SessionServer) GetContext(ctx context.Context, req *pb.GetContextReques
 	if sess == nil {
 		return nil, status.Error(codes.NotFound, "session not found")
 	}
+	if !s.canReadContext(ctx, sess) {
+		return nil, status.Error(codes.NotFound, "session not found")
+	}
 
 	if s.contextStore == nil {
 		return nil, status.Error(codes.Unavailable, "context store not configured")

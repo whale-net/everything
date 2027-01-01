@@ -71,6 +71,18 @@ capability, the resource server authorizes the user.
    `(iss, sub)`. If the user has no link, prompt them to link and start
    nothing; never fall back to a session that runs as the client itself.
 
+## Private sessions
+
+An agent definition can set `private_sessions: true` to restrict reads of its
+sessions. The value is snapped onto each new session at start, so later agent
+definition updates never change an existing session's visibility. A private
+session is readable only by its `on_behalf_of` subject, or by the subject that
+started it while calling from a client listed in
+`WHAGENT_ON_BEHALF_OF_ALLOWED_CLIENT_IDS`. Everyone else — including admins —
+gets `NOT_FOUND` on read RPCs and MCP tools, and the session is omitted from
+lists, the dashboard and usage reports. A child session inherits its parent's
+restriction.
+
 ## Session usage
 
 `GetSessionUsage` returns `web_search_requests`, the searches reported across

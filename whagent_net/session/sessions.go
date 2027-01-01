@@ -120,12 +120,15 @@ type Session struct {
 	// and leave the text nil (use the text-by-id store method).
 	PinnedContext      *string
 	PinnedContextBytes int
-	Status             Status
-	CapKind            *CapKind
-	ErrorCategory      *ErrorCategory
-	ErrorDetail        *string
-	CreatedAt          time.Time
-	UpdatedAt          time.Time
+	// PrivateSessions snapshots the agent definition's opt-in at start so
+	// later definition updates cannot change this session's visibility.
+	PrivateSessions bool
+	Status          Status
+	CapKind         *CapKind
+	ErrorCategory   *ErrorCategory
+	ErrorDetail     *string
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
 }
 
 // SessionFilter is ListSessions' (FR3/C15) filter set, mirroring
@@ -144,6 +147,50 @@ type SessionFilter struct {
 	StartedAfter *time.Time
 	// StartedBefore is an exclusive upper bound on CreatedAt.
 	StartedBefore *time.Time
+	// Visibility, when set, omits private sessions the caller cannot read.
+	Visibility *SessionVisibility
+}
+
+// SessionVisibility identifies who is asking when filtering private sessions.
+// An allowlisted caller may read a private session it started (subject
+// match); the on_behalf_of subject may always read it.
+type SessionVisibility struct {
+	Caller      Subject
+	Allowlisted bool
+}
+
+// Allows reports whether the viewer may read s's content and identity.
+func (v SessionVisibility) Allows(s *Session) bool {
+	if s == nil || !s.PrivateSessions {
+		return true
+	}
+	if v.Caller.Sub != "" && s.OnBehalfOf.Iss == v.Caller.Iss && s.OnBehalfOf.Sub == v.Caller.Sub {
+		return true
+	}
+	return v.Allowlisted && v.Caller.Sub != "" && s.Subject.Iss == v.Caller.Iss && s.Subject.Sub == v.Caller.Sub
+}
+
+// sessionVisibilityPredicate returns the SQL boolean for whether a row of
+// table alias is readable by vis, appending its bind arguments to args.
+// A derived session inherits every ancestor's restriction, so the whole
+// parent chain must be readable for the row to be visible.
+func sessionVisibilityPredicate(alias string, args *[]any, vis SessionVisibility) string {
+	n := len(*args)
+	*args = append(*args, vis.Caller.Iss, vis.Caller.Sub, vis.Allowlisted)
+	readable := func(a string) string {
+		return fmt.Sprintf(`(NOT %[1]s.private_sessions OR (%[1]s.on_behalf_of_iss = $%[2]d AND %[1]s.on_behalf_of_sub = $%[3]d) OR ($%[4]d AND %[1]s.subject_iss = $%[2]d AND %[1]s.subject_sub = $%[3]d))`, a, n+1, n+2, n+3)
+	}
+	// UNION (not UNION ALL) stops the recursive walk if a parent cycle exists.
+	return fmt.Sprintf(`(NOT EXISTS (
+		WITH RECURSIVE chain(session_id, parent_session_id, private_sessions, on_behalf_of_iss, on_behalf_of_sub, subject_iss, subject_sub) AS (
+			SELECT p.session_id, p.parent_session_id, p.private_sessions, p.on_behalf_of_iss, p.on_behalf_of_sub, p.subject_iss, p.subject_sub
+			FROM sessions p WHERE p.session_id = %[1]s.session_id
+			UNION
+			SELECT p.session_id, p.parent_session_id, p.private_sessions, p.on_behalf_of_iss, p.on_behalf_of_sub, p.subject_iss, p.subject_sub
+			FROM sessions p JOIN chain c ON p.session_id = c.parent_session_id
+		)
+		SELECT 1 FROM chain WHERE NOT %[2]s
+	))`, alias, readable("chain"))
 }
 
 // SessionPage is List's paging input: PageSize (0 means "server default",
@@ -212,7 +259,7 @@ const sessionColumns = `
 	session_id, subject_iss, subject_sub, subject_kind,
 	on_behalf_of_iss, on_behalf_of_sub, on_behalf_of_kind,
 	parent_session_id, agent_id, model, model_override, max_turns_override, max_cost_usd_override, idle_timeout_seconds,
-	COALESCE(pinned_context_bytes, 0),
+	COALESCE(pinned_context_bytes, 0), private_sessions,
 	status, cap_kind, error_category, error_detail,
 	created_at, updated_at
 `
@@ -232,7 +279,7 @@ func scanSession(row pgx.Row) (*Session, error) {
 		&sess.SessionID, &sess.Subject.Iss, &sess.Subject.Sub, &subjectKind,
 		&sess.OnBehalfOf.Iss, &sess.OnBehalfOf.Sub, &onBehalfOfKind,
 		&sess.ParentSessionID, &sess.AgentID, &sess.Model, &sess.ModelOverride, &sess.MaxTurnsOverride, &sess.MaxCostUSDOverride, &sess.IdleTimeoutOverride,
-		&sess.PinnedContextBytes,
+		&sess.PinnedContextBytes, &sess.PrivateSessions,
 		&status, &capKind, &errorCategory, &sess.ErrorDetail,
 		&sess.CreatedAt, &sess.UpdatedAt,
 	); err != nil {
@@ -259,13 +306,13 @@ func (s sessionStore) Create(ctx context.Context, sess *Session) error {
 		INSERT INTO sessions (
 			session_id, subject_iss, subject_sub, subject_kind,
 			on_behalf_of_iss, on_behalf_of_sub, on_behalf_of_kind,
-			parent_session_id, agent_id, model, model_override, max_turns_override, max_cost_usd_override, idle_timeout_seconds, pinned_context, status
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+			parent_session_id, agent_id, model, model_override, max_turns_override, max_cost_usd_override, idle_timeout_seconds, pinned_context, private_sessions, status
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
 		RETURNING created_at, updated_at, COALESCE(pinned_context_bytes, 0)
 	`,
 		sess.SessionID, sess.Subject.Iss, sess.Subject.Sub, string(sess.Subject.Kind),
 		sess.OnBehalfOf.Iss, sess.OnBehalfOf.Sub, string(sess.OnBehalfOf.Kind),
-		sess.ParentSessionID, sess.AgentID, sess.Model, sess.ModelOverride, sess.MaxTurnsOverride, sess.MaxCostUSDOverride, sess.IdleTimeoutOverride, sess.PinnedContext, string(sess.Status),
+		sess.ParentSessionID, sess.AgentID, sess.Model, sess.ModelOverride, sess.MaxTurnsOverride, sess.MaxCostUSDOverride, sess.IdleTimeoutOverride, sess.PinnedContext, sess.PrivateSessions, string(sess.Status),
 	).Scan(&sess.CreatedAt, &sess.UpdatedAt, &sess.PinnedContextBytes)
 	if err != nil {
 		return fmt.Errorf("insert session: %w", err)
@@ -533,6 +580,9 @@ func (s sessionStore) List(ctx context.Context, filter SessionFilter, page Sessi
 	if filter.StartedBefore != nil {
 		args = append(args, *filter.StartedBefore)
 		query += fmt.Sprintf(" AND created_at < $%d", len(args))
+	}
+	if filter.Visibility != nil {
+		query += " AND " + sessionVisibilityPredicate("sessions", &args, *filter.Visibility)
 	}
 	if hasCursor {
 		args = append(args, cursorTS, cursorID)

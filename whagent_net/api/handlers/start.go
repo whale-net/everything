@@ -216,6 +216,7 @@ func (s *SessionServer) StartSession(ctx context.Context, req *pb.StartSessionRe
 		MaxCostUSDOverride:  maxCostUSDOverride,
 		IdleTimeoutOverride: idleTimeoutOverride,
 		PinnedContext:       pinnedContext,
+		PrivateSessions:     def.PrivateSessions,
 		Status:              session.StatusRunning,
 	}
 	if err := s.store.Sessions().Create(ctx, sess); err != nil {
