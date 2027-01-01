@@ -400,18 +400,31 @@ insert.
 
 ---
 
-**Access registries and the two-owner test.** Every LeafLabAPI method has one
-entry in `apiAccessRules` (`leaflab/api/access_inventory_test.go`), grouped as
-current, history, board-write or ownership-write; `TestAccessInventory_EveryMethodDeclared`
-fails when a registered method has no rule or a rule names no method. The
-two-owner suite (`leaflab/api/two_owner_*_integration_test.go`, fixture in
+**Access registries and the caller matrix.** Every LeafLabAPI method has one
+entry in `apiAccessRules` (`leaflab/api/access_inventory_test.go`), every web UI
+route in `webAccessRules` (`leaflab/ui/access_inventory_test.go`), every agent
+tool in `toolAccessRules` (`leaflab/mcp/access_inventory_test.go`), and every
+export format in `exportAccessRules` (`leaflab/ui/access_inventory_test.go`).
+Each entry declares a shared-content rule alongside its caller rule, and the
+registry tests fail when a method, route, tool or export path has no rule, no
+known shared-content rule, or a rule names nothing registered. New grant kinds
+and caller kinds are named once in `leaflab/callermatrix` so M16 admin support
+and M17 household/location shares extend the same lists.
+
+The two-owner suite (`leaflab/api/two_owner_*_integration_test.go`, fixture in
 `two_owner_fixture_integration_test.go`) runs one case per method in
 `twoOwnerCases` on a real database and the real interceptor chain, with two
-owners, an admin, a sign-in with no user row, and token, agent and grant
-callers; `TestTwoOwner_API` fails when a declared method has no case. A new RPC
-needs a rule in `api/access_inventory_test.go` and a two-owner case. GRPC
-reflection is the only unauthenticated API surface besides the public device and
-sign-in paths; `TestTwoOwner_ReflectionSchemaOnly` pins it to schema only.
+owners, an admin, a sign-in with no user row, a friend share, a former grantee,
+and token-page, notebook, agent and grant callers. `TestTwoOwner_API` fails
+when a declared method has no case, `TestTwoOwner_SharedCallerMatrix` runs every
+method as owner, friend, former grantee and unrelated user against its declared
+shared rule, and credential transports are checked separately. `leaflab/ui`
+and `leaflab/mcp` have matching shared-read/shared-tool caller matrices, and
+`TestAccessScope_NoSurfaceFiltersForItself` (`leaflab/api/access_sql_scope_test.go`)
+fails when an API, UI or MCP surface queries the grant tables instead of using
+the access rule. GRPC reflection is the only unauthenticated API surface besides
+the public device and sign-in paths; `TestTwoOwner_ReflectionSchemaOnly` pins it
+to schema only.
 
 ## Relationship to `//firmware`
 

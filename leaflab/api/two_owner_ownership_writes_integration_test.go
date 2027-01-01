@@ -219,9 +219,6 @@ func twoOwnerOwnershipReleaseBoard(t *testing.T, f *twoOwnerFixture) {
 		_, err := f.client.ReleaseBoard(ctx, &pb.ReleaseBoardRequest{BoardId: f.boardA})
 		return err
 	}
-	notebookRaw, _, err := f.tokens.MintNamed(f.ctx, f.ownerA.sub, "a-notebook")
-	require.NoError(t, err)
-	notebook := twoOwnerCaller{bearer: notebookRaw}
 	twoOwnerOwnershipExec(t, f, `UPDATE board SET name = $2 WHERE board_id = $1`, f.boardA, twoOwnerOwnershipNamed)
 
 	// No credential or grant releases a board, even the owner's own.
@@ -233,7 +230,7 @@ func twoOwnerOwnershipReleaseBoard(t *testing.T, f *twoOwnerFixture) {
 		{"tokenRead", f.tokenReadA, codes.PermissionDenied},
 		{"tokenChange", f.tokenChangeA, codes.PermissionDenied},
 		{"agentA", f.agentA, codes.PermissionDenied},
-		{"notebookA", notebook, codes.PermissionDenied},
+		{"notebookA", f.notebookA, codes.PermissionDenied},
 	}, release)
 	twoOwnerBoardWriteAllowed(t, f, "ownerA", f.ownerA, release)
 	// Release opens no ownership, so the board keeps its name.

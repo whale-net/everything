@@ -63,14 +63,23 @@ type twoOwnerFixture struct {
 	effects *credentialScopeEffects
 
 	ownerAID, ownerBID, adminID int64
+	friendID, formerID          int64
 
 	ownerA, ownerB, admin, noRow twoOwnerCaller
+	// friend is signed in with a verified account holding an open share on a
+	// board ownerA owns; former holds a share that has ended.
+	friend, former twoOwnerCaller
 	// grantA is ownerA signed in through the grant client (agent/export path).
 	grantA twoOwnerCaller
 	// tokenReadA and tokenChangeA are ownerA's tokens-page credentials.
 	tokenReadA, tokenChangeA twoOwnerCaller
-	// agentA is ownerA's agent credential.
-	agentA twoOwnerCaller
+	// agentA is ownerA's agent credential and notebookA ownerA's notebook credential.
+	agentA, notebookA twoOwnerCaller
+	// friendTokenRead/Change, friendNotebook, friendAgent and friendGrant are
+	// the friend's credentials in each supported transport; formerToken and
+	// formerNotebook are the former grantee's still-live credentials.
+	friendTokenRead, friendTokenChange, friendNotebook, friendAgent, friendGrant twoOwnerCaller
+	formerToken, formerNotebook, formerGrant                                     twoOwnerCaller
 
 	boardA, boardB, boardHanded    int64
 	sensorA, sensorB, sensorHanded int64
@@ -138,7 +147,20 @@ func newTwoOwnerFixture(t *testing.T) *twoOwnerFixture {
 	f.ownerAID = seedLeafLabUser(t, pool, "two-owner-a")
 	f.ownerBID = seedLeafLabUser(t, pool, "two-owner-b")
 	f.adminID = seedLeafLabUser(t, pool, "two-owner-admin")
+	f.friendID = seedLeafLabUser(t, pool, "two-owner-friend")
+	f.formerID = seedLeafLabUser(t, pool, "two-owner-former")
 	boardRegionGrantAdmin(t, pool, f.adminID)
+	for id, name := range map[int64]string{
+		f.ownerAID: "Two Owner A", f.ownerBID: "Two Owner B", f.adminID: "Two Owner Admin",
+		f.friendID: "Two Owner Friend", f.formerID: "Two Owner Former",
+	} {
+		_, err := pool.Exec(ctx, `UPDATE leaflab_user SET display_name = $2, preferred_username = $2 WHERE leaflab_user_id = $1`, id, name)
+		require.NoError(t, err)
+	}
+	f.friend = twoOwnerCaller{sub: "two-owner-friend", azp: twoOwnerUIClient}
+	f.former = twoOwnerCaller{sub: "two-owner-former", azp: twoOwnerUIClient}
+	f.friendGrant = twoOwnerCaller{sub: "two-owner-friend", azp: twoOwnerGrantClient}
+	f.formerGrant = twoOwnerCaller{sub: "two-owner-former", azp: twoOwnerGrantClient}
 	f.ownerA = twoOwnerCaller{sub: "two-owner-a", azp: twoOwnerUIClient}
 	f.ownerB = twoOwnerCaller{sub: "two-owner-b", azp: twoOwnerUIClient}
 	f.admin = twoOwnerCaller{sub: "two-owner-admin", azp: twoOwnerUIClient}
@@ -178,6 +200,28 @@ func newTwoOwnerFixture(t *testing.T) *twoOwnerFixture {
 	rawAgent, _, err := store.MintNamed(ctx, f.ownerA.sub, "a-agent")
 	require.NoError(t, err)
 	f.agentA = twoOwnerCaller{bearer: rawAgent}
+	rawNotebook, _, err := store.MintNamed(ctx, f.ownerA.sub, "a-notebook")
+	require.NoError(t, err)
+	f.notebookA = twoOwnerCaller{bearer: rawNotebook}
+
+	rawFriendRead, _, err := store.MintTokensPage(ctx, f.friend.sub, "friend-read", false)
+	require.NoError(t, err)
+	f.friendTokenRead = twoOwnerCaller{bearer: rawFriendRead}
+	rawFriendChange, _, err := store.MintTokensPage(ctx, f.friend.sub, "friend-change", true)
+	require.NoError(t, err)
+	f.friendTokenChange = twoOwnerCaller{bearer: rawFriendChange}
+	rawFriendNotebook, _, err := store.MintNamed(ctx, f.friend.sub, "friend-notebook")
+	require.NoError(t, err)
+	f.friendNotebook = twoOwnerCaller{bearer: rawFriendNotebook}
+	rawFriendAgent, _, err := store.Mint(ctx, f.friend.sub)
+	require.NoError(t, err)
+	f.friendAgent = twoOwnerCaller{bearer: rawFriendAgent}
+	rawFormerToken, _, err := store.MintTokensPage(ctx, f.former.sub, "former-token", false)
+	require.NoError(t, err)
+	f.formerToken = twoOwnerCaller{bearer: rawFormerToken}
+	rawFormerNotebook, _, err := store.MintNamed(ctx, f.former.sub, "former-notebook")
+	require.NoError(t, err)
+	f.formerNotebook = twoOwnerCaller{bearer: rawFormerNotebook}
 
 	// The real interceptor chain. The unary auth stand-in turns the sub/azp
 	// headers into grpcauth claims; the production OIDC verifier is not run.
@@ -205,6 +249,44 @@ func newTwoOwnerFixture(t *testing.T) *twoOwnerFixture {
 	t.Cleanup(func() { _ = f.conn.Close() })
 	f.client = pb.NewLeafLabAPIClient(f.conn)
 	return f
+}
+
+// twoOwnerOpenFriendShare opens a view-only friend share of boardID from
+// ownerA's current ownership period and returns the share id.
+func twoOwnerOpenFriendShare(t *testing.T, f *twoOwnerFixture, boardID int64) int64 {
+	t.Helper()
+	var historyID int64
+	require.NoError(t, f.pool.QueryRow(f.ctx, `SELECT board_owner_history_id FROM board_owner_history
+		WHERE board_id = $1 AND valid_to IS NULL`, boardID).Scan(&historyID))
+	var shareID int64
+	require.NoError(t, f.pool.QueryRow(f.ctx, `INSERT INTO board_share
+		(board_id, recipient_leaflab_user_id, board_owner_history_id, created_by_leaflab_user_id)
+		VALUES ($1, $2, $3, $4) RETURNING board_share_id`,
+		boardID, f.friendID, historyID, f.ownerAID).Scan(&shareID))
+	return shareID
+}
+
+// twoOwnerEndShare ends board share id as the owner.
+func twoOwnerEndShare(t *testing.T, f *twoOwnerFixture, shareID int64) {
+	t.Helper()
+	_, err := f.pool.Exec(f.ctx, `UPDATE board_share SET valid_to = NOW(), ended_by_leaflab_user_id = $2
+		WHERE board_share_id = $1`, shareID, f.ownerAID)
+	require.NoError(t, err)
+}
+
+// twoOwnerSeedFormerShare seeds an already-ended share from ownerA to the
+// former-grantee user and returns its id.
+func twoOwnerSeedFormerShare(t *testing.T, f *twoOwnerFixture, boardID int64) int64 {
+	t.Helper()
+	var historyID int64
+	require.NoError(t, f.pool.QueryRow(f.ctx, `SELECT board_owner_history_id FROM board_owner_history
+		WHERE board_id = $1 AND valid_to IS NULL`, boardID).Scan(&historyID))
+	var shareID int64
+	require.NoError(t, f.pool.QueryRow(f.ctx, `INSERT INTO board_share
+		(board_id, recipient_leaflab_user_id, board_owner_history_id, created_by_leaflab_user_id, valid_to, ended_by_leaflab_user_id)
+		VALUES ($1, $2, $3, $4, NOW(), $4) RETURNING board_share_id`,
+		boardID, f.formerID, historyID, f.ownerAID).Scan(&shareID))
+	return shareID
 }
 
 // TestTwoOwner_ReflectionSchemaOnly: gRPC reflection answers with no sign-in and describes the schema only.
