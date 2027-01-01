@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"maps"
+	"os"
 	"strings"
 
 	"github.com/google/uuid"
@@ -96,6 +98,14 @@ var methodAccess = map[string]accessKind{
 	"/leaflab.api.v1.LeafLabAPI/ApproveRelease":          accessWrite,
 	"/leaflab.api.v1.LeafLabAPI/ShareBoard":              accessWrite,
 	"/leaflab.api.v1.LeafLabAPI/EndBoardShare":           accessWrite,
+	// Support access
+	"/leaflab.api.v1.LeafLabAPI/StartSupportAccess":     accessWrite,
+	"/leaflab.api.v1.LeafLabAPI/EndSupportAccess":       accessWrite,
+	"/leaflab.api.v1.LeafLabAPI/GetActiveSupportAccess": accessRead,
+	"/leaflab.api.v1.LeafLabAPI/FindSupportUsers":       accessRead,
+	"/leaflab.api.v1.LeafLabAPI/ListSupportTrail":       accessRead,
+	"/leaflab.api.v1.LeafLabAPI/GetSupportNotice":       accessRead,
+	"/leaflab.api.v1.LeafLabAPI/MarkSupportTrailOpened": accessWrite,
 }
 
 // isWriteMethod reports whether fullMethod requires a write-capable client.
@@ -136,6 +146,24 @@ func allowWriteClient(claims *grpcauth.Claims, allowed map[string]bool) bool {
 		return true
 	}
 	return allowed[claims.ClientID]
+}
+
+// validateSupportWebClient checks GRPC_WEB_CLIENT_ID when it is set: the web
+// UI's login client must be allowed to write and must not be the agent/export
+// grant client. Empty leaves support access off.
+func validateSupportWebClient(webClientID, grantClientID string, writeClientIDs []string) error {
+	if webClientID == "" {
+		return nil
+	}
+	if grantClientID != "" && webClientID == grantClientID {
+		return fmt.Errorf("GRPC_WEB_CLIENT_ID %q must not equal GRPC_GRANT_CLIENT_ID", webClientID)
+	}
+	for _, id := range writeClientIDs {
+		if id == webClientID {
+			return nil
+		}
+	}
+	return fmt.Errorf("GRPC_WEB_CLIENT_ID %q must be listed in GRPC_WRITE_CLIENT_IDS", webClientID)
 }
 
 // parseWriteClientIDs parses GRPC_WRITE_CLIENT_IDS (comma-separated OIDC azp
@@ -181,6 +209,22 @@ func credentialMethods() map[string]bool {
 	}
 	maps.Copy(methods, apitoken.CredentialWrites)
 	return methods
+}
+
+// IsWebUISignIn reports whether claims come from a person signed in to the
+// LeafLab web UI's own login client. API tokens, agent/export/notebook
+// credentials, grant-client sign-ins, service accounts and AuthModeNone dev
+// claims (no azp) are all false, so support metadata from them is ignored.
+func IsWebUISignIn(claims *grpcauth.Claims) bool {
+	if claims == nil || claims.IsServiceAccount || claims.Issuer == apitoken.Issuer {
+		return false
+	}
+	webClientID := strings.TrimSpace(os.Getenv("GRPC_WEB_CLIENT_ID"))
+	grantClientID := strings.TrimSpace(os.Getenv("GRPC_GRANT_CLIENT_ID"))
+	if webClientID == "" || webClientID == grantClientID {
+		return false
+	}
+	return claims.ClientID == webClientID
 }
 
 // authenticatedMethods is the explicit allowlist of RPCs that require a
@@ -268,6 +312,14 @@ var authenticatedMethods = map[string]bool{
 	"/leaflab.api.v1.LeafLabAPI/ShareBoard":    true,
 	"/leaflab.api.v1.LeafLabAPI/EndBoardShare": true,
 	"/leaflab.api.v1.LeafLabAPI/ListShares":    true,
+	// Support access
+	"/leaflab.api.v1.LeafLabAPI/StartSupportAccess":     true,
+	"/leaflab.api.v1.LeafLabAPI/EndSupportAccess":       true,
+	"/leaflab.api.v1.LeafLabAPI/GetActiveSupportAccess": true,
+	"/leaflab.api.v1.LeafLabAPI/FindSupportUsers":       true,
+	"/leaflab.api.v1.LeafLabAPI/ListSupportTrail":       true,
+	"/leaflab.api.v1.LeafLabAPI/GetSupportNotice":       true,
+	"/leaflab.api.v1.LeafLabAPI/MarkSupportTrailOpened": true,
 }
 
 // selectiveUnaryInterceptor enforces closed-by-default authentication and

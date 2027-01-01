@@ -1,0 +1,10 @@
+DROP TRIGGER IF EXISTS trg_support_access_view_append_only ON support_access_view;
+DROP TRIGGER IF EXISTS trg_support_access_end_append_only ON support_access_end;
+DROP TRIGGER IF EXISTS trg_support_access_append_only ON support_access;
+DROP TRIGGER IF EXISTS trg_support_access_set_expiry ON support_access;
+DROP FUNCTION IF EXISTS support_access_append_only();
+DROP FUNCTION IF EXISTS support_access_set_expiry();
+DROP TABLE support_trail_opened;
+DROP TABLE support_access_view;
+DROP TABLE support_access_end;
+DROP TABLE support_access;

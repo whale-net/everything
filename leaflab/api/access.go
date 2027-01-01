@@ -14,8 +14,9 @@ import (
 type GrantKind string
 
 const (
-	GrantOwner  GrantKind = "owner"
-	GrantFriend GrantKind = "friend"
+	GrantOwner   GrantKind = "owner"
+	GrantFriend  GrantKind = "friend"
+	GrantSupport GrantKind = "support"
 )
 
 // GrantRef identifies the grant that allowed an access answer. ID is the

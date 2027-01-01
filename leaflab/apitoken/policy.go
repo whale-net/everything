@@ -41,4 +41,10 @@ var CredentialDenied = map[string]string{
 	apiMethodPrefix + "ReleaseBoard":            "release a board",
 	apiMethodPrefix + "ShareBoard":              "share a board",
 	apiMethodPrefix + "EndBoardShare":           "end a board share",
+	// Support access is web sign-in only: no credential may start, end or
+	// mark a support access or trail, and reads that are not in
+	// apiTokenMethods are refused by default.
+	apiMethodPrefix + "StartSupportAccess":     "start a support access",
+	apiMethodPrefix + "EndSupportAccess":       "end a support access",
+	apiMethodPrefix + "MarkSupportTrailOpened": "mark a support trail opened",
 }
