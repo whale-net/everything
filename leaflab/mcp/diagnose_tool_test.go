@@ -246,3 +246,36 @@ func TestDiagnoseBoard_NoBoardTypeAndNoSecretFields(t *testing.T) {
 	}
 	check(decoded)
 }
+
+// A board that has reported but has no update result says none, and a report
+// with no build number marks the build unavailable rather than zero.
+func TestDiagnoseBoard_ReportedBoardWithNoUpdateAndNoBuild(t *testing.T) {
+	conn := &whagentClaimRecordingConn{responses: map[string]proto.Message{
+		apiMethodPrefix + "GetBoardDetail": &leaflabapipb.GetBoardDetailResponse{
+			BoardId: 3, DeviceId: "dev-1", BoardName: "porch",
+		},
+		apiMethodPrefix + "GetBoardFirmwareStatus": &leaflabapipb.GetBoardFirmwareStatusResponse{
+			Reported: true, ReportedAt: diagnoseBoardTime(12, 0),
+		},
+		apiMethodPrefix + "ListBoardsWithState": &leaflabapipb.ListBoardsWithStateResponse{
+			Boards: []*leaflabapipb.BoardWithState{{
+				BoardId: 3, DeviceId: "dev-1", BoardName: "porch", Online: true,
+				ReportingState: leaflabapipb.ReportingState_REPORTING_STATE_REPORTING,
+			}},
+		},
+		apiMethodPrefix + "ListSensorChanges": &leaflabapipb.ListSensorChangesResponse{},
+	}}
+	session, _ := newDiagnoseBoardClaimSession(t, conn)
+
+	res, text := toolRPCCallTool(t, session, "diagnose_board", `{"board_id":3}`)
+	require.False(t, res.IsError, text)
+	out, err := json.Marshal(res.StructuredContent)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{
+		"board_id":3,"device_id":"dev-1","name":"porch",
+		"online":"yes","last_heard_from":"2026-05-01T12:00:00Z",
+		"running_build":"unavailable","latest_update_result":"none","latest_update_reason":"unavailable",
+		"sensors":[],
+		"changes":[]
+	}`, string(out))
+}
