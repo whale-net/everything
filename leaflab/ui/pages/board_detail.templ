@@ -38,6 +38,8 @@ const (
 	TabOverview BoardTab = "overview"
 	TabHistory  BoardTab = "history"
 	TabEdit     BoardTab = "edit"
+	// Owner only: submitted sensor changes and every sensor's wiring history.
+	TabSensorHistory BoardTab = "sensor-history"
 )
 
 // BoardPageData is everything one view of the board page renders. Only the
@@ -115,6 +117,8 @@ templ BoardPage(page BoardPageData) {
 			switch page.Tab {
 				case TabHistory:
 					@boardHistoryTab(page)
+				case TabSensorHistory:
+					@boardSensorHistoryTab(page)
 				case TabEdit:
 					@boardLiveRegion(page)
 					@boardEditTab(page)
@@ -184,11 +188,17 @@ templ boardTabs(page BoardPageData) {
 		@boardTabLink(id, TabOverview, "Overview", page.Tab)
 		if page.Detail.GetOwnedByCaller() {
 			@boardTabLink(id, TabHistory, "Build history", page.Tab)
+				@boardTabLink(id, TabSensorHistory, "Sensor changes", page.Tab)
 		}
 		if page.Tab == TabEdit {
 			@boardTabLink(id, TabEdit, "Edit", page.Tab)
 		}
 	</div>
+}
+
+// boardSensorHistoryTab is the owner-only sensor history view. Scaffold: content lands in implementation.
+templ boardSensorHistoryTab(page BoardPageData) {
+	<div id="board-sensor-history" class="text-base-content/70">Sensor history</div>
 }
 
 templ boardTabLink(boardID int64, tab BoardTab, label string, current BoardTab) {

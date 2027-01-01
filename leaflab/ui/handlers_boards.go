@@ -126,6 +126,7 @@ func (app *App) loadBoardPage(w http.ResponseWriter, r *http.Request, boardID in
 	switch {
 	case page.Tab == pages.TabEdit:
 	case page.Tab == pages.TabHistory && owned:
+	case page.Tab == pages.TabSensorHistory && owned:
 	default:
 		page.Tab = pages.TabOverview
 	}
