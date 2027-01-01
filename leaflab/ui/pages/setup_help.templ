@@ -13,6 +13,13 @@ type SetupHelpMessage struct {
 	Text string
 }
 
+// SetupHelpProposalLink is a pending setup-agent change proposal listed on the
+// setup help page from LeafLab, never from model text.
+type SetupHelpProposalLink struct {
+	ProposalID int64
+	Label      string
+}
+
 // SetupHelpPageData is what the setup help page renders server-side.
 type SetupHelpPageData struct {
 	Title     string
@@ -29,6 +36,8 @@ type SetupHelpPageData struct {
 	// Input preserves the typed message when a send failed before a turn
 	// was accepted.
 	Input string
+	// PendingProposals are the user's pending setup-agent change proposals.
+	PendingProposals []SetupHelpProposalLink
 }
 
 // SetupHelpPage renders the signed-in setup help conversation page.
@@ -39,6 +48,14 @@ templ SetupHelpPage(data SetupHelpPageData) {
 				<div class="card-body">
 					<h1 class="card-title">Setup help</h1>
 					<p class="text-sm text-base-content/70">Anything you type here is stored. Never type passwords, Wi-Fi keys, device secrets or enrolment codes.</p>
+					if len(data.PendingProposals) > 0 {
+						<div id="setup-help-proposals" class="mb-3 flex flex-col gap-1">
+							<h2 class="text-sm font-medium">Waiting for your decision</h2>
+							for _, p := range data.PendingProposals {
+								<a class="link" href={ templ.URL(SetupProposalPath(p.ProposalID)) }>{ p.Label }</a>
+							}
+						</div>
+					}
 					@SetupHelpPanel(data)
 				</div>
 			</div>

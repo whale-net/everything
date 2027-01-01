@@ -468,6 +468,40 @@ func (f *twoOwnerUIAPI) GetBrowserFlashCheckIn(ctx context.Context, in *leaflaba
 	return &leaflabapipb.GetBrowserFlashCheckInResponse{}, nil
 }
 
+// twoOwnerSetupProposalFixture is alpha's pending setup-agent proposal.
+func twoOwnerSetupProposalFixture() *leaflabapipb.SetupChangeProposal {
+	return &leaflabapipb.SetupChangeProposal{
+		ProposalId: 1,
+		Kind:       leaflabapipb.SetupChangeProposalKind_SETUP_CHANGE_PROPOSAL_KIND_RENAME_BOARD,
+		BoardId:    1,
+		State:      leaflabapipb.SetupChangeProposalState_SETUP_CHANGE_PROPOSAL_STATE_PENDING,
+	}
+}
+
+func (f *twoOwnerUIAPI) GetSetupChangeProposal(ctx context.Context, in *leaflabapipb.GetSetupChangeProposalRequest, _ ...grpc.CallOption) (*leaflabapipb.GetSetupChangeProposalResponse, error) {
+	caller := f.record(ctx, "GetSetupChangeProposal")
+	if in.GetProposalId() != 1 || caller != twoOwnerAlpha {
+		return nil, status.Errorf(codes.NotFound, "setup change proposal %d not found", in.GetProposalId())
+	}
+	return &leaflabapipb.GetSetupChangeProposalResponse{Proposal: twoOwnerSetupProposalFixture()}, nil
+}
+
+func (f *twoOwnerUIAPI) ApproveSetupChange(ctx context.Context, in *leaflabapipb.ApproveSetupChangeRequest, _ ...grpc.CallOption) (*leaflabapipb.ApproveSetupChangeResponse, error) {
+	caller := f.record(ctx, "ApproveSetupChange")
+	if in.GetProposalId() != 1 || caller != twoOwnerAlpha {
+		return nil, status.Errorf(codes.NotFound, "setup change proposal %d not found", in.GetProposalId())
+	}
+	return &leaflabapipb.ApproveSetupChangeResponse{Proposal: twoOwnerSetupProposalFixture()}, nil
+}
+
+func (f *twoOwnerUIAPI) DeclineSetupChange(ctx context.Context, in *leaflabapipb.DeclineSetupChangeRequest, _ ...grpc.CallOption) (*leaflabapipb.DeclineSetupChangeResponse, error) {
+	caller := f.record(ctx, "DeclineSetupChange")
+	if in.GetProposalId() != 1 || caller != twoOwnerAlpha {
+		return nil, status.Errorf(codes.NotFound, "setup change proposal %d not found", in.GetProposalId())
+	}
+	return &leaflabapipb.DeclineSetupChangeResponse{Proposal: twoOwnerSetupProposalFixture()}, nil
+}
+
 // twoOwnerCall runs one handler as caller. The path values and form are set the
 // way the mux would set them for the matching route.
 func twoOwnerCall(t *testing.T, api *twoOwnerUIAPI, h func(*App, http.ResponseWriter, *http.Request), caller, method, target string, form url.Values, path map[string]string) *httptest.ResponseRecorder {
@@ -922,6 +956,30 @@ func twoOwnerAdminClear(t *testing.T) {
 	}
 }
 
+func twoOwnerSetupProposal(t *testing.T) {
+	api := newTwoOwnerUIAPI()
+
+	for name, caller := range map[string]string{"other user": twoOwnerBravo, "admin": twoOwnerAdmin} {
+		get := twoOwnerCall(t, api, (*App).handleSetupProposalPage, caller, http.MethodGet, "/help/setup/changes/1", nil, map[string]string{"id": "1"})
+		approve := twoOwnerCall(t, api, (*App).handleApproveSetupProposal, caller, http.MethodPost, "/help/setup/changes/1/approve", nil, map[string]string{"id": "1"})
+		decline := twoOwnerCall(t, api, (*App).handleDeclineSetupProposal, caller, http.MethodPost, "/help/setup/changes/1/decline", nil, map[string]string{"id": "1"})
+		if get.Code != http.StatusNotFound || approve.Code != http.StatusNotFound || decline.Code != http.StatusNotFound {
+			t.Fatalf("%s: statuses get=%d approve=%d decline=%d, want all 404", name, get.Code, approve.Code, decline.Code)
+		}
+		twoOwnerNoLeak(t, get, twoOwnerAlphaSecrets...)
+	}
+
+	unknown := twoOwnerCall(t, api, (*App).handleSetupProposalPage, twoOwnerAlpha, http.MethodGet, "/help/setup/changes/999", nil, map[string]string{"id": "999"})
+	if unknown.Code != http.StatusNotFound {
+		t.Fatalf("unknown proposal status = %d, want 404", unknown.Code)
+	}
+
+	own := twoOwnerCall(t, api, (*App).handleSetupProposalPage, twoOwnerAlpha, http.MethodGet, "/help/setup/changes/1", nil, map[string]string{"id": "1"})
+	if own.Code != http.StatusOK {
+		t.Fatalf("owner status = %d, want 200; body %s", own.Code, own.Body.String())
+	}
+}
+
 // twoOwnerRouteCases maps every "own" and admin access rule to its case. A case
 // may serve several patterns; TestTwoOwnerEveryOwnRuleHasCase keeps this in step
 // with webAccessRules.
@@ -953,6 +1011,9 @@ var twoOwnerRouteCases = map[string]func(t *testing.T){
 	"GET /dashboards/types/{sensor_type}":      twoOwnerSensorTypes,
 	"GET /flash/board":                         twoOwnerFlashBoard,
 	"GET /flash/checkin":                       twoOwnerFlashCheckIn,
+	"GET /help/setup/changes/{id}":             twoOwnerSetupProposal,
+	"POST /help/setup/changes/{id}/approve":    twoOwnerSetupProposal,
+	"POST /help/setup/changes/{id}/decline":    twoOwnerSetupProposal,
 	"/admin/boards":                            twoOwnerAdminBoards,
 	"POST /admin/boards/{board_id}/reassign":   twoOwnerAdminReassign,
 	"POST /admin/boards/{board_id}/clear":      twoOwnerAdminClear,
@@ -1081,8 +1142,12 @@ func TestTwoOwnerSetupHelpRouteIsolation(t *testing.T) {
 	if len(sends) != 2 {
 		t.Fatalf("Send calls = %+v, want one for bravo and one for admin", sends)
 	}
-	if sends[0].sub != "setup-owner-bravo" || sends[1].sub != "setup-owner-admin" {
-		t.Fatalf("Send acted for %q and %q, want setup-owner-bravo and setup-owner-admin", sends[0].sub, sends[1].sub)
+	sentFor := map[string]bool{}
+	for _, send := range sends {
+		sentFor[send.sub] = true
+	}
+	if !sentFor["setup-owner-bravo"] || !sentFor["setup-owner-admin"] || len(sentFor) != 2 {
+		t.Fatalf("Send calls = %+v, want one for setup-owner-bravo and one for setup-owner-admin", sends)
 	}
 	for _, send := range sends {
 		if strings.Contains(send.text, "ALPHA") {

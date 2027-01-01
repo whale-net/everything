@@ -48,6 +48,8 @@ var uiExcludedRoutes = map[string]string{
 	"POST /notebooks/{id}/revoke":              "credential management",
 	"POST /settings/time-zone":                 "a user preference",
 	"POST /help/setup/messages":                "setup help conversation message",
+	"POST /help/setup/changes/{id}/approve":    "user approval of a setup agent proposal",
+	"POST /help/setup/changes/{id}/decline":    "user declining a setup agent proposal",
 	"POST /settings/setup-agent-changes":       "a user preference",
 }
 
@@ -60,6 +62,8 @@ var uiExcludedRPCs = map[string]string{
 	"ApproveRelease":       "approves firmware",
 	"SetUserTimeZone":      "a user preference",
 	"SetSetupAgentChanges": "a user preference",
+	"ApproveSetupChange":   "user approval control for setup agent proposals",
+	"DeclineSetupChange":   "user declining setup agent proposals",
 }
 
 // uiPageRoutes are registered without a method and change no configuration.
