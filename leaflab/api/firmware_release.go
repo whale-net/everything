@@ -116,6 +116,9 @@ func releasePublisher(ctx context.Context) (string, bool) {
 // ImportFirmwareRelease copies one App Registry build into LeafLab after
 // verifying it. A refusal stores nothing.
 func (s *LeafLabAPIServer) ImportFirmwareRelease(ctx context.Context, req *pb.ImportFirmwareReleaseRequest) (*pb.ImportFirmwareReleaseResponse, error) {
+	if err := s.refuseSupportCall(ctx); err != nil {
+		return nil, err
+	}
 	caller, ok := releasePublisher(ctx)
 	if !ok {
 		return nil, status.Error(codes.PermissionDenied, "only the release CI identity may import firmware")
@@ -309,6 +312,9 @@ func verifyRegistryFlashSet(fw registryFirmware, build int64, payloadSHA256 stri
 // WithdrawFirmwareRelease is allowed to the release CI identity and LeafLab
 // admins. It needs neither App Registry nor object storage.
 func (s *LeafLabAPIServer) WithdrawFirmwareRelease(ctx context.Context, req *pb.WithdrawFirmwareReleaseRequest) (*pb.WithdrawFirmwareReleaseResponse, error) {
+	if err := s.refuseSupportCall(ctx); err != nil {
+		return nil, err
+	}
 	by, ok := releasePublisher(ctx)
 	if !ok {
 		userID, err := s.requireAdmin(ctx)

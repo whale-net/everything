@@ -4,8 +4,10 @@ import (
 	"context"
 
 	pb "github.com/whale-net/everything/leaflab/api/proto"
+	"github.com/whale-net/everything/libs/go/grpcauth"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 )
 
@@ -114,7 +116,7 @@ type supportView struct {
 // supportReadStore is the support-access persistence the resolve-and-record
 // helper needs.
 type supportReadStore interface {
-	SupportAccessStore
+	RecordView(ctx context.Context, accessID int64, kind SupportViewKind, itemID int64, name string) error
 	supportAccessForRequest(ctx context.Context, callerID int64) (accessID, targetID int64, ok bool, err error)
 }
 
@@ -128,20 +130,129 @@ func (s *LeafLabAPIServer) supportReadStore() (supportReadStore, error) {
 	return store, nil
 }
 
+// hasSupportMetadata reports whether ctx carries the support-access metadata
+// key at all. Callers without it skip every support-access lookup.
+func hasSupportMetadata(ctx context.Context) bool {
+	md, ok := metadata.FromIncomingContext(ctx)
+	return ok && len(md.Get(SupportMetadataKey)) > 0
+}
+
 // resolveSupportRead resolves the honoured x-leaflab-support-access metadata
 // on ctx for callerID through the one access rule. ok is false when the
 // request carries no honoured support access.
 func (s *LeafLabAPIServer) resolveSupportRead(ctx context.Context, callerID int64) (supportReadRequest, bool, error) {
-	// TODO(M16-04): resolve through supportAccessForRequest.
-	return supportReadRequest{}, false, nil
+	if callerID == 0 || !hasSupportMetadata(ctx) {
+		return supportReadRequest{}, false, nil
+	}
+	store, err := s.supportReadStore()
+	if err != nil {
+		return supportReadRequest{}, false, err
+	}
+	accessID, targetID, ok, err := store.supportAccessForRequest(ctx, callerID)
+	if err != nil {
+		return supportReadRequest{}, false, status.Errorf(codes.Internal, "resolve support access: %v", err)
+	}
+	if !ok {
+		return supportReadRequest{}, false, nil
+	}
+	return supportReadRequest{AccessID: accessID, TargetUserID: targetID}, true, nil
+}
+
+// resolveSupportForRequest resolves the caller and then any honoured support
+// access on ctx.
+func (s *LeafLabAPIServer) resolveSupportForRequest(ctx context.Context) (supportReadRequest, bool, error) {
+	callerID, err := s.callerUserIDForRead(ctx)
+	if err != nil {
+		return supportReadRequest{}, false, err
+	}
+	return s.resolveSupportRead(ctx, callerID)
+}
+
+// honouredSupportForCall resolves an honoured support access for a call whose
+// caller is already authenticated by the interceptor chain. A non-web caller
+// or unlinked identity is ignored so the normal handler/refusal path runs.
+func (s *LeafLabAPIServer) honouredSupportForCall(ctx context.Context) (supportReadRequest, bool, error) {
+	if !hasSupportMetadata(ctx) {
+		return supportReadRequest{}, false, nil
+	}
+	claims, ok := grpcauth.ClaimsFromContext(ctx)
+	if !ok || !IsWebUISignIn(claims) {
+		return supportReadRequest{}, false, nil
+	}
+	if _, isClaim := claimCallerFromContext(ctx); isClaim {
+		return supportReadRequest{}, false, nil
+	}
+	callerID, found, err := s.repo.GetLeafLabUserIDBySub(ctx, claims.Subject)
+	if err != nil {
+		return supportReadRequest{}, false, status.Errorf(codes.Internal, "resolve caller identity: %v", err)
+	}
+	if !found {
+		return supportReadRequest{}, false, nil
+	}
+	return s.resolveSupportRead(ctx, callerID)
 }
 
 // recordSupportViews records every viewed item for req BEFORE the request
 // returns any data. A recording failure fails the request so none of the
 // data is returned.
 func (s *LeafLabAPIServer) recordSupportViews(ctx context.Context, req supportReadRequest, views ...supportView) error {
-	// TODO(M16-04): record each view through RecordView, failing on the first
-	// error.
+	if req.AccessID == 0 || len(views) == 0 {
+		return nil
+	}
+	store, err := s.supportReadStore()
+	if err != nil {
+		return err
+	}
+	seen := map[supportView]bool{}
+	for _, v := range views {
+		if seen[v] {
+			continue
+		}
+		seen[v] = true
+		if err := store.RecordView(ctx, req.AccessID, v.Kind, v.ItemID, v.Name); err != nil {
+			return status.Errorf(codes.Internal, "record support view: %v", err)
+		}
+	}
+	return nil
+}
+
+// supportBoardView builds the recorded view for a board using its current
+// name, falling back to its device id or fallbackName.
+func (s *LeafLabAPIServer) supportBoardView(ctx context.Context, boardID int64, fallbackName ...string) (supportView, error) {
+	name := ""
+	if id, err := s.repo.GetBoardIdentity(ctx, boardID); err == nil {
+		name = boardNameOrEmpty(id.BoardName)
+		if name == "" {
+			name = id.DeviceID
+		}
+	}
+	if name == "" && len(fallbackName) > 0 {
+		name = fallbackName[0]
+	}
+	return supportView{Kind: SupportViewBoard, ItemID: boardID, Name: name}, nil
+}
+
+// supportSensorView builds the recorded view for a sensor using its current
+// name, falling back to fallbackName when the lookup yields none.
+func (s *LeafLabAPIServer) supportSensorView(ctx context.Context, sensorID int64, fallbackName string) supportView {
+	name := fallbackName
+	if sensors, err := s.repo.QuerySensors(ctx, []int64{sensorID}); err == nil && len(sensors) > 0 && sensors[0].Name != "" {
+		name = sensors[0].Name
+	}
+	return supportView{Kind: SupportViewSensor, ItemID: sensorID, Name: name}
+}
+
+// refuseSupportCall refuses a call an honoured support access may never make:
+// every write, export, credential/code, share/household, account and admin
+// route. A call without an honoured support access is left to the handler.
+func (s *LeafLabAPIServer) refuseSupportCall(ctx context.Context) error {
+	_, honoured, err := s.honouredSupportForCall(ctx)
+	if err != nil {
+		return err
+	}
+	if honoured {
+		return status.Error(codes.PermissionDenied, "support access is view-only")
+	}
 	return nil
 }
 
@@ -149,10 +260,13 @@ func (s *LeafLabAPIServer) recordSupportViews(ctx context.Context, req supportRe
 // may never serve before the handler runs; every other request passes
 // through unchanged.
 func supportAccessUnaryInterceptor(api pb.LeafLabAPIServer) grpc.UnaryServerInterceptor {
-	_ = api
+	srv, _ := api.(*LeafLabAPIServer)
 	return func(ctx context.Context, req interface{}, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (interface{}, error) {
-		// TODO(M16-04): resolve the honoured support access and refuse
-		// supportMethodRefused methods.
+		if srv != nil && supportMethodBehaviourFor(info.FullMethod) == supportMethodRefused {
+			if err := srv.refuseSupportCall(ctx); err != nil {
+				return nil, err
+			}
+		}
 		return handler(ctx, req)
 	}
 }
@@ -160,10 +274,13 @@ func supportAccessUnaryInterceptor(api pb.LeafLabAPIServer) grpc.UnaryServerInte
 // supportAccessStreamInterceptor is the streaming analog of
 // supportAccessUnaryInterceptor.
 func supportAccessStreamInterceptor(api pb.LeafLabAPIServer) grpc.StreamServerInterceptor {
-	_ = api
-	return func(srv interface{}, ss grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
-		// TODO(M16-04): resolve the honoured support access and refuse
-		// supportMethodRefused methods.
-		return handler(srv, ss)
+	srv, _ := api.(*LeafLabAPIServer)
+	return func(srvStream interface{}, ss grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
+		if srv != nil && supportMethodBehaviourFor(info.FullMethod) == supportMethodRefused {
+			if err := srv.refuseSupportCall(ss.Context()); err != nil {
+				return err
+			}
+		}
+		return handler(srvStream, ss)
 	}
 }

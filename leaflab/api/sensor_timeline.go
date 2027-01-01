@@ -178,6 +178,10 @@ func (s *LeafLabAPIServer) GetBoardSensorTimeline(ctx context.Context, req *pb.G
 	if err != nil {
 		return nil, err
 	}
+	supportReq, supportActive, err := s.resolveSupportRead(ctx, readerID)
+	if err != nil {
+		return nil, err
+	}
 	hidden, err := s.repo.HiddenSensorIDs(ctx, readerID)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "list hidden sensors: %v", err)
@@ -268,6 +272,20 @@ func (s *LeafLabAPIServer) GetBoardSensorTimeline(ctx context.Context, req *pb.G
 			row.Periods = append(row.Periods, out)
 		}
 		resp.Sensors = append(resp.Sensors, row)
+	}
+	if supportActive {
+		views := make([]supportView, 0, 1+len(resp.Sensors))
+		bv := supportView{Kind: SupportViewBoard, ItemID: req.BoardId, Name: boardNameOrEmpty(identity.BoardName)}
+		if bv.Name == "" {
+			bv.Name = identity.DeviceID
+		}
+		views = append(views, bv)
+		for _, row := range resp.Sensors {
+			views = append(views, supportView{Kind: SupportViewSensor, ItemID: row.SensorId, Name: row.SensorName})
+		}
+		if err := s.recordSupportViews(ctx, supportReq, views...); err != nil {
+			return nil, err
+		}
 	}
 	return resp, nil
 }
