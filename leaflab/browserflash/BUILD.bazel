@@ -28,6 +28,7 @@ go_test(
         "flow_test.go",
         "guard_test.go",
         "provisioning_test.go",
+        "sticker_test.go",
     ],
     embedsrcs = glob(["testdata/*.bin"]),
     embed = [":browserflash"],
