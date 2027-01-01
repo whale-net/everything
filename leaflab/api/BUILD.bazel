@@ -19,6 +19,16 @@ genrule(
     tools = ["//firmware/network:prod_signing_keys_print"],
 )
 
+# Read by the access-scope guard test: no API surface filters for itself.
+filegroup(
+    name = "api_go_srcs",
+    srcs = glob(
+        ["*.go"],
+        exclude = ["*_test.go"],
+    ),
+    visibility = ["//leaflab/api:__pkg__"],
+)
+
 go_library(
     name = "api_lib",
     srcs = [
@@ -116,6 +126,7 @@ go_test(
     name = "api_test",
     srcs = [
         "access_inventory_test.go",
+        "access_sql_scope_test.go",
         "access_test.go",
         "apitoken_auth_test.go",
         "auth_test.go",
@@ -172,6 +183,8 @@ go_test(
         "whagent_auth_test.go",
     ],
     data = [
+        ":api_go_srcs",
+        "//leaflab/mcp:go_srcs",
         "//leaflab/ui:go_srcs",
         "//tools/firmware:sign_image",
     ],
@@ -293,6 +306,8 @@ go_test(
     srcs = [
         "access_inventory_test.go",
         "access_rule_integration_test.go",
+        "caller_matrix_integration_test.go",
+        "shared_access_edges_integration_test.go",
         "board_region_integration_test.go",
         "board_reads_owner_integration_test.go",
         "owner_seed_integration_test.go",
@@ -371,6 +386,7 @@ go_test(
         "//firmware/proto:configpb",
         "//leaflab/api/proto:leaflabapipb",
         "//leaflab/apitoken",
+        "//leaflab/callermatrix",
         "//leaflab/configcompose",
         "//leaflab/desiredstate",
         "//leaflab/enrolment",

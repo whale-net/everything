@@ -36,6 +36,7 @@ go_library(
         "//firmware/proto:firmwarepb",
         "//leaflab/api/proto:leaflabapipb",
         "//leaflab/apitoken",
+        "//leaflab/callermatrix",
         "//leaflab/boards",
         "//leaflab/muxplan",
         "//libs/go/auth",
@@ -58,6 +59,16 @@ go_library(
     ],
 )
 
+# Read by //leaflab/api's access-scope guard test.
+filegroup(
+    name = "go_srcs",
+    srcs = glob(
+        ["*.go"],
+        exclude = ["*_test.go"],
+    ),
+    visibility = ["//leaflab/api:__pkg__"],
+)
+
 go_binary(
     name = "leaflab-mcp",
     embed = [":mcp_lib"],
@@ -69,6 +80,7 @@ go_test(
     size = "small",
     srcs = [
         "access_inventory_test.go",
+        "caller_matrix_test.go",
         "auth_test.go",
         "change_access_test.go",
         "consent_required_test.go",
