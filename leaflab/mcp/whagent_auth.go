@@ -52,6 +52,7 @@ var claimToolAllowlist = map[string]bool{
 	"get_wiring":                true,
 	"troubleshoot_board":        true,
 	"diagnose_board":            true,
+	"plan_mux_wiring":           true,
 }
 
 // claimSecretTools are tools that accept or return a password, credential or

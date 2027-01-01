@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	leaflabapipb "github.com/whale-net/everything/leaflab/api/proto"
 	"github.com/whale-net/everything/leaflab/boards"
 )
 
@@ -119,7 +120,8 @@ func TestHelpTools_SectionFilterAndWiringAnswers(t *testing.T) {
 			assert.NotContains(t, strings.ToLower(text), "gpio", "no-wiring section must not assign pins")
 		}
 		assert.NotEmpty(t, out.MuxPlanningAnswer)
-		assert.Contains(t, strings.ToLower(out.MuxPlanningAnswer), "not yet offered")
+		assert.Contains(t, strings.ToLower(out.MuxPlanningAnswer), "plan_mux_wiring")
+		assert.Contains(t, strings.ToLower(out.MuxPlanningAnswer), "cannot yet plan one")
 		assert.NotContains(t, strings.ToLower(out.MuxPlanningAnswer), "layout:")
 		assert.NotContains(t, strings.ToLower(out.MuxPlanningAnswer), "channel")
 
@@ -333,6 +335,82 @@ func TestHelpTools_ReturnedContentMentionsNoRepoBuildDevToolOrDatabase(t *testin
 	}
 }
 
+// TestMuxPlanTool_ReturnedContentMentionsNoRepoBuildDevToolOrDatabase sweeps
+// the plan_mux_wiring description, outputs and errors.
+func TestMuxPlanTool_ReturnedContentMentionsNoRepoBuildDevToolOrDatabase(t *testing.T) {
+	banned := regexp.MustCompile(`(?i)(` +
+		`[a-z0-9_./-]+\.(go|yaml|yml|md|ts|tsx|json|bazel|py|sql|proto|sh)\b` +
+		`|//|github\.com|/home/|readme|makefile|repository|\brepo\b` +
+		`|\b(bazel|go build|go test|npm|pnpm|cargo|docker|kubectl|esptool|idf\.py|arduino|platformio|curl|wget|git|bash|shell|terminal|command[- ]line|ssh|vscode|vs code|serial monitor|psql|postgres|database|sql|sudo|script|cli|python|node)\b` +
+		`)`)
+	var all []string
+	collect := func(res *mcp.CallToolResult) {
+		if res == nil {
+			return
+		}
+		for _, c := range res.Content {
+			if tc, ok := c.(*mcp.TextContent); ok {
+				all = append(all, tc.Text)
+			}
+		}
+		if res.StructuredContent != nil {
+			raw, err := json.Marshal(res.StructuredContent)
+			require.NoError(t, err)
+			all = append(all, string(raw))
+		}
+	}
+
+	addr := uint32(68)
+	conn := &toolRPCConn{resp: &leaflabapipb.GetBoardDetailResponse{
+		BoardId: 3,
+		Sensors: []*leaflabapipb.SensorDetail{{SensorId: 4, SensorName: "air", I2CAddress: &addr}},
+	}}
+	session := newToolRPCSession(t, conn, false)
+	listed, err := session.ListTools(context.Background(), &mcp.ListToolsParams{})
+	require.NoError(t, err)
+	found := false
+	for _, tool := range listed.Tools {
+		if tool.Name == "plan_mux_wiring" {
+			found = true
+			all = append(all, tool.Description)
+		}
+	}
+	require.True(t, found, "plan_mux_wiring must be registered")
+	for _, args := range []string{
+		`{"board_id":3,"board_type":"elegoo_esp32","parts":["SHT31-D","BH1750"]}`,
+		`{"board_id":3,"board_type":"elegoo_esp32","parts":["Unknown Sensor"]}`,
+		`{"board_id":3,"board_type":"unsupported_board","parts":["SHT31-D"]}`,
+		`{}`,
+		`{"board_id":3,"board_type":"elegoo_esp32","parts":[]}`,
+	} {
+		res, _ := toolRPCCallTool(t, session, "plan_mux_wiring", args)
+		collect(res)
+	}
+
+	// A full board that cannot take more sensors returns a cannot-fit error.
+	full := &leaflabapipb.GetBoardDetailResponse{BoardId: 3}
+	for i := 0; i < 16; i++ {
+		a := uint32(0x10 + i)
+		full.Sensors = append(full.Sensors, &leaflabapipb.SensorDetail{
+			SensorId: int64(100 + i), SensorName: "s", I2CAddress: &a,
+		})
+	}
+	fullSession := newToolRPCSession(t, &toolRPCConn{resp: full}, false)
+	res, _ := toolRPCCallTool(t, fullSession, "plan_mux_wiring",
+		`{"board_id":3,"board_type":"elegoo_esp32","parts":["SHT31-D"]}`)
+	require.True(t, res.IsError)
+	collect(res)
+	res, _ = toolRPCCallTool(t, fullSession, "plan_mux_wiring", `{"board_id":3,"board_type":"elegoo_esp32"}`)
+	collect(res)
+
+	require.NotEmpty(t, all)
+	for _, text := range all {
+		if m := banned.FindString(text); m != "" {
+			t.Errorf("mux plan tool content mentions developer-only reference %q: %q", m, text)
+		}
+	}
+}
+
 func TestHelpTools_AddingDescriptionFileListsItWithoutToolCodeChange(t *testing.T) {
 	catalog, err := boards.Load(fstest.MapFS{
 		"elegoo_esp32.yaml": &fstest.MapFile{Data: []byte("type: elegoo_esp32\nname: Elegoo ESP32\n")},
@@ -393,13 +471,15 @@ func TestHelpTools_GetWiringServesAliasFactsAndExplicitFallbacks(t *testing.T) {
 	assert.Contains(t, strings.ToLower(unknownText), "no wiring")
 	assert.NotContains(t, strings.ToLower(unknownText), "gpio", "no-wiring answer must not assign pins")
 
-	// A multiplexer layout request is answered as not yet offered with no layout proposed.
+	// A multiplexer layout request points at plan_mux_wiring and keeps the
+	// refusal when that tool is unavailable, with no layout proposed.
 	muxRes, muxText := helpToolsCall(t, session, "get_wiring", `{"board_type":"elegoo_esp32","part":"TCA9548A layout for SHT31-D and BH1750"}`)
 	require.False(t, muxRes.IsError, muxText)
 	mux := helpToolsDecode[GetWiringOutput](t, muxRes)
 	assert.Nil(t, mux.Wiring)
 	assert.Equal(t, boards.MuxPlanningAnswer, mux.MuxPlanningAnswer)
-	assert.Contains(t, strings.ToLower(muxText), "not yet offered")
+	assert.Contains(t, strings.ToLower(muxText), "plan_mux_wiring")
+	assert.Contains(t, strings.ToLower(muxText), "cannot yet plan one")
 	assert.NotContains(t, strings.ToLower(muxText), "channel", "must not propose channels")
 
 	for _, args := range []string{

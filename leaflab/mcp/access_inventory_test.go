@@ -63,6 +63,7 @@ var toolAccessRules = map[string]toolAccessRule{
 	"get_sensor_wiring_history": {kind: accessInventoryRead, target: "unchanged, own boards, history window"},
 	"get_enrolment_code_status": {kind: accessInventoryRead, target: "issuer, board only while owned"},
 	"diagnose_board":            {kind: accessInventoryRead, target: "unchanged, own boards, history window"},
+	"plan_mux_wiring":           {kind: accessInventoryRead, target: "unchanged, own boards, history window"},
 	"list_chip_types":           {kind: accessInventoryShared, target: "unchanged, shared catalog"},
 	"list_board_types":          {kind: accessInventoryLocal, target: "built-in board knowledge, no user data"},
 	"get_board_description":     {kind: accessInventoryLocal, target: "built-in board knowledge, no user data"},
@@ -135,6 +136,7 @@ func accessInventoryFixtures() map[string]accessInventoryFixture {
 		fixtures[tc.tool] = accessInventoryFixture{args: tc.args}
 	}
 	fixtures["diagnose_board"] = accessInventoryFixture{args: `{"board_id":3}`}
+	fixtures["plan_mux_wiring"] = accessInventoryFixture{args: `{"board_id":3,"board_type":"elegoo_esp32","parts":["SHT31-D"]}`}
 	fixtures["list_board_types"] = accessInventoryFixture{args: `{}`}
 	fixtures["get_board_description"] = accessInventoryFixture{args: `{"board_type":"elegoo_esp32"}`}
 	fixtures["get_wiring"] = accessInventoryFixture{args: `{"board_type":"elegoo_esp32","part":"SHT31-D"}`}

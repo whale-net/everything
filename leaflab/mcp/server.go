@@ -102,6 +102,7 @@ func NewMCPHandlerWithOptions(cfg Config, client LeafLabMCPClient, verifier Toke
 	registerConfigTools(srv, client)
 	registerDiagnoseTools(srv, client)
 	registerHelpTools(srv)
+	registerMuxPlanTools(srv, client)
 
 	// Trace every tools/call (including unknown/refused tool calls) with
 	// tool name, caller identity, and outcome. The claim tool gate runs inside
