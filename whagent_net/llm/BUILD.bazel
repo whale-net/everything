@@ -9,6 +9,7 @@ go_library(
         "pricing.go",
         "response_contract.go",
         "speech.go",
+        "speech_synthesis.go",
     ],
     importpath = "github.com/whale-net/everything/whagent_net/llm",
     visibility = ["//visibility:public"],
