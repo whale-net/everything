@@ -53,9 +53,9 @@ templ Regions(data components.LayoutData, view []*leaflabapipb.RegionTreeNode, r
 		<h1 class="text-2xl font-bold mb-4">Regions</h1>
 		if rootID != 0 {
 			<div class="flex flex-wrap items-center justify-between gap-2 mb-2">
-				<a href="/regions" class="link link-hover text-sm inline-block">← All regions</a>
+				<a href={ templ.URL(data.SupportPrefix + "/regions") } class="link link-hover text-sm inline-block">← All regions</a>
 				if loadErr == nil {
-					<a href={ templ.URL(fmt.Sprintf("/regions/%d/dashboard", rootID)) } class="btn btn-primary btn-sm">Dashboard</a>
+					<a href={ templ.URL(fmt.Sprintf("%s/regions/%d/dashboard", data.SupportPrefix, rootID)) } class="btn btn-primary btn-sm">Dashboard</a>
 				}
 			</div>
 		}
@@ -78,19 +78,21 @@ templ Regions(data components.LayoutData, view []*leaflabapipb.RegionTreeNode, r
 				</div>
 			</div>
 		} else {
-			@htmxui.Card(nil, regionTree(view, rootID, all), nil, nil)
+			@htmxui.Card(nil, regionTree(view, rootID, all, data.SupportPrefix), nil, nil)
 		}
-		@createRegionForm(all, rootID)
+		if data.SupportPrefix == "" {
+			@createRegionForm(all, rootID)
+		}
 	}
 }
 
 // regionTree renders the forest as nested unordered lists -- one
 // regionNode per top-level node, children nested underneath, in the order
 // the API returned (alphabetical, FR6).
-templ regionTree(nodes []*leaflabapipb.RegionTreeNode, rootID int64, all []*leaflabapipb.RegionTreeNode) {
+templ regionTree(nodes []*leaflabapipb.RegionTreeNode, rootID int64, all []*leaflabapipb.RegionTreeNode, prefix string) {
 	<ul class="menu bg-base-100 rounded-box w-full">
 		for _, node := range nodes {
-			@regionNode(node, rootID, all)
+			@regionNode(node, rootID, all, prefix)
 		}
 	</ul>
 }
@@ -102,23 +104,25 @@ templ regionTree(nodes []*leaflabapipb.RegionTreeNode, rootID int64, all []*leaf
 // rename/re-parent controls (FR2, FR3) tucked into <details> disclosures so
 // a large tree stays scannable. Children recurse with no depth limit (FR3:
 // nesting is unbounded).
-templ regionNode(node *leaflabapipb.RegionTreeNode, rootID int64, all []*leaflabapipb.RegionTreeNode) {
+templ regionNode(node *leaflabapipb.RegionTreeNode, rootID int64, all []*leaflabapipb.RegionTreeNode, prefix string) {
 	<li>
 		<div class="flex w-full flex-wrap items-center gap-2">
-			<a href={ templ.URL(fmt.Sprintf("/regions/%d", node.GetRegionId())) } class="font-medium link link-hover">
+			<a href={ templ.URL(fmt.Sprintf("%s/regions/%d", prefix, node.GetRegionId())) } class="font-medium link link-hover">
 				{ node.GetName() }
 			</a>
 			<span class="text-xs text-base-content/60">{ fmt.Sprintf("%d here", node.GetSensorCount()) }</span>
 			<span class="text-xs text-base-content/60">{ fmt.Sprintf("%d here or below", node.GetInclusiveSensorCount()) }</span>
-			<div class="ml-auto flex items-center gap-1">
-				@regionRenameDetails(node, rootID)
-				@regionReparentDetails(node, all, rootID)
-			</div>
+			if prefix == "" {
+				<div class="ml-auto flex items-center gap-1">
+					@regionRenameDetails(node, rootID)
+					@regionReparentDetails(node, all, rootID)
+				</div>
+			}
 		</div>
 		if len(node.GetChildren()) > 0 {
 			<ul>
 				for _, child := range node.GetChildren() {
-					@regionNode(child, rootID, all)
+					@regionNode(child, rootID, all, prefix)
 				}
 			</ul>
 		}

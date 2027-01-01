@@ -550,12 +550,12 @@ func (app *App) handleSensorHistory(w http.ResponseWriter, r *http.Request) {
 		overlays = app.loadOverlayPicker(r.Context(), sensorID, mainResp, from, to, overlaySensorIDs, overlayRegionIDs, allRegions)
 	}
 
-	layoutData := components.LayoutData{
+	layoutData := app.supportLayout(r.Context(), components.LayoutData{
 		Title:         "Sensor History",
 		User:          user,
 		SetupHelp:     app.setupHelpOffered(),
 		SupportNotice: app.supportNotice(r.Context()),
-	}
+	})
 
 	if renderErr := RenderTempl(w, r, "Sensor History", pages.SensorHistory(layoutData, boardID, deviceID, sensorID, sensorName, chartData, overlays, query, err)); renderErr != nil {
 		app.log().Error("failed to render sensor history page", "sensor_id", sensorID, "err", renderErr)

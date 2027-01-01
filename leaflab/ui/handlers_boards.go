@@ -39,12 +39,12 @@ func (app *App) handleBoards(w http.ResponseWriter, r *http.Request) {
 		app.log().Warn("ListBoardsWithState failed", "err", err)
 	}
 
-	layoutData := components.LayoutData{
+	layoutData := app.supportLayout(r.Context(), components.LayoutData{
 		Title:         "Boards",
 		User:          user,
 		SetupHelp:     app.setupHelpOffered(),
 		SupportNotice: app.supportNotice(r.Context()),
-	}
+	})
 
 	// resp.GetBoards() on a nil resp (the err != nil, non-Unauthenticated
 	// path above) is safe: generated proto getters nil-check their
@@ -102,7 +102,7 @@ func (app *App) handleBoardDetail(w http.ResponseWriter, r *http.Request) {
 		page.SetupHelpControl = app.boardOffersSetupHelpLink(r.Context(), user, page.Detail)
 	}
 
-	layoutData := components.LayoutData{Title: "Board Detail", User: user, SetupHelp: app.setupHelpOffered(), SupportNotice: app.supportNotice(r.Context())}
+	layoutData := app.supportLayout(r.Context(), components.LayoutData{Title: "Board Detail", User: user, SetupHelp: app.setupHelpOffered(), SupportNotice: app.supportNotice(r.Context())})
 	if renderErr := RenderTempl(w, r, "Board Detail", pages.BoardDetail(layoutData, page)); renderErr != nil {
 		app.log().Error("failed to render board detail page", "board_id", boardID, "err", renderErr)
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
@@ -128,6 +128,10 @@ func (app *App) boardOffersSetupHelpLink(ctx context.Context, info *htmxauth.Use
 func (app *App) loadBoardPage(w http.ResponseWriter, r *http.Request, boardID int64, tab pages.BoardTab) (pages.BoardPageData, bool) {
 	ctx := r.Context()
 	page := pages.BoardPageData{Tab: tab, ShowAll: showAllSensors(r), HeartbeatMs: int(liveHeartbeat.Milliseconds())}
+	if sv := supportViewFromContext(ctx); sv != nil {
+		page.SupportPrefix = sv.Prefix
+		page.SupportView = true
+	}
 
 	resp, err := app.api.GetBoardDetail(ctx, boardID)
 	if err != nil {
@@ -144,6 +148,7 @@ func (app *App) loadBoardPage(w http.ResponseWriter, r *http.Request, boardID in
 	}
 	page.Detail = resp
 	owned := resp.GetOwnedByCaller()
+	support := supportViewFromContext(ctx) != nil
 	if resp.GetAccessLevel() == "view" {
 		// Shared recipients only get the overview: edit, history and sensor
 		// changes are owner-only and the API refuses them too.
@@ -159,7 +164,7 @@ func (app *App) loadBoardPage(w http.ResponseWriter, r *http.Request, boardID in
 	}
 
 	var wg sync.WaitGroup
-	if owned {
+	if owned || support {
 		wg.Go(func() {
 			fw, err := app.api.GetBoardFirmwareStatus(ctx, boardID)
 			if err != nil {

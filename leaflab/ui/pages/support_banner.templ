@@ -1,0 +1,33 @@
+package pages
+
+import (
+	"fmt"
+)
+
+// SupportBannerData carries what every support-view page's banner shows:
+// whose content it is, when the access ends, and the control to end it.
+type SupportBannerData struct {
+	AccessID     int64
+	TargetName   string
+	EndsAt       string
+}
+
+// SupportBanner renders the support-view banner shown above every page viewed
+// under an active support access. It is view-only and recorded by construction.
+templ SupportBanner(d SupportBannerData) {
+	<div role="status" class="alert alert-warning mb-4 items-start">
+		<div class="space-y-1">
+			<p>
+				<span class="font-semibold">Support view:</span>
+				viewing <strong>{ d.TargetName }</strong>'s content.
+				View-only — nothing can be changed here. This view is recorded for them.
+			</p>
+			if d.EndsAt != "" {
+				<p class="text-sm">This support access ends { d.EndsAt }.</p>
+			}
+			<form method="post" action={ templ.SafeURL(fmt.Sprintf("/admin/support/%d/end", d.AccessID)) }>
+				<button type="submit" class="btn btn-warning btn-sm">End support access</button>
+			</form>
+		</div>
+	</div>
+}

@@ -119,6 +119,16 @@ func (f *fakeSessionServiceClient) GetUsageReport(context.Context, *pb.GetUsageR
 	panic("fakeSessionServiceClient: GetUsageReport called -- no whagent-net mcp tool forwards to this RPC")
 }
 
+// TranscribeSpeech has no matching tool.
+func (f *fakeSessionServiceClient) TranscribeSpeech(context.Context, *pb.TranscribeSpeechRequest, ...grpc.CallOption) (*pb.TranscribeSpeechResponse, error) {
+	panic("fakeSessionServiceClient: TranscribeSpeech called -- no whagent-net mcp tool forwards to this RPC")
+}
+
+// GetSpeechReport has no matching tool.
+func (f *fakeSessionServiceClient) GetSpeechReport(context.Context, *pb.GetSpeechReportRequest, ...grpc.CallOption) (*pb.GetSpeechReportResponse, error) {
+	panic("fakeSessionServiceClient: GetSpeechReport called -- no whagent-net mcp tool forwards to this RPC")
+}
+
 // StreamEvents (issue #2239) has no matching tool -- like ListSessions
 // above, any test that reaches this is exercising a code path this
 // package must never have.

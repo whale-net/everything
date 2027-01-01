@@ -1740,3 +1740,175 @@ func TestExportHTTPS_NotebookSharedContentOptIn(t *testing.T) {
 		t.Fatalf("expected aborted HTTPS body read error when share ended mid-stream, got clean EOF")
 	}
 }
+
+// TestExportHTTPS_CallerMatrix drives both export formats through the caller
+// matrix as the owner, an active friend, a former grantee and an unrelated
+// user: own-only default with the left-out header, owner naming on shared
+// rows, named-item opt-in and nonexistent items once access has ended.
+func TestExportHTTPS_CallerMatrix(t *testing.T) {
+	env := newExportE2EEnvWith(t, scopedExportExchanger{})
+	env.backend.sensorOwner = map[int64]string{1: "alice-sub", 2: "bob-sub"}
+	sharedRow := env.rows[0]
+	sharedRow.sensorID = 2
+	sharedRow.sensorName = "Bob Temp"
+	sharedRow.boardID = 20
+	sharedRow.boardName = "bob-board"
+	sharedRow.locationPath = "Bob's Shed"
+	sharedRow.ownerDisplayName = "Bob Owner"
+	env.rows = append(env.rows, sharedRow)
+	env.backend.rows = append(env.backend.rows, sharedRow)
+	grant := e2eSharedBoard{ownerDisplayName: "Bob Owner", active: true}
+	env.backend.sharedBoards = map[string]map[int64]e2eSharedBoard{
+		"carol-sub": {20: grant},
+		// dave is the former grantee: inactive grant row.
+		"dave-sub": {20: {ownerDisplayName: "Bob Owner", active: false}},
+	}
+
+	ctx := context.Background()
+	tokens := map[string]string{}
+	for _, sub := range []string{"alice-sub", "carol-sub", "dave-sub", "erin-sub"} {
+		raw, _, err := env.store.MintNamed(ctx, sub, sub+"-nb")
+		if err != nil {
+			t.Fatalf("MintNamed %s: %v", sub, err)
+		}
+		tokens[sub] = raw
+	}
+	exportFor := func(format string, params map[string][]string) string {
+		q := url.Values{
+			"format": {format},
+			"from":   {"2026-12-29T09:00:00Z"},
+			"to":     {"2026-12-29T11:00:00Z"},
+		}
+		for k, v := range params {
+			q[k] = v
+		}
+		return env.tlsSrv.URL + "/api/v1/export?" + q.Encode()
+	}
+	readRows := func(t *testing.T, resp *http.Response) [][]string {
+		t.Helper()
+		body, err := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if err != nil {
+			t.Fatalf("read body: %v", err)
+		}
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("status = %d, want 200; body=%q", resp.StatusCode, string(body))
+		}
+		rows, err := csv.NewReader(bytes.NewReader(body)).ReadAll()
+		if err != nil {
+			t.Fatalf("parse CSV: %v", err)
+		}
+		return rows
+	}
+
+	for _, format := range []string{"csv", "parquet"} {
+		t.Run(format, func(t *testing.T) {
+			// Owner: own rows only, no shared notice because no grant exists.
+			ownResp := env.doExport(t, exportFor(format, map[string][]string{"sensor_type": {"temperature"}}), tokens["alice-sub"])
+			if ownResp.StatusCode != http.StatusOK {
+				body, _ := io.ReadAll(ownResp.Body)
+				t.Fatalf("owner status = %d, want 200; body=%q", ownResp.StatusCode, string(body))
+			}
+			if got := ownResp.Header.Get("X-Export-Shared-Left-Out"); got != "" {
+				t.Fatalf("owner without a grant notice = %q, want absent", got)
+			}
+			if format == "csv" {
+				rows := readRows(t, ownResp)
+				if len(rows) != 3 {
+					t.Fatalf("owner rows = %d, want header + 2 own rows", len(rows)-1)
+				}
+				for _, rec := range rows[1:] {
+					if rec[6] != "10" || rec[10] != "Alice Owner" {
+						t.Fatalf("owner row = %v, want own board 10 owned by Alice Owner", rec)
+					}
+				}
+			} else {
+				_, _ = io.ReadAll(ownResp.Body)
+				_ = ownResp.Body.Close()
+			}
+
+			// Friend: own-only default leaves the shared row out and says so.
+			defResp := env.doExport(t, exportFor(format, map[string][]string{"sensor_type": {"temperature"}}), tokens["carol-sub"])
+			if defResp.StatusCode != http.StatusOK {
+				body, _ := io.ReadAll(defResp.Body)
+				t.Fatalf("friend default status = %d, want 200; body=%q", defResp.StatusCode, string(body))
+			}
+			if got := defResp.Header.Get("X-Export-Shared-Left-Out"); got != "true" {
+				t.Fatalf("friend default notice = %q, want true", got)
+			}
+			if format == "csv" {
+				rows := readRows(t, defResp)
+				if len(rows) != 1 {
+					t.Fatalf("friend default rows = %d, want header only", len(rows)-1)
+				}
+			} else {
+				_, _ = io.ReadAll(defResp.Body)
+				_ = defResp.Body.Close()
+			}
+
+			// Friend opt-in: shared row joins and names its owner without location.
+			optResp := env.doExport(t, exportFor(format, map[string][]string{
+				"sensor_type": {"temperature"}, "include-shared": {"true"},
+			}), tokens["carol-sub"])
+			if optResp.StatusCode != http.StatusOK {
+				body, _ := io.ReadAll(optResp.Body)
+				t.Fatalf("friend opt-in status = %d, want 200; body=%q", optResp.StatusCode, string(body))
+			}
+			if got := optResp.Header.Get("X-Export-Shared-Left-Out"); got != "" {
+				t.Fatalf("friend opt-in notice = %q, want absent", got)
+			}
+			if format == "csv" {
+				rows := readRows(t, optResp)
+				if len(rows) != 2 {
+					t.Fatalf("friend opt-in rows = %d, want header + shared row", len(rows)-1)
+				}
+				rec := rows[1]
+				if rec[6] != "20" || rec[10] != "Bob Owner" || rec[8] != "" {
+					t.Fatalf("friend shared row = %v, want board 20, owner Bob Owner, empty location", rec)
+				}
+			} else {
+				_, _ = io.ReadAll(optResp.Body)
+				_ = optResp.Body.Close()
+			}
+
+			// Friend naming the shared board brings it in without include-shared.
+			namedResp := env.doExport(t, exportFor(format, map[string][]string{"board_id": {"20"}}), tokens["carol-sub"])
+			if namedResp.StatusCode != http.StatusOK {
+				body, _ := io.ReadAll(namedResp.Body)
+				t.Fatalf("friend named status = %d, want 200; body=%q", namedResp.StatusCode, string(body))
+			}
+			_, _ = io.ReadAll(namedResp.Body)
+			_ = namedResp.Body.Close()
+
+			// Former grantee and unrelated user get no shared row and no stale notice.
+			for _, sub := range []string{"dave-sub", "erin-sub"} {
+				resp := env.doExport(t, exportFor(format, map[string][]string{"sensor_type": {"temperature"}}), tokens[sub])
+				if resp.StatusCode != http.StatusOK {
+					body, _ := io.ReadAll(resp.Body)
+					t.Fatalf("%s default status = %d, want 200; body=%q", sub, resp.StatusCode, string(body))
+				}
+				if got := resp.Header.Get("X-Export-Shared-Left-Out"); got != "" {
+					t.Fatalf("%s default notice = %q, want absent", sub, got)
+				}
+				if format == "csv" {
+					rows := readRows(t, resp)
+					if len(rows) != 1 {
+						t.Fatalf("%s default rows = %d, want header only", sub, len(rows)-1)
+					}
+				} else {
+					_, _ = io.ReadAll(resp.Body)
+					_ = resp.Body.Close()
+				}
+				named := env.doExport(t, exportFor(format, map[string][]string{"board_id": {"20"}}), tokens[sub])
+				body, _ := io.ReadAll(named.Body)
+				_ = named.Body.Close()
+				if named.StatusCode != http.StatusNotFound {
+					t.Fatalf("%s named shared board status = %d, want 404; body=%q", sub, named.StatusCode, string(body))
+				}
+				if strings.Contains(string(body), "recorded_at") || strings.Contains(string(body), "Bob Owner") {
+					t.Fatalf("%s 404 carried data: %q", sub, string(body))
+				}
+			}
+		})
+	}
+}

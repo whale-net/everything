@@ -45,6 +45,7 @@ go_test(
         "drop_version_integration_test.go",
         "session_artifacts_integration_test.go",
         "session_expired_integration_test.go",
+        "speech_usage_integration_test.go",
         "web_search_integration_test.go",
         "mcpauth_cutover_integration_test.go",
         "schema_integration_test.go",

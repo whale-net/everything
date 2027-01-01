@@ -546,6 +546,22 @@ func (app *App) setupRoutes(mux routeRegistrar) {
 	mux.HandleFunc("GET /admin/support", app.auth.RequireAuthFunc(app.withAccessToken(app.handleSupportAccessPage)))
 	mux.HandleFunc("POST /admin/support", app.auth.RequireAuthFunc(app.withAccessToken(app.handleSupportAccessStart)))
 	mux.HandleFunc("POST /admin/support/{id}/end", app.auth.RequireAuthFunc(app.withAccessToken(app.handleSupportAccessEnd)))
+	// Support views (M16-06): view-only pages of one user's content under
+	// /support/{access_id}. Only these handlers attach the support-access
+	// metadata; ordinary pages in the same session never do.
+	mux.HandleFunc("GET /support/{access_id}", app.auth.RequireAuthFunc(app.withAccessToken(app.handleSupportViewHome)))
+	mux.HandleFunc("GET /support/{access_id}/boards", app.auth.RequireAuthFunc(app.withAccessToken(app.handleSupportViewBoards)))
+	mux.HandleFunc("GET /support/{access_id}/boards/{board_id}", app.auth.RequireAuthFunc(app.withAccessToken(app.handleSupportViewBoardDetail)))
+	mux.HandleFunc("GET /support/{access_id}/boards/{board_id}/events", app.auth.RequireAuthFunc(app.handleSupportViewBoardEvents))
+	mux.HandleFunc("GET /support/{access_id}/boards/{board_id}/dashboard", app.auth.RequireAuthFunc(app.withAccessToken(app.handleSupportViewBoardDashboard)))
+	mux.HandleFunc("GET /support/{access_id}/boards/{board_id}/timeline", app.auth.RequireAuthFunc(app.withAccessToken(app.handleSupportViewSensorTimeline)))
+	mux.HandleFunc("GET /support/{access_id}/sensors/{sensor_id}/history", app.auth.RequireAuthFunc(app.withAccessToken(app.handleSupportViewSensorHistory)))
+	mux.HandleFunc("GET /support/{access_id}/sensors/{sensor_id}/history/data", app.auth.RequireAuthFunc(app.withAccessToken(app.handleSupportViewSensorHistoryData)))
+	mux.HandleFunc("GET /support/{access_id}/regions", app.auth.RequireAuthFunc(app.withAccessToken(app.handleSupportViewRegions)))
+	mux.HandleFunc("GET /support/{access_id}/regions/{region_id}", app.auth.RequireAuthFunc(app.withAccessToken(app.handleSupportViewRegionDetail)))
+	mux.HandleFunc("GET /support/{access_id}/regions/{region_id}/dashboard", app.auth.RequireAuthFunc(app.withAccessToken(app.handleSupportViewRegionDashboard)))
+	mux.HandleFunc("GET /support/{access_id}/dashboards/types", app.auth.RequireAuthFunc(app.withAccessToken(app.handleSupportViewSensorTypePicker)))
+	mux.HandleFunc("GET /support/{access_id}/dashboards/types/{sensor_type}", app.auth.RequireAuthFunc(app.withAccessToken(app.handleSupportViewSensorTypeDashboard)))
 	// handleRegions/handleRegionDetail (#2317: FR6) -- the regions screen:
 	// the whole forest at "/regions", one region's subtree at
 	// "/regions/{region_id}" (drill-down). Both renders are exactly what

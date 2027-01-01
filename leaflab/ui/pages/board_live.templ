@@ -18,10 +18,10 @@ func BoardEventsTopic(boardID int64) string {
 // holds no form, so a swap cannot discard what the viewer has entered.
 templ boardLiveRegion(page BoardPageData) {
 	{{ id := page.Detail.GetBoardId() }}
-	{{ events := fmt.Sprintf("/boards/%d/events?tab=%s", id, page.Tab) }}
-	{{ reload := boardTabHref(id, page.Tab) }}
+	{{ events := fmt.Sprintf("%s/boards/%d/events?tab=%s", page.SupportPrefix, id, page.Tab) }}
+	{{ reload := templ.URL(page.SupportPrefix + string(boardTabHref(id, page.Tab))) }}
 	if page.Tab == TabOverview && page.ShowAll {
-		{{ events, reload = events+"&sensors=all", overviewHref(id, true) }}
+		{{ events, reload = events+"&sensors=all", templ.URL(page.SupportPrefix+string(overviewHref(id, true))) }}
 	}
 	<div hx-sse:connect={ events }>
 		@liveindicator.LiveIndicator(liveindicator.Options{

@@ -41,49 +41,76 @@ const (
 	accessInventoryWrite
 )
 
+// toolSharedRule declares how one agent tool treats content another owner has
+// shared with the caller. Every tool must name one so a tool cannot be added
+// with no declared shared-content rule.
+type toolSharedRule string
+
+const (
+	// toolSharedOptInRead: own-only by default with a left-out notice;
+	// include_shared adds view-limited shared content naming its owner.
+	toolSharedOptInRead toolSharedRule = "own-only default with left-out notice; include_shared adds view-limited shared content naming its owner"
+	// toolSharedNamedRead: naming a shared board gives a view-limited answer
+	// with the owner's name; a former grantee or unrelated caller gets NotFound.
+	toolSharedNamedRead toolSharedRule = "named shared board is view-limited with owner name; former grantee and unrelated get NotFound"
+	// toolSharedShares: the caller's own share records in both directions.
+	toolSharedShares toolSharedRule = "caller's own share records in both directions; active friend sees shares with them"
+	// toolSharedOwnerOnly: shared content gives no access to another owner's item.
+	toolSharedOwnerOnly toolSharedRule = "shared content gives no access; friend, former grantee or unrelated caller gets NotFound or a refusal"
+	// toolSharedOwnerWrite: a shared item cannot be changed; writes are refused.
+	toolSharedOwnerWrite toolSharedRule = "changes reach only owned items; a shared item is refused and nothing changes"
+	// toolSharedCallerOwn: the caller's own account data only; shared grants add nothing.
+	toolSharedCallerOwn toolSharedRule = "caller's own locations only; shared grants add nothing"
+	// toolSharedPublic: the shared catalog every caller sees alike.
+	toolSharedPublic toolSharedRule = "shared catalog every caller sees alike"
+	// toolSharedLocal: built-in knowledge with no user data and no API call.
+	toolSharedLocal toolSharedRule = "built-in knowledge only; no user data and no API call"
+)
+
 // toolAccessRule is the declared access rule for one agent tool. target is the
 // NFR 54209eca (reads) or 7b8eb3b6 (writes) target, OWN meaning the caller's own items.
 type toolAccessRule struct {
 	kind   accessInventoryKind
 	target string
+	shared toolSharedRule
 }
 
 // toolAccessRules is the access inventory for agent tools. Every registered
 // tool needs a rule and every rule a tool (TestAccessInventory_EveryToolHasOneRule).
 var toolAccessRules = map[string]toolAccessRule{
-	"find_locations":  {kind: accessInventoryRead, target: "OWN"},
-	"find_sensors":    {kind: accessInventoryRead, target: "own by default; include_shared adds view-only shared with owner names"},
-	"reading_summary": {kind: accessInventoryRead, target: "own by default; include_shared adds view-only shared with owner names and owners"},
-	"reading_series":  {kind: accessInventoryRead, target: "own by default; include_shared adds view-only shared with owner names and owners"},
+	"find_locations":  {kind: accessInventoryRead, target: "OWN", shared: toolSharedCallerOwn},
+	"find_sensors":    {kind: accessInventoryRead, target: "own by default; include_shared adds view-only shared with owner names", shared: toolSharedOptInRead},
+	"reading_summary": {kind: accessInventoryRead, target: "own by default; include_shared adds view-only shared with owner names and owners", shared: toolSharedOptInRead},
+	"reading_series":  {kind: accessInventoryRead, target: "own by default; include_shared adds view-only shared with owner names and owners", shared: toolSharedOptInRead},
 
-	"list_boards":               {kind: accessInventoryRead, target: "own by default; include_shared adds view-only shared with owner names"},
-	"list_shares":               {kind: accessInventoryRead, target: "own board shares, both directions"},
-	"get_board":                 {kind: accessInventoryRead, target: "unchanged, own boards, history window"},
-	"list_sensor_changes":       {kind: accessInventoryRead, target: "unchanged, own boards, history window"},
-	"get_sensor_change":         {kind: accessInventoryRead, target: "unchanged, own boards, history window"},
-	"get_sensor_wiring_history": {kind: accessInventoryRead, target: "unchanged, own boards, history window"},
-	"get_enrolment_code_status": {kind: accessInventoryRead, target: "issuer, board only while owned"},
-	"diagnose_board":            {kind: accessInventoryRead, target: "unchanged, own boards, history window"},
-	"plan_mux_wiring":           {kind: accessInventoryRead, target: "unchanged, own boards, history window"},
-	"list_chip_types":           {kind: accessInventoryShared, target: "unchanged, shared catalog"},
-	"list_board_types":          {kind: accessInventoryLocal, target: "built-in board knowledge, no user data"},
-	"get_board_description":     {kind: accessInventoryLocal, target: "built-in board knowledge, no user data"},
-	"get_wiring":                {kind: accessInventoryLocal, target: "built-in board knowledge, no user data"},
-	"troubleshoot_board":        {kind: accessInventoryLocal, target: "built-in board knowledge, no user data"},
+	"list_boards":               {kind: accessInventoryRead, target: "own by default; include_shared adds view-only shared with owner names", shared: toolSharedOptInRead},
+	"list_shares":               {kind: accessInventoryRead, target: "own board shares, both directions", shared: toolSharedShares},
+	"get_board":                 {kind: accessInventoryRead, target: "unchanged, own boards, history window", shared: toolSharedNamedRead},
+	"list_sensor_changes":       {kind: accessInventoryRead, target: "unchanged, own boards, history window", shared: toolSharedOwnerOnly},
+	"get_sensor_change":         {kind: accessInventoryRead, target: "unchanged, own boards, history window", shared: toolSharedOwnerOnly},
+	"get_sensor_wiring_history": {kind: accessInventoryRead, target: "unchanged, own boards, history window", shared: toolSharedOwnerOnly},
+	"get_enrolment_code_status": {kind: accessInventoryRead, target: "issuer, board only while owned", shared: toolSharedOwnerOnly},
+	"diagnose_board":            {kind: accessInventoryRead, target: "unchanged, own boards, history window", shared: toolSharedOwnerOnly},
+	"plan_mux_wiring":           {kind: accessInventoryRead, target: "unchanged, own boards, history window", shared: toolSharedNamedRead},
+	"list_chip_types":           {kind: accessInventoryShared, target: "unchanged, shared catalog", shared: toolSharedPublic},
+	"list_board_types":          {kind: accessInventoryLocal, target: "built-in board knowledge, no user data", shared: toolSharedLocal},
+	"get_board_description":     {kind: accessInventoryLocal, target: "built-in board knowledge, no user data", shared: toolSharedLocal},
+	"get_wiring":                {kind: accessInventoryLocal, target: "built-in board knowledge, no user data", shared: toolSharedLocal},
+	"troubleshoot_board":        {kind: accessInventoryLocal, target: "built-in board knowledge, no user data", shared: toolSharedLocal},
 
-	"push_device_config":    {kind: accessInventoryWrite, target: "board owner, incl. CRED"},
-	"add_sensor_chip":       {kind: accessInventoryWrite, target: "board owner, incl. CRED"},
-	"rewire_chip":           {kind: accessInventoryWrite, target: "board owner, incl. CRED"},
-	"rename_board":          {kind: accessInventoryWrite, target: "board owner, incl. CRED"},
-	"rename_sensor":         {kind: accessInventoryWrite, target: "board owner, incl. CRED"},
-	"retire_sensor":         {kind: accessInventoryWrite, target: "board owner, incl. CRED"},
-	"place_sensor":          {kind: accessInventoryWrite, target: "board owner, into own location only"},
-	"set_board_region":      {kind: accessInventoryWrite, target: "owner only, own location"},
-	"create_location":       {kind: accessInventoryWrite, target: "any user, under own location only"},
-	"rename_location":       {kind: accessInventoryWrite, target: "owner only, own location"},
-	"move_location":         {kind: accessInventoryWrite, target: "owner only, own parent"},
-	"create_enrolment_code": {kind: accessInventoryWrite, target: "any user, incl. CRED"},
-	"create_repair_code":    {kind: accessInventoryWrite, target: "board owner, incl. CRED"},
+	"push_device_config":    {kind: accessInventoryWrite, target: "board owner, incl. CRED", shared: toolSharedOwnerWrite},
+	"add_sensor_chip":       {kind: accessInventoryWrite, target: "board owner, incl. CRED", shared: toolSharedOwnerWrite},
+	"rewire_chip":           {kind: accessInventoryWrite, target: "board owner, incl. CRED", shared: toolSharedOwnerWrite},
+	"rename_board":          {kind: accessInventoryWrite, target: "board owner, incl. CRED", shared: toolSharedOwnerWrite},
+	"rename_sensor":         {kind: accessInventoryWrite, target: "board owner, incl. CRED", shared: toolSharedOwnerWrite},
+	"retire_sensor":         {kind: accessInventoryWrite, target: "board owner, incl. CRED", shared: toolSharedOwnerWrite},
+	"place_sensor":          {kind: accessInventoryWrite, target: "board owner, into own location only", shared: toolSharedOwnerWrite},
+	"set_board_region":      {kind: accessInventoryWrite, target: "owner only, own location", shared: toolSharedOwnerWrite},
+	"create_location":       {kind: accessInventoryWrite, target: "any user, under own location only", shared: toolSharedCallerOwn},
+	"rename_location":       {kind: accessInventoryWrite, target: "owner only, own location", shared: toolSharedOwnerWrite},
+	"move_location":         {kind: accessInventoryWrite, target: "owner only, own parent", shared: toolSharedOwnerWrite},
+	"create_enrolment_code": {kind: accessInventoryWrite, target: "any user, incl. CRED", shared: toolSharedCallerOwn},
+	"create_repair_code":    {kind: accessInventoryWrite, target: "board owner, incl. CRED", shared: toolSharedOwnerWrite},
 }
 
 // accessInventoryAliceIDs are the item ids in the owner fixtures; alice owns them all.
@@ -247,6 +274,11 @@ func TestAccessInventory_EveryToolHasOneRule(t *testing.T) {
 		}
 		_, isWrite := tool.Meta[writeRPCsMetaKey]
 		assert.Equal(t, rule.kind == accessInventoryWrite, isWrite, "tool %s: write flag disagrees with its rule", tool.Name)
+		assert.Contains(t, map[toolSharedRule]bool{
+			toolSharedOptInRead: true, toolSharedNamedRead: true, toolSharedShares: true,
+			toolSharedOwnerOnly: true, toolSharedOwnerWrite: true, toolSharedCallerOwn: true,
+			toolSharedPublic: true, toolSharedLocal: true,
+		}, rule.shared, "tool %s has no declared shared-content rule", tool.Name)
 		assert.NotContains(t, tool.Name, "release", "no agent tool may release a board")
 	}
 	for _, name := range slices.Sorted(maps.Keys(toolAccessRules)) {
