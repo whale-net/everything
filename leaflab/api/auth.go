@@ -299,7 +299,8 @@ func selectiveUnaryInterceptorWithClaims(auth grpc.UnaryServerInterceptor, token
 			if err != nil {
 				return nil, err
 			}
-			return requireClaimsAndAccess(handler, info.FullMethod, allowed)(claimCtx, req)
+			allowClaimWrite := claims != nil && claims.setupAgentChanges
+			return requireClaimsAndAccessWithClaimWrites(handler, info.FullMethod, allowed, allowClaimWrite)(claimCtx, req)
 		}
 		if publicMethods[info.FullMethod] {
 			return handler(ctx, req)
@@ -344,6 +345,10 @@ func selectiveStreamInterceptorWithClaims(auth grpc.StreamServerInterceptor, tok
 // and with codes.PermissionDenied when calling a write/unclassified method
 // from an OIDC client (azp) not in allowed.
 func requireClaimsAndAccess(handler grpc.UnaryHandler, fullMethod string, allowed map[string]bool) grpc.UnaryHandler {
+	return requireClaimsAndAccessWithClaimWrites(handler, fullMethod, allowed, false)
+}
+
+func requireClaimsAndAccessWithClaimWrites(handler grpc.UnaryHandler, fullMethod string, allowed map[string]bool, allowClaimWrite bool) grpc.UnaryHandler {
 	return func(ctx context.Context, req interface{}) (interface{}, error) {
 		claims, ok := grpcauth.ClaimsFromContext(ctx)
 		if !ok {
@@ -351,6 +356,9 @@ func requireClaimsAndAccess(handler grpc.UnaryHandler, fullMethod string, allowe
 		}
 		if isWriteMethod(fullMethod) {
 			if _, isClaim := claimCallerFromContext(ctx); isClaim {
+				if allowClaimWrite && claimSetupChangeMethods[fullMethod] {
+					return handler(ctx, req)
+				}
 				return nil, status.Error(codes.PermissionDenied, "the setup agent is read-only; use LeafLab's pages instead")
 			}
 			if !allowWriteClient(claims, allowed) {

@@ -229,6 +229,7 @@ func (a *whagentAuth) verifyClaimContext(ctx context.Context, raw, fullMethod st
 		return nil, status.Error(codes.Unauthenticated, "invalid whagent claim")
 	}
 	ctx = withClaimCaller(ctx, claim)
+	ctx = context.WithValue(ctx, setupAgentChangesFlagKey{}, a.setupAgentChanges)
 	// The on-behalf-of subject is resolved as that user; the claim's act is never consulted.
 	ctx = grpcauth.ContextWithClaims(ctx, &grpcauth.Claims{Issuer: a.userIssuer, Subject: claim.Subject})
 	return ctx, nil
