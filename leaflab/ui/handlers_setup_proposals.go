@@ -48,6 +48,7 @@ func (app *App) handleSetupProposalPage(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	data.Proposal = resp.GetProposal()
+	data.Context = app.loadSetupProposalContext(r.Context(), data.Proposal)
 	if settings, serr := app.api.GetSetupAgentSettings(r.Context()); serr == nil && !settings.GetSetupAgentChangesEnabled() {
 		data.SettingOff = true
 	}
@@ -88,6 +89,58 @@ func (app *App) decideSetupProposal(w http.ResponseWriter, r *http.Request, appr
 			"proposal_id", proposalID, "approve", approve, "err", callErr)
 	}
 	http.Redirect(w, r, pages.SetupProposalPath(proposalID), http.StatusSeeOther)
+}
+
+// loadSetupProposalContext reads the current board and region state so the
+// approval page can show old values beside the stored proposal's new values.
+// A failed read leaves that value unknown instead of hiding the proposal.
+func (app *App) loadSetupProposalContext(ctx context.Context, p *leaflabapipb.SetupChangeProposal) pages.SetupProposalContext {
+	var out pages.SetupProposalContext
+	if p == nil || app.api == nil {
+		return out
+	}
+	if p.GetBoardId() != 0 {
+		detail, err := app.api.GetBoardDetail(ctx, p.GetBoardId())
+		if err == nil {
+			out.Board = detail
+		} else if status.Code(err) != codes.NotFound {
+			app.log().Warn("GetBoardDetail for setup change proposal failed", "board_id", p.GetBoardId(), "err", err)
+		}
+	}
+	if !setupProposalNeedsRegionNames(p) {
+		return out
+	}
+	tree, err := app.api.GetRegionTree(ctx, 0)
+	if err != nil {
+		app.log().Warn("GetRegionTree for setup change proposal failed", "err", err)
+		return out
+	}
+	out.RegionNames = map[int64]string{}
+	collectSetupProposalRegionNames(tree.GetRegions(), out.RegionNames)
+	return out
+}
+
+func setupProposalNeedsRegionNames(p *leaflabapipb.SetupChangeProposal) bool {
+	switch p.GetChange().(type) {
+	case *leaflabapipb.SetupChangeProposal_SetBoardLocation,
+		*leaflabapipb.SetupChangeProposal_PlaceSensor:
+		return true
+	default:
+		return false
+	}
+}
+
+func collectSetupProposalRegionNames(nodes []*leaflabapipb.RegionTreeNode, names map[int64]string) {
+	for _, n := range nodes {
+		name := n.GetFullPath()
+		if name == "" {
+			name = n.GetName()
+		}
+		if name != "" {
+			names[n.GetRegionId()] = name
+		}
+		collectSetupProposalRegionNames(n.GetChildren(), names)
+	}
 }
 
 func (app *App) renderSetupProposal(w http.ResponseWriter, r *http.Request, data pages.SetupProposalPageData) {

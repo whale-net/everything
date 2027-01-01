@@ -1,18 +1,37 @@
 package pages
 
 import (
+	"fmt"
 	"strconv"
+	"strings"
 
+	firmwarepb "github.com/whale-net/everything/firmware/proto"
+	configpb "github.com/whale-net/everything/firmware/proto/config"
 	leaflabapipb "github.com/whale-net/everything/leaflab/api/proto"
 	"github.com/whale-net/everything/leaflab/ui/components"
 	"github.com/whale-net/everything/libs/go/htmxui"
 )
+
+// SetupProposalContext is the current board and region state used to show a
+// stored proposal's old values beside its requested new values.
+type SetupProposalContext struct {
+	Board       *leaflabapipb.GetBoardDetailResponse
+	RegionNames map[int64]string
+}
+
+// SetupProposalChangeRow is one old-to-new value row on the approval page.
+type SetupProposalChangeRow struct {
+	Label  string
+	Before string
+	After  string
+}
 
 // SetupProposalPageData is what the setup change proposal approval page renders.
 type SetupProposalPageData struct {
 	Title      string
 	User       *components.LayoutData
 	Proposal   *leaflabapipb.SetupChangeProposal
+	Context    SetupProposalContext
 	SettingOff bool
 	Error      string
 }
@@ -71,9 +90,45 @@ func SetupProposalStateVariant(s leaflabapipb.SetupChangeProposalState) htmxui.B
 	}
 }
 
+// SetupProposalOutcomeLabel is the plain-words result of an approved change.
+func SetupProposalOutcomeLabel(o leaflabapipb.SetupChangeOutcome) string {
+	switch o {
+	case leaflabapipb.SetupChangeOutcome_SETUP_CHANGE_OUTCOME_WAITING_ON_BOARD:
+		return "Waiting on the board"
+	case leaflabapipb.SetupChangeOutcome_SETUP_CHANGE_OUTCOME_APPLIED:
+		return "Applied"
+	case leaflabapipb.SetupChangeOutcome_SETUP_CHANGE_OUTCOME_REFUSED:
+		return "Refused"
+	default:
+		return ""
+	}
+}
+
+// SetupProposalOutcomeVariant maps an approved change's result to its badge colour.
+func SetupProposalOutcomeVariant(o leaflabapipb.SetupChangeOutcome) htmxui.BadgeVariant {
+	switch o {
+	case leaflabapipb.SetupChangeOutcome_SETUP_CHANGE_OUTCOME_APPLIED:
+		return htmxui.BadgeSuccess
+	case leaflabapipb.SetupChangeOutcome_SETUP_CHANGE_OUTCOME_WAITING_ON_BOARD:
+		return htmxui.BadgeWarning
+	case leaflabapipb.SetupChangeOutcome_SETUP_CHANGE_OUTCOME_REFUSED:
+		return htmxui.BadgeError
+	default:
+		return htmxui.BadgeNeutral
+	}
+}
+
 // SetupProposalPath is the approval page URL for one proposal.
 func SetupProposalPath(proposalID int64) string {
 	return "/help/setup/changes/" + strconv.FormatInt(proposalID, 10)
+}
+
+func setupProposalApprovePath(proposalID int64) string {
+	return SetupProposalPath(proposalID) + "/approve"
+}
+
+func setupProposalDeclinePath(proposalID int64) string {
+	return SetupProposalPath(proposalID) + "/decline"
 }
 
 // SetupProposalStateBadge is a proposal's state badge.
@@ -81,14 +136,307 @@ templ SetupProposalStateBadge(p *leaflabapipb.SetupChangeProposal) {
 	@htmxui.Badge(SetupProposalStateLabel(p.GetState()), SetupProposalStateVariant(p.GetState()), htmxui.BadgeSizeSM, true, nil)
 }
 
+func setupProposalBoardDisplay(d *leaflabapipb.GetBoardDetailResponse) string {
+	if d == nil {
+		return ""
+	}
+	return boardDisplayName(d.GetBoardName(), d.GetDeviceId())
+}
+
+func setupProposalSensor(d *leaflabapipb.GetBoardDetailResponse, sensorID int64) *leaflabapipb.SensorDetail {
+	if d == nil {
+		return nil
+	}
+	for _, s := range d.GetSensors() {
+		if s.GetSensorId() == sensorID {
+			return s
+		}
+	}
+	return nil
+}
+
+func setupProposalRegionLabel(regionID int64, names map[int64]string) string {
+	if name := names[regionID]; name != "" {
+		return name
+	}
+	return fmt.Sprintf("Region #%d", regionID)
+}
+
+func setupProposalRequestedMux(mux *configpb.MuxHop) string {
+	if mux == nil || mux.GetMuxAddress() == 0 {
+		return formatMuxPath(nil)
+	}
+	return formatMuxPath([]*configpb.MuxHop{mux})
+}
+
+func setupProposalSensorWiring(s *leaflabapipb.SensorDetail) string {
+	if s == nil || s.I2CAddress == nil {
+		return "Not recorded"
+	}
+	return formatI2CAddress(s.GetI2CAddress()) + ", " + formatMuxPath(s.GetMuxPath())
+}
+
+func setupProposalRequestedWiring(address uint32, mux *configpb.MuxHop) string {
+	return formatI2CAddress(address) + ", " + setupProposalRequestedMux(mux)
+}
+
+func setupProposalChipSensorsLabel(sensors []*leaflabapipb.ChipSensorName) string {
+	if len(sensors) == 0 {
+		return "None"
+	}
+	parts := make([]string, 0, len(sensors))
+	for _, s := range sensors {
+		name := s.GetName()
+		if name == "" {
+			name = "Unnamed"
+		}
+		if t := s.GetSensorType(); t != firmwarepb.SensorType_SENSOR_TYPE_UNKNOWN {
+			label := strings.ToLower(strings.ReplaceAll(strings.TrimPrefix(t.String(), "SENSOR_TYPE_"), "_", " "))
+			parts = append(parts, fmt.Sprintf("%s (%s)", name, label))
+		} else {
+			parts = append(parts, name)
+		}
+	}
+	return strings.Join(parts, ", ")
+}
+
+func setupProposalUnknownSensorLabel(sensorID int64) string {
+	return fmt.Sprintf("Sensor #%d", sensorID)
+}
+
+// SetupProposalChangeRows renders the stored proposal's exact old-to-new value
+// rows. Current values come from LeafLab's board detail and region tree; the
+// requested values come only from the stored proposal.
+func SetupProposalChangeRows(p *leaflabapipb.SetupChangeProposal, ctx SetupProposalContext) []SetupProposalChangeRow {
+	if p == nil {
+		return nil
+	}
+	switch c := p.GetChange().(type) {
+	case *leaflabapipb.SetupChangeProposal_RenameBoard:
+		before := setupProposalBoardDisplay(ctx.Board)
+		if before == "" {
+			before = "Unknown"
+		}
+		return []SetupProposalChangeRow{{
+			Label:  "Board name",
+			Before: before,
+			After:  c.RenameBoard.GetName(),
+		}}
+
+	case *leaflabapipb.SetupChangeProposal_RenameSensor:
+		sensor := setupProposalSensor(ctx.Board, c.RenameSensor.GetSensorId())
+		before := "Unknown"
+		if sensor != nil {
+			before = sensor.GetSensorName()
+			if before == "" {
+				before = setupProposalUnknownSensorLabel(sensor.GetSensorId())
+			}
+		}
+		return []SetupProposalChangeRow{{
+			Label:  "Sensor name",
+			Before: before,
+			After:  c.RenameSensor.GetName(),
+		}}
+
+	case *leaflabapipb.SetupChangeProposal_SetBoardLocation:
+		before := "Unknown"
+		if ctx.Board != nil {
+			if ctx.Board.RecordedRegionId == nil {
+				before = "Not recorded"
+			} else {
+				before = ctx.Board.GetRecordedRegionName()
+				if before == "" {
+					before = setupProposalRegionLabel(ctx.Board.GetRecordedRegionId(), ctx.RegionNames)
+				}
+			}
+		}
+		after := "Not recorded"
+		if c.SetBoardLocation.RegionId != nil {
+			after = setupProposalRegionLabel(c.SetBoardLocation.GetRegionId(), ctx.RegionNames)
+		}
+		return []SetupProposalChangeRow{{
+			Label:  "Recorded location",
+			Before: before,
+			After:  after,
+		}}
+
+	case *leaflabapipb.SetupChangeProposal_PlaceSensor:
+		sensor := setupProposalSensor(ctx.Board, c.PlaceSensor.GetSensorId())
+		before := "Unknown"
+		if sensor != nil {
+			if sensor.RegionId == nil {
+				before = "Not placed"
+			} else {
+				before = sensor.GetRegionName()
+				if before == "" {
+					before = setupProposalRegionLabel(sensor.GetRegionId(), ctx.RegionNames)
+				}
+			}
+		}
+		label := fmt.Sprintf("Location of sensor #%d", c.PlaceSensor.GetSensorId())
+		if sensor != nil && sensor.GetSensorName() != "" {
+			label = "Location of " + sensor.GetSensorName()
+		}
+		return []SetupProposalChangeRow{{
+			Label:  label,
+			Before: before,
+			After:  setupProposalRegionLabel(c.PlaceSensor.GetRegionId(), ctx.RegionNames),
+		}}
+
+	case *leaflabapipb.SetupChangeProposal_AddSensorChip:
+		chip := chipTypeName(c.AddSensorChip.GetChipType())
+		after := fmt.Sprintf("%s at %s, %s", chip, formatI2CAddress(c.AddSensorChip.GetI2CAddress()), setupProposalRequestedMux(c.AddSensorChip.GetMux()))
+		return []SetupProposalChangeRow{
+			{
+				Label:  "Chip",
+				Before: "Not on the board",
+				After:  after,
+			},
+			{
+				Label:  "New sensors",
+				Before: "None",
+				After:  setupProposalChipSensorsLabel(c.AddSensorChip.GetSensors()),
+			},
+		}
+
+	case *leaflabapipb.SetupChangeProposal_RewireChip:
+		sensor := setupProposalSensor(ctx.Board, c.RewireChip.GetSensorId())
+		label := fmt.Sprintf("Wiring of sensor #%d", c.RewireChip.GetSensorId())
+		if sensor != nil && sensor.GetSensorName() != "" {
+			label = "Wiring of " + sensor.GetSensorName()
+		}
+		return []SetupProposalChangeRow{{
+			Label:  label,
+			Before: setupProposalSensorWiring(sensor),
+			After:  setupProposalRequestedWiring(c.RewireChip.GetI2CAddress(), c.RewireChip.GetMux()),
+		}}
+
+	case *leaflabapipb.SetupChangeProposal_RetireSensor:
+		sensor := setupProposalSensor(ctx.Board, c.RetireSensor.GetSensorId())
+		before := "Unknown"
+		if sensor != nil {
+			before = sensor.GetSensorName()
+			if before == "" {
+				before = setupProposalUnknownSensorLabel(sensor.GetSensorId())
+			}
+		}
+		return []SetupProposalChangeRow{{
+			Label:  "Sensor",
+			Before: before,
+			After:  "Retired",
+		}}
+	}
+	return nil
+}
+
+func setupProposalRetiredSensorName(s *leaflabapipb.SensorToRetire, ctx SetupProposalContext) string {
+	if s.GetName() != "" {
+		return s.GetName()
+	}
+	if sensor := setupProposalSensor(ctx.Board, s.GetSensorId()); sensor != nil && sensor.GetSensorName() != "" {
+		return sensor.GetSensorName()
+	}
+	return setupProposalUnknownSensorLabel(s.GetSensorId())
+}
+
+func setupProposalRetireNeedLabel(need string) string {
+	switch need {
+	case "name":
+		return "Its name is needed by this change."
+	case "hardware":
+		return "Its hardware is needed by this change."
+	case "capacity":
+		return "Its slot capacity is needed by this change."
+	default:
+		return ""
+	}
+}
+
+func setupProposalResultLabel(p *leaflabapipb.SetupChangeProposal) string {
+	if p.GetState() == leaflabapipb.SetupChangeProposalState_SETUP_CHANGE_PROPOSAL_STATE_REFUSED {
+		return "Refused"
+	}
+	if label := SetupProposalOutcomeLabel(p.GetOutcome()); label != "" {
+		return label
+	}
+	return SetupProposalStateLabel(p.GetState())
+}
+
+func setupProposalResultVariant(p *leaflabapipb.SetupChangeProposal) htmxui.BadgeVariant {
+	if p.GetState() == leaflabapipb.SetupChangeProposalState_SETUP_CHANGE_PROPOSAL_STATE_REFUSED {
+		return htmxui.BadgeError
+	}
+	if p.GetOutcome() != leaflabapipb.SetupChangeOutcome_SETUP_CHANGE_OUTCOME_UNSPECIFIED {
+		return SetupProposalOutcomeVariant(p.GetOutcome())
+	}
+	return SetupProposalStateVariant(p.GetState())
+}
+
+func setupProposalResultMessage(p *leaflabapipb.SetupChangeProposal) string {
+	switch p.GetState() {
+	case leaflabapipb.SetupChangeProposalState_SETUP_CHANGE_PROPOSAL_STATE_REFUSED:
+		return "LeafLab refused this change."
+	case leaflabapipb.SetupChangeProposalState_SETUP_CHANGE_PROPOSAL_STATE_DECLINED:
+		return "No change was made."
+	case leaflabapipb.SetupChangeProposalState_SETUP_CHANGE_PROPOSAL_STATE_APPROVED:
+		switch p.GetOutcome() {
+		case leaflabapipb.SetupChangeOutcome_SETUP_CHANGE_OUTCOME_APPLIED:
+			return "This change was applied to your board."
+		case leaflabapipb.SetupChangeOutcome_SETUP_CHANGE_OUTCOME_WAITING_ON_BOARD:
+			return "LeafLab approved this change and is waiting for the board to apply it. It is not done yet."
+		case leaflabapipb.SetupChangeOutcome_SETUP_CHANGE_OUTCOME_REFUSED:
+			return "LeafLab refused this change when applying it."
+		default:
+			return "This change was approved."
+		}
+	default:
+		return ""
+	}
+}
+
+func setupProposalResultAlertClass(p *leaflabapipb.SetupChangeProposal) string {
+	switch setupProposalResultVariant(p) {
+	case htmxui.BadgeSuccess:
+		return "alert-success"
+	case htmxui.BadgeError:
+		return "alert-error"
+	case htmxui.BadgeWarning:
+		return "alert-warning"
+	default:
+		return "alert-info"
+	}
+}
+
 // SetupProposalPage renders one stored setup-agent change proposal.
 templ SetupProposalPage(data SetupProposalPageData) {
 	@components.Layout(*data.User) {
 		<div class="mx-auto w-full max-w-2xl flex flex-col gap-4">
-			<div class="flex flex-wrap items-center gap-2">
-				<h1 class="text-2xl font-bold">Proposed change</h1>
-				if data.Proposal != nil {
-					@SetupProposalStateBadge(data.Proposal)
+			<div class="flex flex-wrap items-center justify-between gap-2">
+				<div class="flex flex-wrap items-center gap-2">
+					<h1 class="text-2xl font-bold">
+						if data.Proposal != nil {
+							{ SetupProposalKindLabel(data.Proposal.GetKind()) }
+						} else {
+							Proposed change
+						}
+					</h1>
+					if data.Proposal != nil {
+						@SetupProposalStateBadge(data.Proposal)
+					}
+				</div>
+				if data.Proposal != nil && data.Proposal.GetState() == leaflabapipb.SetupChangeProposalState_SETUP_CHANGE_PROPOSAL_STATE_PENDING && !data.SettingOff && data.Error == "" {
+					<div class="flex flex-wrap items-center gap-2">
+						<form method="POST" action={ templ.URL(setupProposalApprovePath(data.Proposal.GetProposalId())) }>
+							<button id="setup-proposal-approve" type="submit" class="btn btn-primary">Approve change</button>
+						</form>
+						<form method="POST" action={ templ.URL(setupProposalDeclinePath(data.Proposal.GetProposalId())) }>
+							<button id="setup-proposal-decline" type="submit" class="btn btn-ghost">Decline</button>
+						</form>
+					</div>
+				} else if data.Proposal != nil && data.Proposal.GetState() == leaflabapipb.SetupChangeProposalState_SETUP_CHANGE_PROPOSAL_STATE_PENDING && data.SettingOff {
+					<form method="POST" action={ templ.URL(setupProposalDeclinePath(data.Proposal.GetProposalId())) }>
+						<button id="setup-proposal-decline" type="submit" class="btn btn-ghost">Decline</button>
+					</form>
 				}
 			</div>
 			if data.Error != "" {
@@ -102,12 +450,71 @@ templ SetupProposalPage(data SetupProposalPageData) {
 				</div>
 			}
 			if data.Proposal != nil {
+				if data.Proposal.GetState() != leaflabapipb.SetupChangeProposalState_SETUP_CHANGE_PROPOSAL_STATE_PENDING {
+					<div id="setup-proposal-result" role="status" class={ "alert", setupProposalResultAlertClass(data.Proposal) }>
+						<div class="flex flex-col gap-1">
+							<div class="flex flex-wrap items-center gap-2">
+								@htmxui.Badge(setupProposalResultLabel(data.Proposal), setupProposalResultVariant(data.Proposal), htmxui.BadgeSizeSM, true, nil)
+								<span>{ setupProposalResultMessage(data.Proposal) }</span>
+							</div>
+							if data.Proposal.GetState() == leaflabapipb.SetupChangeProposalState_SETUP_CHANGE_PROPOSAL_STATE_APPROVED && data.Proposal.GetOutcome() == leaflabapipb.SetupChangeOutcome_SETUP_CHANGE_OUTCOME_WAITING_ON_BOARD {
+								<p class="text-sm">The board has not answered yet. Reload this page to check again.</p>
+							}
+							if data.Proposal.GetState() == leaflabapipb.SetupChangeProposalState_SETUP_CHANGE_PROPOSAL_STATE_REFUSED && data.Proposal.GetRefusalReason() != "" {
+								<p class="text-sm">LeafLab's reason: { data.Proposal.GetRefusalReason() }</p>
+							}
+							if data.Proposal.GetState() == leaflabapipb.SetupChangeProposalState_SETUP_CHANGE_PROPOSAL_STATE_APPROVED && data.Proposal.GetOutcome() == leaflabapipb.SetupChangeOutcome_SETUP_CHANGE_OUTCOME_REFUSED && data.Proposal.GetRefusalReason() != "" {
+								<p class="text-sm">LeafLab's reason: { data.Proposal.GetRefusalReason() }</p>
+							}
+						</div>
+					</div>
+				}
 				<div class="card bg-base-100 border border-base-300 shadow-sm">
 					<div class="card-body">
-						<h2 class="card-title text-lg">{ SetupProposalKindLabel(data.Proposal.GetKind()) }</h2>
-						<p class="text-sm text-base-content/70">The stored change is shown here before you decide.</p>
+						<h2 class="card-title text-base">What will change</h2>
+						if board := setupProposalBoardDisplay(data.Context.Board); board != "" {
+							<p class="text-sm text-base-content/70">On board { board }</p>
+						}
+						<div class="overflow-x-auto">
+							<table class="table table-sm">
+								<thead>
+									<tr>
+										<th>Setting</th>
+										<th>Now</th>
+										<th>After</th>
+									</tr>
+								</thead>
+								<tbody>
+									for _, row := range SetupProposalChangeRows(data.Proposal, data.Context) {
+										<tr>
+											<th class="font-medium">{ row.Label }</th>
+											<td>{ row.Before }</td>
+											<td class="font-medium">{ row.After }</td>
+										</tr>
+									}
+								</tbody>
+							</table>
+						</div>
 					</div>
 				</div>
+				if len(data.Proposal.GetRetiredSensors()) > 0 {
+					<div id="setup-proposal-retired" class="card bg-base-100 border border-warning shadow-sm">
+						<div class="card-body">
+							<h2 class="card-title text-base">Sensors this change retires</h2>
+							<p class="text-sm text-base-content/70">Retiring a sensor stops the board reading it. Past readings are kept, and adding it again under its name continues its history.</p>
+							<ul class="list-disc pl-5">
+								for _, s := range data.Proposal.GetRetiredSensors() {
+									<li>
+										<span class="font-medium">{ setupProposalRetiredSensorName(s, data.Context) }</span>
+										if need := setupProposalRetireNeedLabel(s.GetNeed()); need != "" {
+											<span> — { need }</span>
+										}
+									</li>
+								}
+							</ul>
+						</div>
+					</div>
+				}
 			}
 		</div>
 	}
