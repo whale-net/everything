@@ -172,13 +172,25 @@ func (v SessionVisibility) Allows(s *Session) bool {
 
 // sessionVisibilityPredicate returns the SQL boolean for whether a row of
 // table alias is readable by vis, appending its bind arguments to args.
+// A derived session inherits every ancestor's restriction, so the whole
+// parent chain must be readable for the row to be visible.
 func sessionVisibilityPredicate(alias string, args *[]any, vis SessionVisibility) string {
 	n := len(*args)
 	*args = append(*args, vis.Caller.Iss, vis.Caller.Sub, vis.Allowlisted)
 	readable := func(a string) string {
 		return fmt.Sprintf(`(NOT %[1]s.private_sessions OR (%[1]s.on_behalf_of_iss = $%[2]d AND %[1]s.on_behalf_of_sub = $%[3]d) OR ($%[4]d AND %[1]s.subject_iss = $%[2]d AND %[1]s.subject_sub = $%[3]d))`, a, n+1, n+2, n+3)
 	}
-	return fmt.Sprintf(`(%[1]s AND NOT EXISTS (SELECT 1 FROM sessions parent WHERE parent.session_id = %[2]s.parent_session_id AND NOT %[3]s))`, readable(alias), alias, readable("parent"))
+	// UNION (not UNION ALL) stops the recursive walk if a parent cycle exists.
+	return fmt.Sprintf(`(NOT EXISTS (
+		WITH RECURSIVE chain(session_id, parent_session_id, private_sessions, on_behalf_of_iss, on_behalf_of_sub, subject_iss, subject_sub) AS (
+			SELECT p.session_id, p.parent_session_id, p.private_sessions, p.on_behalf_of_iss, p.on_behalf_of_sub, p.subject_iss, p.subject_sub
+			FROM sessions p WHERE p.session_id = %[1]s.session_id
+			UNION
+			SELECT p.session_id, p.parent_session_id, p.private_sessions, p.on_behalf_of_iss, p.on_behalf_of_sub, p.subject_iss, p.subject_sub
+			FROM sessions p JOIN chain c ON p.session_id = c.parent_session_id
+		)
+		SELECT 1 FROM chain WHERE NOT %[2]s
+	))`, alias, readable("chain"))
 }
 
 // SessionPage is List's paging input: PageSize (0 means "server default",

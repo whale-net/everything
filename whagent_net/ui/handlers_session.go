@@ -6,6 +6,9 @@ import (
 
 	"github.com/google/uuid"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	"github.com/whale-net/everything/libs/go/htmxauth"
 	"github.com/whale-net/everything/libs/go/logging"
 	whagentpb "github.com/whale-net/everything/whagent_net/protos"
@@ -115,6 +118,10 @@ func (app *App) handleSessionDetail(w http.ResponseWriter, r *http.Request) {
 
 	sessionView, err := app.readSession(ctx, sessionID)
 	if err != nil {
+		if status.Code(err) == codes.NotFound {
+			http.NotFound(w, r)
+			return
+		}
 		logger.Error("failed to get session", "session_id", sessionID, "error", err)
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
 		return
@@ -122,6 +129,10 @@ func (app *App) handleSessionDetail(w http.ResponseWriter, r *http.Request) {
 
 	transcriptEvents, _, err := app.readTranscript(ctx, sessionID, 0)
 	if err != nil {
+		if status.Code(err) == codes.NotFound {
+			http.NotFound(w, r)
+			return
+		}
 		logger.Error("failed to read transcript", "session_id", sessionID, "error", err)
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
 		return
@@ -129,6 +140,10 @@ func (app *App) handleSessionDetail(w http.ResponseWriter, r *http.Request) {
 
 	usageView, err := app.readUsage(ctx, sessionID)
 	if err != nil {
+		if status.Code(err) == codes.NotFound {
+			http.NotFound(w, r)
+			return
+		}
 		logger.Error("failed to get session usage", "session_id", sessionID, "error", err)
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
 		return
