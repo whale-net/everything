@@ -47,6 +47,12 @@ func twoOwnerSupportAccessUnimplemented(t *testing.T, f *twoOwnerFixture, who st
 	require.Equalf(t, before, after, "%s changed the database on stub call", who)
 }
 
+func twoOwnerSupportAccessWebEnv(t *testing.T) {
+	t.Helper()
+	t.Setenv("GRPC_WEB_CLIENT_ID", twoOwnerUIClient)
+	t.Setenv("GRPC_GRANT_CLIENT_ID", twoOwnerGrantClient)
+}
+
 func twoOwnerSupportAccessRefuseOpaqueCredentials(t *testing.T, f *twoOwnerFixture, call func(context.Context) error) {
 	t.Helper()
 	for _, try := range []twoOwnerBoardWriteTry{
@@ -66,7 +72,12 @@ func twoOwnerSupportStartSupportAccess(t *testing.T, f *twoOwnerFixture) {
 	}
 	twoOwnerSupportAccessRefuseOpaqueCredentials(t, f, call)
 	twoOwnerSupportAccessRefused(t, f, "grantA", f.grantA, codes.PermissionDenied, call)
-	twoOwnerSupportAccessUnimplemented(t, f, "admin", f.admin, call)
+	twoOwnerSupportAccessWebEnv(t)
+	twoOwnerSupportAccessRefused(t, f, "nonAdmin", f.ownerA, codes.PermissionDenied, call)
+	resp, err := f.client.StartSupportAccess(f.as(f.admin), &pb.StartSupportAccessRequest{
+		TargetUserId: f.ownerBID, Reason: "diagnose sensor"})
+	require.NoError(t, err)
+	require.NotZero(t, resp.GetSupportAccess().GetSupportAccessId())
 }
 
 func twoOwnerSupportEndSupportAccess(t *testing.T, f *twoOwnerFixture) {
@@ -76,7 +87,10 @@ func twoOwnerSupportEndSupportAccess(t *testing.T, f *twoOwnerFixture) {
 	}
 	twoOwnerSupportAccessRefuseOpaqueCredentials(t, f, call)
 	twoOwnerSupportAccessRefused(t, f, "grantA", f.grantA, codes.PermissionDenied, call)
-	twoOwnerSupportAccessUnimplemented(t, f, "admin", f.admin, call)
+	twoOwnerSupportAccessWebEnv(t)
+	twoOwnerSupportAccessRefused(t, f, "nonAdmin", f.ownerA, codes.PermissionDenied, call)
+	_, err := f.client.EndSupportAccess(f.as(f.admin), &pb.EndSupportAccessRequest{SupportAccessId: 1})
+	require.Equal(t, codes.NotFound, status.Code(err))
 }
 
 func twoOwnerSupportGetActiveSupportAccess(t *testing.T, f *twoOwnerFixture) {
@@ -85,16 +99,25 @@ func twoOwnerSupportGetActiveSupportAccess(t *testing.T, f *twoOwnerFixture) {
 		return err
 	}
 	twoOwnerSupportAccessRefuseOpaqueCredentials(t, f, call)
-	twoOwnerSupportAccessUnimplemented(t, f, "admin", f.admin, call)
+	twoOwnerSupportAccessWebEnv(t)
+	twoOwnerSupportAccessRefused(t, f, "nonAdmin", f.ownerA, codes.PermissionDenied, call)
+	resp, err := f.client.GetActiveSupportAccess(f.as(f.admin), &pb.GetActiveSupportAccessRequest{})
+	require.NoError(t, err)
+	require.Nil(t, resp.GetSupportAccess())
 }
 
 func twoOwnerSupportFindSupportUsers(t *testing.T, f *twoOwnerFixture) {
 	call := func(ctx context.Context) error {
-		_, err := f.client.FindSupportUsers(ctx, &pb.FindSupportUsersRequest{Query: "two-owner"})
+		_, err := f.client.FindSupportUsers(ctx, &pb.FindSupportUsersRequest{Query: "two-owner-b-board"})
 		return err
 	}
 	twoOwnerSupportAccessRefuseOpaqueCredentials(t, f, call)
-	twoOwnerSupportAccessUnimplemented(t, f, "admin", f.admin, call)
+	twoOwnerSupportAccessWebEnv(t)
+	twoOwnerSupportAccessRefused(t, f, "nonAdmin", f.ownerA, codes.PermissionDenied, call)
+	resp, err := f.client.FindSupportUsers(f.as(f.admin), &pb.FindSupportUsersRequest{Query: "two-owner-b-board"})
+	require.NoError(t, err)
+	require.Len(t, resp.GetUsers(), 1)
+	require.Equal(t, f.ownerBID, resp.GetUsers()[0].GetLeaflabUserId())
 }
 
 func twoOwnerSupportListSupportTrail(t *testing.T, f *twoOwnerFixture) {
