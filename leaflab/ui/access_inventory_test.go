@@ -89,6 +89,7 @@ var webAccessRules = map[string]webAccessRule{
 	"POST /notebooks":                          {"account", "create notebook credential: signed-in user on own credentials => unchanged", webSharedCallerOwn},
 	"POST /notebooks/{id}/revoke":              {"account", "revoke notebook credential: signed-in user on own credentials => unchanged", webSharedCallerOwn},
 	"GET /agents/consent/callback":             {"account", "agent consent callback, public sign-in protocol => unchanged", webSharedPublic},
+	"GET /support-trail":                       {"account", "user, own support trail only; web sign-in only; no CRED => unchanged", webSharedCallerOwn},
 	"/settings":                                {"account", "user, own zone => unchanged", webSharedCallerOwn},
 	"POST /settings/time-zone":                 {"account", "SetUserTimeZone: self; no CRED => unchanged", webSharedCallerOwn},
 	"POST /settings/setup-agent-changes":       {"account", "SetSetupAgentChanges: self; no CRED => unchanged", webSharedCallerOwn},

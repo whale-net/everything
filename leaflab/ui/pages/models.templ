@@ -73,8 +73,8 @@ type ModelDetailPageData struct {
 templ ModelsPage(data ModelsPageData) {
 	@ModelsLayout(ModelsLayoutData{Title: data.Title, Username: data.Username, Theme: data.Theme, Themes: data.Themes}) {
 		<header class="space-y-2">
-			<h1 class="text-2xl font-bold">3D models</h1>
-			<p class="text-base-content/70">Printable parts for LeafLab enclosures. Open a model to see its print details and download the default STL.</p>
+			<h1 class="text-3xl font-bold tracking-tight">3D models</h1>
+			<p class="max-w-2xl text-base-content/70">Printable parts for LeafLab enclosures. Open a model to see its print details and download the default STL.</p>
 		</header>
 		if len(data.Enclosures) == 0 {
 			<div role="alert" class="alert alert-info">
@@ -82,12 +82,12 @@ templ ModelsPage(data ModelsPageData) {
 			</div>
 		}
 		for _, enclosure := range data.Enclosures {
-			<section class="space-y-3" data-enclosure={ enclosure.ID }>
-				<header class="space-y-1">
+			<section class="space-y-4" data-enclosure={ enclosure.ID }>
+				<header class="space-y-1 border-b border-base-300 pb-3">
 					<h2 class="text-xl font-semibold">{ enclosure.Name }</h2>
 					<p class="text-sm text-base-content/70">Holds: { enclosure.Holds }</p>
 				</header>
-				<div class="grid gap-4">
+				<div class="grid gap-4 sm:grid-cols-2">
 					for _, part := range enclosure.Models {
 						@modelPartCard(part)
 					}
@@ -101,26 +101,63 @@ templ ModelsPage(data ModelsPageData) {
 templ ModelDetailPage(data ModelDetailPageData) {
 	@ModelsLayout(ModelsLayoutData{Title: data.Title, Username: data.Username, Theme: data.Theme, Themes: data.Themes}) {
 		<div class="text-sm">
-			<a class="link link-hover" href={ templ.URL("/models") }>&larr; All models</a>
+			<a class="link link-hover" href={ templ.URL("/models") }>&larr; Back to all models</a>
 		</div>
-		<header class="space-y-2">
-			<div class="flex flex-wrap items-center gap-2">
-				<h1 class="text-2xl font-bold">{ data.Model.Name }</h1>
-				if data.Model.Alternative {
-					<span class="badge badge-warning">Alternative</span>
-				}
-				if data.Model.Reference {
-					<span class="badge badge-info">Fit and reference model, not a part to print</span>
-				}
+		<header class="flex flex-wrap items-start justify-between gap-4">
+			<div class="min-w-0 space-y-2">
+				<div class="flex flex-wrap items-center gap-2">
+					<h1 class="text-3xl font-bold tracking-tight">{ data.Model.Name }</h1>
+					if data.Model.Alternative {
+						<span class="badge badge-warning">Alternative</span>
+					}
+					if data.Model.Reference {
+						<span class="badge badge-info">Fit and reference model, not a part to print</span>
+					}
+				</div>
+				<p class="max-w-2xl text-base-content/70">{ data.Model.Description }</p>
 			</div>
-			<p class="text-base-content/70">{ data.Model.Description }</p>
+			<div class="flex w-full flex-col gap-2 sm:w-auto sm:items-end">
+				<a id="model-download" class="btn btn-primary" href={ templ.URL(data.Model.STLURL) } download={ data.Model.STLFileName }>Download STL</a>
+				<p id="model-download-reason" class="max-w-xs text-sm text-base-content/70" hidden></p>
+				<p id="model-download-mates" class="max-w-xs text-sm text-base-content/70" hidden></p>
+			</div>
 		</header>
+		<div class="grid gap-6 lg:grid-cols-3">
+			<div class="space-y-4 lg:col-span-2">
+				<div id="model-viewer" hidden data-stl-url={ data.Model.STLURL } data-model-name={ data.Model.Name }>
+					<div class="card bg-base-100 border border-base-300 shadow-sm">
+						<div class="card-body gap-3">
+							<div class="flex flex-wrap items-center justify-between gap-2">
+								<h2 class="card-title text-lg">3D preview</h2>
+								<p id="model-viewer-status" role="status" class="text-sm text-base-content/70">Loading 3D preview…</p>
+							</div>
+							<div id="model-viewer-canvas" class="h-80 w-full touch-none rounded-box bg-base-200 sm:h-[28rem]"></div>
+							<div class="flex flex-wrap items-center justify-between gap-2">
+								<p id="model-viewer-size" class="text-sm text-base-content/70" hidden></p>
+								<span id="model-viewer-reset-wrap" hidden>
+									<button id="model-viewer-reset" type="button" class="btn btn-sm" hidden>Reset view</button>
+								</span>
+							</div>
+							<div id="model-viewer-error-wrap" hidden>
+								<div id="model-viewer-error" role="alert" class="alert alert-error" hidden></div>
+							</div>
+						</div>
+					</div>
+				</div>
+				<div id="model-viewer-fallback">
+					<div class="alert alert-info"><span>The interactive 3D preview could not load. The STL download above still works.</span></div>
+				</div>
+			</div>
+			<aside class="space-y-6">
+				@modelParameters(data)
+			</aside>
+		</div>
 		<section class="card bg-base-100 border border-base-300 shadow-sm">
-			<div class="card-body space-y-4">
-				<h2 class="card-title">Print details</h2>
-				<dl class="grid gap-x-4 gap-y-2 text-sm sm:grid-cols-2">
+			<div class="card-body gap-4">
+				<h2 class="card-title text-lg">Print details</h2>
+				<dl class="grid gap-x-6 gap-y-3 text-sm sm:grid-cols-2">
 					<div>
-						<dt class="font-medium">Quantity</dt>
+						<dt class="text-base-content/60">Quantity</dt>
 						<dd>
 							{ data.Model.Quantity }
 							if data.Model.QuantityNote != "" {
@@ -130,53 +167,29 @@ templ ModelDetailPage(data ModelDetailPageData) {
 					</div>
 					if data.EnclosureName != "" {
 						<div>
-							<dt class="font-medium">Enclosure</dt>
+							<dt class="text-base-content/60">Enclosure</dt>
 							<dd>{ data.EnclosureName }</dd>
 						</div>
 					}
 					<div>
-						<dt class="font-medium">Print orientation</dt>
+						<dt class="text-base-content/60">Print orientation</dt>
 						<dd>{ data.Model.Orientation }</dd>
 					</div>
 					<div>
-						<dt class="font-medium">Supports</dt>
+						<dt class="text-base-content/60">Supports</dt>
 						<dd>{ data.Model.Supports }</dd>
 					</div>
 					<div>
-						<dt class="font-medium">Material</dt>
+						<dt class="text-base-content/60">Material</dt>
 						<dd>{ data.Model.Material }</dd>
 					</div>
 					<div class="sm:col-span-2">
-						<dt class="font-medium">Non-printed hardware</dt>
+						<dt class="text-base-content/60">Non-printed hardware</dt>
 						<dd>@modelHardware(data.Model.Hardware)</dd>
 					</div>
 				</dl>
-				<div class="card-actions">
-					<a id="model-download" class="btn btn-primary" href={ templ.URL(data.Model.STLURL) } download={ data.Model.STLFileName }>Download STL</a>
-				</div>
-				<p id="model-download-reason" class="text-sm text-base-content/70" hidden></p>
-				<p id="model-download-mates" class="text-sm text-base-content/70" hidden></p>
 			</div>
 		</section>
-		@modelParameters(data)
-		<div id="model-viewer" hidden data-stl-url={ data.Model.STLURL } data-model-name={ data.Model.Name }>
-			<div class="card bg-base-100 border border-base-300 shadow-sm">
-				<div class="card-body space-y-3">
-					<p id="model-viewer-status" role="status" class="text-sm text-base-content/70">Loading 3D preview…</p>
-					<div id="model-viewer-canvas" class="h-72 w-full touch-none sm:h-96"></div>
-					<div class="flex flex-wrap items-center justify-between gap-2">
-						<p id="model-viewer-size" class="text-sm" hidden></p>
-						<span id="model-viewer-reset-wrap" hidden>
-							<button id="model-viewer-reset" type="button" class="btn btn-sm" hidden>Reset view</button>
-						</span>
-					</div>
-					<div id="model-viewer-error-wrap" hidden>
-						<div id="model-viewer-error" role="alert" class="alert alert-error" hidden></div>
-					</div>
-				</div>
-			</div>
-		</div>
-		<div id="model-viewer-fallback"><div class="alert alert-info">The interactive 3D preview could not load. The STL download above still works.</div></div>
 		if data.ViewerScriptURL != "" {
 			<script type="module" src={ templ.URL(data.ViewerScriptURL) }></script>
 		}
@@ -184,36 +197,35 @@ templ ModelDetailPage(data ModelDetailPageData) {
 			<script type="module" src={ templ.URL(data.CustomizeScriptURL) }></script>
 		}
 		if len(data.Siblings) > 0 {
-			<section class="space-y-3">
-				<header class="space-y-1">
-					if data.EnclosureName != "" {
-						<h2 class="text-xl font-semibold">Other parts in { data.EnclosureName }</h2>
-					} else {
-						<h2 class="text-xl font-semibold">Other parts in this enclosure</h2>
-					}
-					if data.EnclosureHolds != "" {
-						<p class="text-sm text-base-content/70">Holds: { data.EnclosureHolds }</p>
-					}
-				</header>
-				<ul class="menu bg-base-100 border border-base-300 rounded-box w-full">
-					for _, sibling := range data.Siblings {
-						<li><a href={ templ.URL(sibling.Href) }>{ sibling.Name }</a></li>
-					}
-				</ul>
+			<section class="card bg-base-100 border border-base-300 shadow-sm">
+				<div class="card-body gap-3">
+					<header class="space-y-1">
+						if data.EnclosureName != "" {
+							<h2 class="card-title text-lg">Other parts in { data.EnclosureName }</h2>
+						} else {
+							<h2 class="card-title text-lg">Other parts in this enclosure</h2>
+						}
+						if data.EnclosureHolds != "" {
+							<p class="text-sm text-base-content/70">Holds: { data.EnclosureHolds }</p>
+						}
+					</header>
+					<ul class="grid gap-1 sm:grid-cols-2">
+						for _, sibling := range data.Siblings {
+							<li><a class="link link-hover block rounded-box px-2 py-1 hover:bg-base-200" href={ templ.URL(sibling.Href) }>{ sibling.Name }</a></li>
+						}
+					</ul>
+				</div>
 			</section>
 		}
-		<div>
-			<a class="btn btn-ghost" href={ templ.URL("/models") }>Back to all models</a>
-		</div>
 	}
 }
 
 // modelParameters renders the model's size controls and status region.
 templ modelParameters(data ModelDetailPageData) {
 	<section class="card bg-base-100 border border-base-300 shadow-sm" data-model-customizer data-model-id={ data.Model.ID } data-asset-base={ templ.URL(data.AssetBase) } data-default-stl-url={ templ.URL(data.Model.STLURL) }>
-		<div class="card-body space-y-4">
+		<div class="card-body gap-4">
 			<div class="flex flex-wrap items-center justify-between gap-2">
-				<h2 class="card-title">Sizes</h2>
+				<h2 class="card-title text-lg">Sizes</h2>
 				if len(data.Parameters) > 0 {
 					<button id="model-parameters-reset-all" type="button" class="btn btn-ghost btn-sm" disabled>Reset all</button>
 				}
@@ -222,7 +234,7 @@ templ modelParameters(data ModelDetailPageData) {
 				<p id="model-parameters-note" class="text-sm text-base-content/70">{ data.NoParametersNote }</p>
 			}
 			if data.FixedNote != "" {
-				<p id="model-parameters-fixed" class="text-sm text-base-content/70">{ data.FixedNote }</p>
+				<p id="model-parameters-fixed" class="rounded-box bg-base-200/60 p-3 text-sm text-base-content/70">{ data.FixedNote }</p>
 			}
 			if len(data.Parameters) > 0 {
 				<div class="grid gap-4">
@@ -252,7 +264,7 @@ templ modelParameters(data ModelDetailPageData) {
 templ ModelNotFoundPage(data ModelsPageData) {
 	@ModelsLayout(ModelsLayoutData{Title: data.Title, Username: data.Username, Theme: data.Theme, Themes: data.Themes}) {
 		<header class="space-y-2">
-			<h1 class="text-2xl font-bold">Model not found</h1>
+			<h1 class="text-3xl font-bold tracking-tight">Model not found</h1>
 			<p class="text-base-content/70">There is no model with that id in the LeafLab catalogue.</p>
 		</header>
 		<div>
@@ -262,23 +274,23 @@ templ ModelNotFoundPage(data ModelsPageData) {
 }
 
 templ modelPartCard(part ModelPagePart) {
-	<article class="card bg-base-100 border border-base-300 shadow-sm" data-model-id={ part.ID }>
-		<div class="card-body space-y-3">
+	<article class="card h-full bg-base-100 border border-base-300 shadow-sm transition-shadow hover:shadow-md" data-model-id={ part.ID }>
+		<div class="card-body gap-3">
 			<div class="flex flex-wrap items-start gap-2">
-				<h3 class="card-title flex-1">
+				<h3 class="card-title flex-1 text-lg">
 					<a class="link link-hover" href={ templ.URL(part.Href) }>{ part.Name }</a>
 				</h3>
 				if part.Alternative {
-					<span class="badge badge-warning">Alternative</span>
+					<span class="badge badge-warning badge-sm">Alternative</span>
 				}
 				if part.Reference {
-					<span class="badge badge-info">Fit and reference model, not a part to print</span>
+					<span class="badge badge-info badge-sm">Fit and reference model, not a part to print</span>
 				}
 			</div>
 			<p class="text-sm text-base-content/70">{ part.Description }</p>
-			<dl class="grid gap-x-4 gap-y-2 text-sm sm:grid-cols-2">
+			<dl class="grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
 				<div>
-					<dt class="font-medium">Quantity</dt>
+					<dt class="text-xs text-base-content/60">Quantity</dt>
 					<dd>
 						{ part.Quantity }
 						if part.QuantityNote != "" {
@@ -287,23 +299,23 @@ templ modelPartCard(part ModelPagePart) {
 					</dd>
 				</div>
 				<div>
-					<dt class="font-medium">Print orientation</dt>
+					<dt class="text-xs text-base-content/60">Print orientation</dt>
 					<dd>{ part.Orientation }</dd>
 				</div>
 				<div>
-					<dt class="font-medium">Supports</dt>
+					<dt class="text-xs text-base-content/60">Supports</dt>
 					<dd>{ part.Supports }</dd>
 				</div>
 				<div>
-					<dt class="font-medium">Material</dt>
+					<dt class="text-xs text-base-content/60">Material</dt>
 					<dd>{ part.Material }</dd>
 				</div>
-				<div class="sm:col-span-2">
-					<dt class="font-medium">Non-printed hardware</dt>
+				<div class="col-span-2">
+					<dt class="text-xs text-base-content/60">Non-printed hardware</dt>
 					<dd>@modelHardware(part.Hardware)</dd>
 				</div>
 			</dl>
-			<div class="card-actions justify-end">
+			<div class="card-actions justify-end pt-1">
 				<a class="btn btn-primary btn-sm" href={ templ.URL(part.Href) }>View model</a>
 			</div>
 		</div>

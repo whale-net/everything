@@ -160,9 +160,10 @@ func (app *App) renderSettings(w http.ResponseWriter, r *http.Request, saved, se
 	}
 
 	layoutData := components.LayoutData{
-		Title:     "Settings",
-		User:      user,
-		SetupHelp: app.setupHelpOffered(),
+		Title:         "Settings",
+		User:          user,
+		SetupHelp:     app.setupHelpOffered(),
+		SupportNotice: app.supportNotice(r.Context()),
 	}
 	d := pages.SettingsData{
 		CurrentTimeZone:          currentTZ,

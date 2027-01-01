@@ -40,9 +40,10 @@ func (app *App) handleBoards(w http.ResponseWriter, r *http.Request) {
 	}
 
 	layoutData := components.LayoutData{
-		Title:     "Boards",
-		User:      user,
-		SetupHelp: app.setupHelpOffered(),
+		Title:         "Boards",
+		User:          user,
+		SetupHelp:     app.setupHelpOffered(),
+		SupportNotice: app.supportNotice(r.Context()),
 	}
 
 	// resp.GetBoards() on a nil resp (the err != nil, non-Unauthenticated
@@ -101,7 +102,7 @@ func (app *App) handleBoardDetail(w http.ResponseWriter, r *http.Request) {
 		page.SetupHelpControl = app.boardOffersSetupHelpLink(r.Context(), user, page.Detail)
 	}
 
-	layoutData := components.LayoutData{Title: "Board Detail", User: user, SetupHelp: app.setupHelpOffered()}
+	layoutData := components.LayoutData{Title: "Board Detail", User: user, SetupHelp: app.setupHelpOffered(), SupportNotice: app.supportNotice(r.Context())}
 	if renderErr := RenderTempl(w, r, "Board Detail", pages.BoardDetail(layoutData, page)); renderErr != nil {
 		app.log().Error("failed to render board detail page", "board_id", boardID, "err", renderErr)
 		http.Error(w, "Internal server error", http.StatusInternalServerError)

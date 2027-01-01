@@ -61,18 +61,19 @@ var uiExcludedRoutes = map[string]string{
 // uiExcludedRPCs are the changing RPCs the UI calls that no credential may
 // use, or that configure no board, sensor or location.
 var uiExcludedRPCs = map[string]string{
-	"ReleaseBoard":         "clears the board's owner",
-	"ReassignBoardOwner":   "reassigns a board's owner",
-	"ClearBoardOwner":      "clears a board's owner",
-	"ApproveRelease":       "approves firmware",
-	"SetUserTimeZone":      "a user preference",
-	"SetSetupAgentChanges": "a user preference",
-	"ApproveSetupChange":   "user approval control for setup agent proposals",
-	"DeclineSetupChange":   "user declining setup agent proposals",
-	"ShareBoard":           "web sign-in only share management (refused to credentials)",
-	"EndBoardShare":        "web sign-in only share management (refused to credentials)",
-	"StartSupportAccess":   "web sign-in only support access (refused to credentials)",
-	"EndSupportAccess":     "web sign-in only support access (refused to credentials)",
+	"ReleaseBoard":           "clears the board's owner",
+	"ReassignBoardOwner":     "reassigns a board's owner",
+	"ClearBoardOwner":        "clears a board's owner",
+	"ApproveRelease":         "approves firmware",
+	"SetUserTimeZone":        "a user preference",
+	"SetSetupAgentChanges":   "a user preference",
+	"ApproveSetupChange":     "user approval control for setup agent proposals",
+	"DeclineSetupChange":     "user declining setup agent proposals",
+	"ShareBoard":             "web sign-in only share management (refused to credentials)",
+	"EndBoardShare":          "web sign-in only share management (refused to credentials)",
+	"MarkSupportTrailOpened": "web sign-in only support trail visit mark (refused to credentials)",
+	"StartSupportAccess":     "web sign-in only support access (refused to credentials)",
+	"EndSupportAccess":       "web sign-in only support access (refused to credentials)",
 }
 
 // uiPageRoutes are registered without a method and change no configuration.

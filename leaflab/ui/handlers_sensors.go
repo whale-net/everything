@@ -551,9 +551,10 @@ func (app *App) handleSensorHistory(w http.ResponseWriter, r *http.Request) {
 	}
 
 	layoutData := components.LayoutData{
-		Title:     "Sensor History",
-		User:      user,
-		SetupHelp: app.setupHelpOffered(),
+		Title:         "Sensor History",
+		User:          user,
+		SetupHelp:     app.setupHelpOffered(),
+		SupportNotice: app.supportNotice(r.Context()),
 	}
 
 	if renderErr := RenderTempl(w, r, "Sensor History", pages.SensorHistory(layoutData, boardID, deviceID, sensorID, sensorName, chartData, overlays, query, err)); renderErr != nil {

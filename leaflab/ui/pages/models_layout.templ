@@ -28,7 +28,7 @@ templ ModelsLayout(data ModelsLayoutData) {
 			<script src={ modelassets.URL("theme.js") }></script>
 		</head>
 		<body class="min-h-screen bg-base-200">
-			<nav class="navbar flex-wrap gap-2 bg-neutral text-neutral-content shadow-sm">
+			<nav class="navbar sticky top-0 z-40 flex-wrap gap-2 bg-neutral text-neutral-content shadow-sm">
 				<div class="flex flex-1 flex-wrap items-center gap-2">
 					<a href="/" class="btn btn-ghost text-xl">LeafLab</a>
 					<ul class="menu menu-horizontal flex-wrap px-1">
@@ -36,6 +36,7 @@ templ ModelsLayout(data ModelsLayoutData) {
 						<li><a href="/boards">Boards</a></li>
 						<li><a href="/regions">Regions</a></li>
 						<li><a href="/dashboards/types">Sensor Types</a></li>
+						<li><a href="/models" class="menu-active" aria-current="page">3D models</a></li>
 						<li><a href="/settings">Settings</a></li>
 						<li><a href="/flash">Flash</a></li>
 					</ul>
@@ -58,12 +59,12 @@ templ ModelsLayout(data ModelsLayoutData) {
 					}
 				</div>
 			</nav>
-			<main class="min-h-screen p-4 sm:p-6">
-				<div class="mx-auto max-w-4xl space-y-6">
+			<main class="p-4 sm:p-6">
+				<div class="mx-auto max-w-6xl space-y-8">
 					{ children... }
 				</div>
 			</main>
-			<footer class="p-4 text-center text-sm opacity-70"><a href="/models/licences" class="link">Third-party licences</a></footer>
+			<footer class="border-t border-base-300 p-6 text-center text-sm text-base-content/70"><a href="/models/licences" class="link link-hover">Third-party licences</a></footer>
 		</body>
 	</html>
 }
