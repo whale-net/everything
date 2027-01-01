@@ -1,0 +1,77 @@
+package pages
+
+import "github.com/whale-net/everything/leaflab/ui/components"
+
+// SharedWithMeRow is one open board share granted to the signed-in user.
+type SharedWithMeRow struct {
+	BoardShareID     int64
+	BoardID          int64
+	BoardName        string
+	OwnerDisplayName string
+	ViewOnly         bool
+	Since            string
+}
+
+// SharedByMeRow is one open board share the signed-in user granted.
+type SharedByMeRow struct {
+	BoardShareID         int64
+	BoardID              int64
+	BoardName            string
+	RecipientDisplayName string
+	ViewOnly             bool
+	Since                string
+}
+
+// SharingData is the sharing page's state.
+type SharingData struct {
+	SharedWithMe []SharedWithMeRow
+	SharedByMe   []SharedByMeRow
+	LoadErr      error
+}
+
+// BoardSharePanelData is the owner's Share panel on one board page.
+type BoardSharePanelData struct {
+	BoardID   int64
+	BoardName string
+	Error     string
+	Success   string
+}
+
+// Sharing lists both directions of the caller's board shares.
+templ Sharing(data components.LayoutData, d SharingData) {
+	@components.Layout(data) {
+		<h1 class="text-2xl font-bold mb-4">Sharing</h1>
+		@SharedWithMeSection(d.SharedWithMe, "")
+		@SharedByMeSection(d.SharedByMe, "")
+	}
+}
+
+// SharedWithMeSection is the "Shared with me" list, also the fragment a
+// recipient's remove swaps in place.
+templ SharedWithMeSection(rows []SharedWithMeRow, actionErr string) {
+	<section id="shared-with-me" class="card bg-base-100 border border-base-300 shadow-sm mb-4">
+		<div class="card-body">
+			<h2 class="card-title text-base">Shared with me</h2>
+		</div>
+	</section>
+}
+
+// SharedByMeSection is the "Shared by me" list, also the fragment an owner's
+// withdraw swaps in place.
+templ SharedByMeSection(rows []SharedByMeRow, actionErr string) {
+	<section id="shared-by-me" class="card bg-base-100 border border-base-300 shadow-sm">
+		<div class="card-body">
+			<h2 class="card-title text-base">Shared by me</h2>
+		</div>
+	</section>
+}
+
+// BoardSharePanel is the owner's Share action on one board page: enter the
+// recipient's exact sign-in email, with what a friend will and will not see.
+templ BoardSharePanel(data BoardSharePanelData) {
+	<div id="board-share-panel" class="card bg-base-100 border border-base-300 shadow-sm mb-4">
+		<div class="card-body">
+			<h2 class="card-title text-base">Share this board</h2>
+		</div>
+	</div>
+}

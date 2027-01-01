@@ -518,3 +518,36 @@ func (c *LeafLabClient) GetBrowserFlashCheckIn(ctx context.Context, deviceID str
 	}
 	return resp, nil
 }
+
+// ShareBoard shares one board the caller owns, view-only, with the user whose
+// exact verified sign-in email matches recipientEmail.
+func (c *LeafLabClient) ShareBoard(ctx context.Context, boardID int64, recipientEmail string) (*leaflabapipb.ShareBoardResponse, error) {
+	resp, err := c.api.ShareBoard(ctx, &leaflabapipb.ShareBoardRequest{
+		BoardId:        boardID,
+		RecipientEmail: recipientEmail,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to share board %d: %w", boardID, err)
+	}
+	return resp, nil
+}
+
+// EndBoardShare ends one open board share: the owner withdraws it, or the
+// recipient removes it.
+func (c *LeafLabClient) EndBoardShare(ctx context.Context, shareID int64) (*leaflabapipb.EndBoardShareResponse, error) {
+	resp, err := c.api.EndBoardShare(ctx, &leaflabapipb.EndBoardShareRequest{BoardShareId: shareID})
+	if err != nil {
+		return nil, fmt.Errorf("failed to end board share %d: %w", shareID, err)
+	}
+	return resp, nil
+}
+
+// ListShares lists both directions of the caller's board shares: shared with
+// them and shared by them.
+func (c *LeafLabClient) ListShares(ctx context.Context) (*leaflabapipb.ListSharesResponse, error) {
+	resp, err := c.api.ListShares(ctx, &leaflabapipb.ListSharesRequest{})
+	if err != nil {
+		return nil, fmt.Errorf("failed to list shares: %w", err)
+	}
+	return resp, nil
+}

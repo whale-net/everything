@@ -238,9 +238,16 @@ templ boardWaitingForReadingNotice() {
 }
 
 // boardOverviewTab lists each sensor's latest reading beside its last seven
-// days. Nothing here is editable.
+// days. Sensor readings here are read-only; the owner's Share panel sits above
+// them.
 templ boardOverviewTab(page BoardPageData) {
 	{{ loc, _ := page.timeZone() }}
+	if page.Detail.GetOwnedByCaller() {
+		@BoardSharePanel(BoardSharePanelData{
+			BoardID:   page.Detail.GetBoardId(),
+			BoardName: boardDisplayName(page.Detail.GetBoardName(), page.Detail.GetDeviceId()),
+		})
+	}
 	if len(page.Detail.GetSensors()) == 0 {
 		@boardNoSensors()
 	} else {
