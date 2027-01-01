@@ -33,6 +33,10 @@ Delegated grant consent itself runs in `leaflab-ui` via `libs/go/grpcauth/grantf
 
 A bearer issued by whagent-net (a short-lived Claim JWT) is verified against `LEAFLAB_MCP_WHAGENT_JWKS_URL`, `LEAFLAB_MCP_WHAGENT_ISSUER` and `LEAFLAB_MCP_WHAGENT_AUDIENCE` (see [`ENV.md`](ENV.md)), then forwarded to `leaflab-api` as the credential — no grant exchange, no separate consent. Such a caller is restricted to `claimToolAllowlist` (currently the read-only location, sensor, reading, board, board-diagnosis, chip-type, sensor-change, wiring-history and board-help tools): tools outside it are omitted from `tools/list` and refused on `tools/call` with a message to use LeafLab's pages. Change tools and enrolment or re-pair code tools are never offered. When the three variables are unset, every claim is refused. Every claim auth failure and refused claim tool call logs and traces only its cause, never the token, tool arguments or message text.
 
+## Setup Change Tools (claim callers, gated)
+
+When `LEAFLAB_MCP_SETUP_AGENT_CHANGES_ENABLED` is on, a whagent-net claim caller is offered three additional tools: `get_board_configuration`, `propose_board_change` (returns the LeafLab approval page link and applies nothing) and `get_board_change_status` (awaiting approval, applied, waiting on board, or refused with LeafLab's reason). Direct write tools remain unavailable to claim callers. Off by default; see [`ENV.md`](ENV.md).
+
 ## Read-Only Tools
 
 No change access is needed for these. A call naming an unknown tool fails.

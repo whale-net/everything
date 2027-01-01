@@ -21,6 +21,7 @@ go_library(
         "proto_values.go",
         "read_back_tools.go",
         "server.go",
+        "setup_change_tools.go",
         "tools.go",
         "whagent_auth.go",
         "write.go",

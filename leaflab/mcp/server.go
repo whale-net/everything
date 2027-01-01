@@ -39,6 +39,10 @@ type Config struct {
 	WhagentJWKSURL  string
 	WhagentIssuer   string
 	WhagentAudience string
+
+	// SetupAgentChangesEnabled offers the approval-gated setup change
+	// proposal tools to claim callers. Off by default.
+	SetupAgentChangesEnabled bool
 }
 
 // LeafLabMCPClient is the subset of leaflab-api RPCs used by leaflab-mcp.
@@ -102,6 +106,9 @@ func NewMCPHandlerWithOptions(cfg Config, client LeafLabMCPClient, verifier Toke
 	registerConfigTools(srv, client)
 	registerDiagnoseTools(srv, client)
 	registerHelpTools(srv)
+	if cfg.SetupAgentChangesEnabled {
+		registerSetupChangeTools(srv, client)
+	}
 
 	// Trace every tools/call (including unknown/refused tool calls) with
 	// tool name, caller identity, and outcome. The claim tool gate runs inside

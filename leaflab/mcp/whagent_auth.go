@@ -28,6 +28,8 @@ const (
 	envWhagentIssuer   = "LEAFLAB_MCP_WHAGENT_ISSUER"
 	envWhagentAudience = "LEAFLAB_MCP_WHAGENT_AUDIENCE"
 
+	envSetupAgentChangesEnabled = "LEAFLAB_MCP_SETUP_AGENT_CHANGES_ENABLED"
+
 	// claimCallerOrigin marks a caller authenticated by a whagent-net claim.
 	claimCallerOrigin = "whagent_claim"
 )
@@ -52,6 +54,18 @@ var claimToolAllowlist = map[string]bool{
 	"get_wiring":                true,
 	"troubleshoot_board":        true,
 	"diagnose_board":            true,
+}
+
+// claimSetupChangeTools are the approval-gated proposal tools offered to a
+// claim caller only while LEAFLAB_MCP_SETUP_AGENT_CHANGES_ENABLED is on.
+var claimSetupChangeTools = map[string]bool{
+	toolGetBoardConfiguration: true,
+	toolProposeBoardChange:    true,
+	toolGetBoardChangeStatus:  true,
+}
+
+func setupAgentChangesEnabled() bool {
+	return strings.TrimSpace(os.Getenv(envSetupAgentChangesEnabled)) == "true"
 }
 
 // claimSecretTools are tools that accept or return a password, credential or
@@ -196,7 +210,10 @@ func withClaimCaller(ctx context.Context, claim *whagent.Claim) context.Context 
 // claimToolAllowed reports whether tool name is in the closed claim-caller
 // allowlist.
 func claimToolAllowed(name string) bool {
-	return claimToolAllowlist[name]
+	if claimToolAllowlist[name] {
+		return true
+	}
+	return setupAgentChangesEnabled() && claimSetupChangeTools[name]
 }
 
 // authenticate verifies raw as a whagent-net claim and returns a context that

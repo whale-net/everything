@@ -401,3 +401,9 @@ wiring:
       - sensor_pin: "SD7 and SC7"
         board_pin: "channel 7"
         note: "Channel 7's data pin (SD7) and clock pin (SC7) go to a sensor's SDA and SCL."
+
+board_only_settings:
+  - "The Wi-Fi network the board joins, set on the board's setup hotspot page."
+  - "The board's sticker password, which never leaves the board and LeafLab keeps no copy of."
+  - "Provisioning and dev-update modes, chosen on the board with the BOOT button or its setup page."
+  - "Flashing firmware over USB, including re-enrolling from scratch."
