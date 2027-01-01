@@ -909,6 +909,19 @@ type e2eLeafLabGRPCServer struct {
 	// scopedExportExchanger reads only its owner's sensors, and any other named
 	// sensor is NotFound.
 	sensorOwner map[int64]string
+	// sharedBoards, when set, models view-only friend grants by recipient
+	// subject: subject -> board id -> grant state. Shared rows keep only the
+	// owner's name and drop their location, and are included on opt-in or when
+	// the board (or one of its sensors) is named.
+	sharedBoards map[string]map[int64]e2eSharedBoard
+	// revokeDuringStream ends the recipient's access after the first chunk.
+	revokeDuringStream bool
+}
+
+// e2eSharedBoard is a recipient's view of one shared board.
+type e2eSharedBoard struct {
+	ownerDisplayName string
+	active           bool
 }
 
 // scopedExportExchanger hands each subject a token that names it, so the backend
@@ -941,23 +954,83 @@ func (s *e2eLeafLabGRPCServer) ExportReadings(req *leaflabapipb.ExportReadingsRe
 			s.lastAuthHdr = vals[0]
 		}
 	}
+	subject := scopedExportSubject(s.lastAuthHdr)
+	sharedLeftOut := false
 	if s.sensorOwner != nil {
-		subject := scopedExportSubject(s.lastAuthHdr)
-		requested := req.GetFilter().GetSensorIds()
-		for _, id := range requested {
-			if subject == "" || s.sensorOwner[id] != subject {
-				s.mu.Unlock()
-				return status.Errorf(codes.NotFound, "sensor %d not found", id)
-			}
-		}
-		owned := rows[:0:0]
+		boardOf := make(map[int64]int64, len(rows))
 		for _, row := range rows {
-			if s.sensorOwner[row.sensorID] == subject {
-				owned = append(owned, row)
+			boardOf[row.sensorID] = row.boardID
+		}
+		granted := s.sharedBoards[subject]
+		activeGrant := func(boardID int64) (e2eSharedBoard, bool) {
+			g, ok := granted[boardID]
+			if !ok || !g.active {
+				return e2eSharedBoard{}, false
+			}
+			return g, true
+		}
+		ownedBoard := func(boardID int64) bool {
+			if subject == "" {
+				return false
+			}
+			for _, row := range rows {
+				if row.boardID == boardID && s.sensorOwner[row.sensorID] == subject {
+					return true
+				}
+			}
+			return false
+		}
+		for _, id := range req.GetFilter().GetSensorIds() {
+			if subject == "" || s.sensorOwner[id] != subject {
+				if _, ok := activeGrant(boardOf[id]); !ok {
+					s.mu.Unlock()
+					return status.Errorf(codes.NotFound, "sensor %d not found", id)
+				}
 			}
 		}
-		rows = owned
+		namedBoards := map[int64]bool{}
+		for _, id := range req.GetFilter().GetBoardIds() {
+			namedBoards[id] = true
+			if ownedBoard(id) {
+				continue
+			}
+			if _, ok := activeGrant(id); !ok {
+				s.mu.Unlock()
+				return status.Errorf(codes.NotFound, "board %d not found", id)
+			}
+		}
+		for _, id := range req.GetFilter().GetSensorIds() {
+			namedBoards[boardOf[id]] = true
+		}
+		includeShared := req.GetIncludeShared()
+		restrict := len(req.GetFilter().GetBoardIds()) > 0 || len(req.GetFilter().GetSensorIds()) > 0
+		filtered := rows[:0:0]
+		for _, row := range rows {
+			if restrict && !namedBoards[row.boardID] {
+				continue
+			}
+			if subject != "" && s.sensorOwner[row.sensorID] == subject {
+				filtered = append(filtered, row)
+				continue
+			}
+			grant, shared := activeGrant(row.boardID)
+			if !shared {
+				continue
+			}
+			if includeShared || namedBoards[row.boardID] {
+				row.locationPath = ""
+				row.ownerDisplayName = grant.ownerDisplayName
+				filtered = append(filtered, row)
+				continue
+			}
+			sharedLeftOut = true
+		}
+		if restrict {
+			sharedLeftOut = false
+		}
+		rows = filtered
 	}
+	revokeDuringStream := s.revokeDuringStream
 	s.mu.Unlock()
 
 	now := time.Now().UTC()
@@ -991,13 +1064,17 @@ func (s *e2eLeafLabGRPCServer) ExportReadings(req *leaflabapipb.ExportReadingsRe
 	// Send across two chunks to exercise streaming transfer over TLS.
 	mid := len(payload) / 2
 	if err := stream.Send(&leaflabapipb.ExportReadingsChunk{
-		Start:    timestamppb.New(start),
-		End:      timestamppb.New(end),
-		Zone:     "UTC",
-		Payload:  payload[:mid],
-		RowCount: int64(len(rows)),
+		Start:         timestamppb.New(start),
+		End:           timestamppb.New(end),
+		Zone:          "UTC",
+		Payload:       payload[:mid],
+		RowCount:      int64(len(rows)),
+		SharedLeftOut: sharedLeftOut,
 	}); err != nil {
 		return err
+	}
+	if revokeDuringStream {
+		return status.Error(codes.PermissionDenied, "access to exported content ended")
 	}
 	if err := stream.Send(&leaflabapipb.ExportReadingsChunk{
 		Payload: payload[mid:],
@@ -1485,5 +1562,181 @@ func TestExportHTTPS_NotebookSeesOnlyOwnRows(t *testing.T) {
 	}
 	if env.backend.callCount() != calls {
 		t.Fatalf("backend called for an agent credential")
+	}
+}
+
+// TestExportHTTPS_NotebookSharedContentOptIn drives the notebook-credential
+// export route as a recipient of a friend-shared board: own rows only by
+// default with a notice, shared rows on include-shared or a named item, owner
+// naming on every row, and visible failure once the share ends.
+func TestExportHTTPS_NotebookSharedContentOptIn(t *testing.T) {
+	env := newExportE2EEnvWith(t, scopedExportExchanger{})
+	env.backend.sensorOwner = map[int64]string{1: "alice-sub", 2: "bob-sub"}
+	bobRow := env.rows[0]
+	bobRow.sensorID = 2
+	bobRow.sensorName = "Bob Temp"
+	bobRow.boardID = 20
+	bobRow.boardName = "bob-board"
+	bobRow.locationPath = "Bob's Shed / Shelf 1"
+	bobRow.ownerDisplayName = "Bob Owner"
+	env.backend.rows = append(env.backend.rows, bobRow)
+	grant := e2eSharedBoard{ownerDisplayName: "Bob Owner", active: true}
+	env.backend.sharedBoards = map[string]map[int64]e2eSharedBoard{
+		"alice-sub": {20: grant},
+	}
+
+	ctx := context.Background()
+	aliceToken, _, err := env.store.MintNamed(ctx, "alice-sub", "alice-nb")
+	if err != nil {
+		t.Fatalf("MintNamed alice: %v", err)
+	}
+
+	exportFor := func(params map[string][]string) string {
+		q := url.Values{
+			"format": {"csv"},
+			"from":   {"2026-12-29T09:00:00Z"},
+			"to":     {"2026-12-29T11:00:00Z"},
+		}
+		for k, v := range params {
+			q[k] = v
+		}
+		return env.tlsSrv.URL + "/api/v1/export?" + q.Encode()
+	}
+	readCSV := func(t *testing.T, resp *http.Response) ([][]string, []byte) {
+		t.Helper()
+		body, err := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if err != nil {
+			t.Fatalf("read body: %v", err)
+		}
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("status = %d, want 200; body=%q", resp.StatusCode, string(body))
+		}
+		records, err := csv.NewReader(bytes.NewReader(body)).ReadAll()
+		if err != nil {
+			t.Fatalf("parse CSV: %v", err)
+		}
+		return records, body
+	}
+
+	// Default: own rows only, shared content left out and announced.
+	defResp := env.doExport(t, exportFor(map[string][]string{"sensor_type": {"temperature"}}), aliceToken)
+	defRecords, defBody := readCSV(t, defResp)
+	if got := defResp.Header.Get("X-Export-Shared-Left-Out"); got != "true" {
+		t.Fatalf("X-Export-Shared-Left-Out = %q, want true; body=%q", got, string(defBody))
+	}
+	if len(defRecords) != 3 {
+		t.Fatalf("default rows = %d, want header + 2 own rows", len(defRecords)-1)
+	}
+	for _, rec := range defRecords[1:] {
+		if rec[6] != "10" {
+			t.Fatalf("default export carried board %s, want only own board 10", rec[6])
+		}
+		if rec[10] != "Alice Owner" {
+			t.Fatalf("default row owner_display_name = %q, want Alice Owner", rec[10])
+		}
+	}
+
+	// Opt-in: shared rows join, keep their owner's name and drop location, and
+	// the notice goes away.
+	optResp := env.doExport(t, exportFor(map[string][]string{
+		"sensor_type":    {"temperature"},
+		"include-shared": {"true"},
+	}), aliceToken)
+	optRecords, optBody := readCSV(t, optResp)
+	if got := optResp.Header.Get("X-Export-Shared-Left-Out"); got != "" {
+		t.Fatalf("X-Export-Shared-Left-Out = %q, want absent when included; body=%q", got, string(optBody))
+	}
+	if len(optRecords) != 4 {
+		t.Fatalf("opt-in rows = %d, want header + 3 rows", len(optRecords)-1)
+	}
+	var sharedRow []string
+	for _, rec := range optRecords[1:] {
+		if rec[6] == "20" {
+			sharedRow = rec
+		}
+	}
+	if sharedRow == nil {
+		t.Fatalf("opt-in export missing shared board 20 row; body=%q", string(optBody))
+	}
+	if sharedRow[10] != "Bob Owner" {
+		t.Fatalf("shared row owner_display_name = %q, want Bob Owner", sharedRow[10])
+	}
+	if sharedRow[8] != "" {
+		t.Fatalf("shared row location_path = %q, want empty", sharedRow[8])
+	}
+
+	// Named item: naming the shared board brings it in without include-shared.
+	namedBoardResp := env.doExport(t, exportFor(map[string][]string{"board_id": {"20"}}), aliceToken)
+	namedBoardRecords, _ := readCSV(t, namedBoardResp)
+	if got := namedBoardResp.Header.Get("X-Export-Shared-Left-Out"); got != "" {
+		t.Fatalf("named board notice = %q, want absent", got)
+	}
+	if len(namedBoardRecords) != 2 {
+		t.Fatalf("named board rows = %d, want header + 1 shared row", len(namedBoardRecords)-1)
+	}
+	namedSensorResp := env.doExport(t, exportFor(map[string][]string{"sensor_id": {"2"}}), aliceToken)
+	namedSensorRecords, _ := readCSV(t, namedSensorResp)
+	if len(namedSensorRecords) != 2 {
+		t.Fatalf("named sensor rows = %d, want header + 1 shared row", len(namedSensorRecords)-1)
+	}
+
+	// The audit selection records the include-shared choice on a refused
+	// request (the backend owns success audit).
+	badResp := env.doExport(t, exportFor(map[string][]string{
+		"sensor_type":    {"temperature"},
+		"include-shared": {"true"},
+		"period":         {"today"},
+	}), aliceToken)
+	_ = badResp.Body.Close()
+	if badResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("include-shared with period+from status = %d, want 400", badResp.StatusCode)
+	}
+	var sawIncludeShared bool
+	for _, entry := range env.audit.snapshot() {
+		if strings.Contains(string(entry.SelectionJSON), `"include_shared":true`) {
+			sawIncludeShared = true
+		}
+	}
+	if !sawIncludeShared {
+		t.Fatalf("audit selection never recorded include_shared=true")
+	}
+
+	// Access ends before the download: the named board is gone and a default
+	// export silently drops to own rows with no stale notice.
+	env.backend.sharedBoards["alice-sub"][20] = e2eSharedBoard{ownerDisplayName: "Bob Owner", active: false}
+	endedResp := env.doExport(t, exportFor(map[string][]string{"board_id": {"20"}}), aliceToken)
+	endedBody, _ := io.ReadAll(endedResp.Body)
+	_ = endedResp.Body.Close()
+	if endedResp.StatusCode != http.StatusNotFound {
+		t.Fatalf("ended-share named board status = %d, want 404; body=%q", endedResp.StatusCode, string(endedBody))
+	}
+	if strings.Contains(string(endedBody), "recorded_at") {
+		t.Fatalf("ended-share 404 carried data: %q", string(endedBody))
+	}
+	afterEndResp := env.doExport(t, exportFor(map[string][]string{"sensor_type": {"temperature"}}), aliceToken)
+	afterEndRecords, _ := readCSV(t, afterEndResp)
+	if len(afterEndRecords) != 3 {
+		t.Fatalf("after-end rows = %d, want header + 2 own rows", len(afterEndRecords)-1)
+	}
+	if got := afterEndResp.Header.Get("X-Export-Shared-Left-Out"); got != "" {
+		t.Fatalf("after-end notice = %q, want absent once no share remains", got)
+	}
+
+	// Access ends during the download: the response is aborted, never a clean
+	// short file.
+	env.backend.sharedBoards["alice-sub"][20] = grant
+	env.backend.revokeDuringStream = true
+	midResp := env.doExport(t, exportFor(map[string][]string{
+		"sensor_type":    {"temperature"},
+		"include-shared": {"true"},
+	}), aliceToken)
+	_, readErr := io.ReadAll(midResp.Body)
+	_ = midResp.Body.Close()
+	if midResp.StatusCode != http.StatusOK {
+		t.Fatalf("mid-stream revoke initial status = %d, want 200", midResp.StatusCode)
+	}
+	if readErr == nil {
+		t.Fatalf("expected aborted HTTPS body read error when share ended mid-stream, got clean EOF")
 	}
 }

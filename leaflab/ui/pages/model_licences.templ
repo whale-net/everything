@@ -4,6 +4,12 @@ import (
 	"github.com/whale-net/everything/libs/go/htmxui"
 )
 
+// ModelLicenceLink is one source link shown with a component's notice.
+type ModelLicenceLink struct {
+	Label string
+	URL   string
+}
+
 // ModelLicence is one third-party component's notice row on the licences page.
 type ModelLicence struct {
 	ID          string
@@ -12,6 +18,8 @@ type ModelLicence struct {
 	Copyright   string
 	LicenceName string
 	LicenceText string
+	SHA256      string
+	SourceLinks []ModelLicenceLink
 }
 
 // ModelLicencesPageData is what the third-party licences page renders.
@@ -37,7 +45,17 @@ templ ModelLicencesPage(data ModelLicencesPageData) {
 					<h2 class="card-title">{ licence.Name }</h2>
 					<p>Version { licence.Version }</p>
 					<p>{ licence.Copyright }</p>
+					if licence.SHA256 != "" {
+						<p>sha256 { licence.SHA256 }</p>
+					}
 					<p>{ licence.LicenceName }</p>
+					if len(licence.SourceLinks) > 0 {
+						<ul class="list-disc list-inside">
+							for _, link := range licence.SourceLinks {
+								<li><a class="link" href={ link.URL }>{ link.Label }</a></li>
+							}
+						</ul>
+					}
 					<pre class="whitespace-pre-wrap text-sm">{ licence.LicenceText }</pre>
 				</div>
 			</section>

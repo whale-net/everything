@@ -31,6 +31,7 @@ func (app *App) handleModels(w http.ResponseWriter, r *http.Request) {
 // handleModelDetail serves GET /models/{id}, one model with its STL download.
 func (app *App) handleModelDetail(w http.ResponseWriter, r *http.Request) {
 	setModelPageHeaders(w)
+	w.Header().Set("Content-Security-Policy", modelDetailCSP)
 	w.Header().Set("Cache-Control", "no-store")
 	id := r.PathValue("id")
 	model, ok := models.ByID(id)

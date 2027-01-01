@@ -137,6 +137,7 @@ func buildAssets() []Asset {
 			})
 		}
 	}
+	list = append(list, engineAssets()...)
 	sort.Slice(list, func(i, j int) bool { return list[i].Name < list[j].Name })
 	return list
 }

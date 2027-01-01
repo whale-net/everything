@@ -26,6 +26,64 @@ func TestModelsCSPDeclared(t *testing.T) {
 	}
 }
 
+func TestModelDetailCSPAllowsOnlyWasm(t *testing.T) {
+	assert.Contains(t, modelDetailCSP, "'wasm-unsafe-eval'")
+	for _, forbidden := range []string{"'unsafe-eval'", "unsafe-inline", "http:", "https:"} {
+		assert.NotContains(t, modelDetailCSP, forbidden)
+	}
+}
+
+func TestModelAssetCSPWorkerOnly(t *testing.T) {
+	assert.Equal(t, modelDetailCSP, modelAssetCSP("openscad_worker.js"))
+	for _, name := range []string{"daisyui.css", "theme.js", "perfboard.stl", "openscad.js", "openscad.wasm"} {
+		assert.Equal(t, modelsCSP, modelAssetCSP(name), name)
+	}
+}
+
+func TestModelAssets_WorkerResponseGetsWasmCSP(t *testing.T) {
+	app := &App{}
+	rec := serveModelAsset(app, modelassets.Version(), "openscad_worker.js")
+	assert.Equal(t, modelDetailCSP, rec.Header().Get("Content-Security-Policy"))
+}
+
+func TestModelCSPPerRoute(t *testing.T) {
+	mux := newModelsPageTestMux(t)
+	cookie := modelsPageTestCookie(t, "alice")
+	version := modelassets.Version()
+	routes := []struct {
+		path        string
+		wantWasm    bool
+		mustSucceed bool
+	}{
+		{"/models", false, true},
+		{"/models/mux_box", true, true},
+		{"/models/licences", false, true},
+		{"/models/assets/" + version + "/openscad_worker.js", true, false},
+		{"/models/assets/" + version + "/openscad.js", false, true},
+		{"/models/assets/" + version + "/openscad.wasm", false, true},
+		{"/models/assets/" + version + "/daisyui.css", false, true},
+	}
+	for _, tc := range routes {
+		rec := modelsPageTestGet(mux, tc.path, cookie)
+		if tc.mustSucceed {
+			require.Equal(t, http.StatusOK, rec.Code, tc.path)
+		}
+		csp := rec.Header().Get("Content-Security-Policy")
+		require.NotEmpty(t, csp, tc.path)
+		if tc.wantWasm {
+			assert.Equal(t, modelDetailCSP, csp, tc.path)
+			assert.Contains(t, csp, "'wasm-unsafe-eval'", tc.path)
+		} else {
+			assert.Equal(t, modelsCSP, csp, tc.path)
+			assert.NotContains(t, csp, "wasm-unsafe-eval", tc.path)
+		}
+		for _, forbidden := range []string{"'unsafe-eval'", "http:", "https:"} {
+			assert.NotContains(t, csp, forbidden, tc.path)
+		}
+		assert.Equal(t, "nosniff", rec.Header().Get("X-Content-Type-Options"), tc.path)
+	}
+}
+
 func serveModelAsset(app *App, version, name string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(http.MethodGet, "/models/assets/"+version+"/"+name, nil)
 	req.SetPathValue("version", version)
@@ -137,6 +195,46 @@ func TestModelAsset_SlowReaderReceivesLargestSTL(t *testing.T) {
 		time.Sleep(2 * time.Millisecond)
 	}
 	assert.Equal(t, largest.Data, got)
+}
+
+func TestModelAsset_SlowReaderReceivesEngineWasm(t *testing.T) {
+	app := &App{}
+	var wasm modelassets.Asset
+	for _, asset := range modelassets.All() {
+		if asset.Name == "openscad.wasm" {
+			wasm = asset
+		}
+	}
+	require.Equal(t, "openscad.wasm", wasm.Name)
+	require.Greater(t, len(wasm.Data), 1<<20)
+	assert.Equal(t, "application/wasm", wasm.ContentType)
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /models/assets/{version}/{name}", app.handleModelAsset)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	srv := &http.Server{Handler: mux, WriteTimeout: 100 * time.Millisecond}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+
+	client := &http.Client{Timeout: 15 * time.Second}
+	resp, err := client.Get("http://" + ln.Addr().String() + modelassets.URL(wasm.Name))
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+
+	var got []byte
+	buf := make([]byte, 32*1024)
+	for {
+		n, readErr := resp.Body.Read(buf)
+		got = append(got, buf[:n]...)
+		if readErr == io.EOF {
+			break
+		}
+		require.NoError(t, readErr)
+		time.Sleep(2 * time.Millisecond)
+	}
+	assert.Equal(t, wasm.Data, got)
 }
 
 func TestModelAssetsRoute_UnauthenticatedRefused(t *testing.T) {
