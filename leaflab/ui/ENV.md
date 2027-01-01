@@ -39,7 +39,7 @@ access: `/authorize`, `/token` and `/register` answer `503`, `GET
 
 ## Board events
 
-The board page's overview and edit views hold an SSE stream
+The board page's overview, sensor changes and edit views hold an SSE stream
 (`GET /boards/{board_id}/events`). The UI consumes the `leaflab-events` topic
 exchange through its own auto-delete, server-named queue and re-renders the
 page's status region on each event and every 8 s. With `RABBITMQ_URL` unset, or

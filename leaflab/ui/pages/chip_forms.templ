@@ -207,7 +207,7 @@ templ chipFormOutcome(boardID int64, state ChipFormState) {
 	}
 	if state.Sent {
 		<div role="status" class="alert alert-success text-sm">
-			<span>Change sent to the board. <a href={ boardTabHref(boardID, TabOverview) } class="link">Track it on Overview</a></span>
+			<span>Change sent to the board. <a href={ boardTabHref(boardID, TabSensorHistory) } class="link">Track it on Sensor changes</a></span>
 		</div>
 	}
 }

@@ -144,12 +144,14 @@ func (app *App) loadBoardPage(w http.ResponseWriter, r *http.Request, boardID in
 	}
 	switch page.Tab {
 	case pages.TabOverview:
+		app.loadTimeZone(ctx, &wg, &page)
 		wg.Go(func() {
 			page.Figures, page.FiguresErr = app.api.QueryReadings(ctx, buildSensorFiguresRequest(boardID, time.Now()))
 			if page.FiguresErr != nil {
 				app.log().Warn("QueryReadings (board 7-day figures) failed", "board_id", boardID, "err", page.FiguresErr)
 			}
 		})
+	case pages.TabSensorHistory:
 		app.loadSensorChanges(ctx, &wg, &page, boardID)
 		wg.Go(func() {
 			page.Wiring, page.WiringErr = app.loadWiringHistory(ctx, resp.GetSensors())
@@ -195,11 +197,16 @@ func showAllSensors(r *http.Request) bool {
 	return q.Get("sensors") == "all"
 }
 
-// loadSensorChanges fetches the change list and the zone its times show in.
-func (app *App) loadSensorChanges(ctx context.Context, wg *sync.WaitGroup, page *pages.BoardPageData, boardID int64) {
+// loadTimeZone fetches the zone a view's times show in.
+func (app *App) loadTimeZone(ctx context.Context, wg *sync.WaitGroup, page *pages.BoardPageData) {
 	wg.Go(func() {
 		page.TimeZone, page.TimeLocation = app.userTimeZone(ctx)
 	})
+}
+
+// loadSensorChanges fetches the change list and the zone its times show in.
+func (app *App) loadSensorChanges(ctx context.Context, wg *sync.WaitGroup, page *pages.BoardPageData, boardID int64) {
+	app.loadTimeZone(ctx, wg, page)
 	wg.Go(func() {
 		changes, err := app.api.ListSensorChanges(ctx, boardID)
 		if err != nil {

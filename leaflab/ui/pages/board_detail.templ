@@ -60,6 +60,8 @@ type BoardPageData struct {
 	ShowAll    bool
 	Figures    *leaflabapipb.QueryReadingsResponse
 	FiguresErr error
+
+	// Owner only: the sensor changes view and the edit view's change list.
 	// Submitted sensor changes, newest first, and each sensor's wiring periods.
 	// Times show in TimeLocation; nil means UTC.
 	Changes      []*leaflabapipb.SensorChange
@@ -118,7 +120,7 @@ templ BoardPage(page BoardPageData) {
 				case TabHistory:
 					@boardHistoryTab(page)
 				case TabSensorHistory:
-					@boardSensorHistoryTab(page)
+					@boardLiveRegion(page)
 				case TabEdit:
 					@boardLiveRegion(page)
 					@boardEditTab(page)
@@ -188,17 +190,12 @@ templ boardTabs(page BoardPageData) {
 		@boardTabLink(id, TabOverview, "Overview", page.Tab)
 		if page.Detail.GetOwnedByCaller() {
 			@boardTabLink(id, TabHistory, "Build history", page.Tab)
-				@boardTabLink(id, TabSensorHistory, "Sensor changes", page.Tab)
+			@boardTabLink(id, TabSensorHistory, "Sensor changes", page.Tab)
 		}
 		if page.Tab == TabEdit {
 			@boardTabLink(id, TabEdit, "Edit", page.Tab)
 		}
 	</div>
-}
-
-// boardSensorHistoryTab is the owner-only sensor history view. Scaffold: content lands in implementation.
-templ boardSensorHistoryTab(page BoardPageData) {
-	<div id="board-sensor-history" class="text-base-content/70">Sensor history</div>
 }
 
 templ boardTabLink(boardID int64, tab BoardTab, label string, current BoardTab) {
@@ -231,13 +228,7 @@ templ boardWaitingForReadingNotice() {
 // boardOverviewTab lists each sensor's latest reading beside its last seven
 // days. Nothing here is editable.
 templ boardOverviewTab(page BoardPageData) {
-	{{ loc, tzLabel := page.timeZone() }}
-	@SensorChangeList(page.Changes, page.ChangesErr, loc, tzLabel)
-	if page.WiringErr != nil {
-		<div role="alert" class="alert alert-error text-sm mb-4">
-			<span>Could not load wiring history. Reload the page to try again.</span>
-		</div>
-	}
+	{{ loc, _ := page.timeZone() }}
 	if len(page.Detail.GetSensors()) == 0 {
 		@boardNoSensors()
 	} else {
@@ -270,14 +261,14 @@ templ boardOverviewTab(page BoardPageData) {
 			}
 			<ul>
 				for _, sensor := range listed {
-					@sensorSummary(page.Detail.GetBoardId(), page.Detail.GetDeviceId(), sensor, page.Figures, page.FiguresErr, page.Wiring[sensor.GetSensorId()], loc)
+					@sensorSummary(page.Detail.GetBoardId(), page.Detail.GetDeviceId(), sensor, page.Figures, page.FiguresErr, loc)
 				}
 			</ul>
 		</div>
 	}
 }
 
-templ sensorSummary(boardID int64, deviceID string, sensor *leaflabapipb.SensorDetail, figures *leaflabapipb.QueryReadingsResponse, figuresErr error, wiring []*leaflabapipb.WiringPeriod, loc *time.Location) {
+templ sensorSummary(boardID int64, deviceID string, sensor *leaflabapipb.SensorDetail, figures *leaflabapipb.QueryReadingsResponse, figuresErr error, loc *time.Location) {
 	<li class="grid gap-3 border-b border-base-300 p-4 last:border-b-0 lg:grid-cols-[minmax(0,1fr)_11rem_minmax(0,2fr)_auto] lg:items-center">
 		<div class="min-w-0">
 			<h3 class="font-medium break-words">{ sensor.GetSensorName() }</h3>
@@ -309,6 +300,41 @@ templ sensorSummary(boardID int64, deviceID string, sensor *leaflabapipb.SensorD
 		<div class="lg:text-right">
 			<a href={ templ.URL(sensorHistoryHref(boardID, deviceID, sensor)) } class="btn btn-ghost">History</a>
 		</div>
+	</li>
+}
+
+// boardSensorHistoryLive is the owner-only sensor changes view: submitted
+// changes, then every sensor's wiring history, retired and inactive included.
+templ boardSensorHistoryLive(page BoardPageData) {
+	{{ loc, tzLabel := page.timeZone() }}
+	@SensorChangeList(page.Changes, page.ChangesErr, loc, tzLabel)
+	if page.WiringErr != nil {
+		<div role="alert" class="alert alert-error text-sm mb-4">
+			<span>Could not load wiring history. Reload the page to try again.</span>
+		</div>
+	}
+	if len(page.Detail.GetSensors()) > 0 {
+		<div class="card bg-base-100 border border-base-300 shadow-sm mb-4">
+			<div class="border-b border-base-300 px-4 py-3">
+				<h2 class="card-title text-base">Wiring history</h2>
+				<p class="text-sm text-base-content/70">{ "Times in " + tzLabel }</p>
+			</div>
+			<ul>
+				for _, sensor := range page.Detail.GetSensors() {
+					@sensorWiringRow(sensor, page.Wiring[sensor.GetSensorId()], loc)
+				}
+			</ul>
+		</div>
+	}
+}
+
+templ sensorWiringRow(sensor *leaflabapipb.SensorDetail, wiring []*leaflabapipb.WiringPeriod, loc *time.Location) {
+	<li class="flex flex-col gap-2 border-b border-base-300 p-4 last:border-b-0">
+		<div class="flex flex-wrap items-center gap-2">
+			<h3 class="font-medium break-words">{ sensor.GetSensorName() }</h3>
+			<span class="text-sm text-base-content/70">{ sensor.GetSensorTypeName() }</span>
+			@sensorStatusBadges(sensor)
+		</div>
 		if len(wiring) > 0 {
 			// Pushed updates replace this element; Alpine keeps it open if it was.
 			<details
@@ -316,11 +342,12 @@ templ sensorSummary(boardID int64, deviceID string, sensor *leaflabapipb.SensorD
 				x-data
 				x-init="$el.open = !!window.openWiring?.[$el.id]"
 				x-on:toggle="(window.openWiring ||= {})[$el.id] = $el.open"
-				class="lg:col-span-4"
 			>
-				<summary class="cursor-pointer text-sm">Wiring history</summary>
+				<summary class="cursor-pointer text-sm">Wiring periods</summary>
 				@WiringHistoryList(wiring, loc)
 			</details>
+		} else {
+			<p class="text-sm text-base-content/70">No wiring recorded.</p>
 		}
 	</li>
 }
