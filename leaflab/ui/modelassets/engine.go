@@ -1,7 +1,9 @@
 package modelassets
 
 import (
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"encoding/json"
 )
 
@@ -34,14 +36,28 @@ type engineLibrary struct {
 	Version     string `json:"version"`
 	Copyright   string `json:"copyright"`
 	LicenceName string `json:"licence_name"`
+	// VersionBestKnown marks a version upstream does not pin: the Makefile
+	// clones the library from a default branch, so the recorded number is the
+	// best-known one rather than a build pin.
+	VersionBestKnown bool `json:"version_best_known,omitempty"`
 }
 
 type engineManifest struct {
-	OpenSCADVersion string          `json:"openscad_version"`
-	EngineSHA256    string          `json:"engine_sha256"`
-	Notice          string          `json:"notice"`
-	SourceLinks     []SourceLink    `json:"source_links"`
-	Libraries       []engineLibrary `json:"libraries"`
+	OpenSCADVersion string `json:"openscad_version"`
+	// EngineSHA256 hashes the upstream release archive named by
+	// EngineSHA256Subject, not the served openscad.wasm.
+	EngineSHA256        string          `json:"engine_sha256"`
+	EngineSHA256Subject string          `json:"engine_sha256_subject"`
+	Notice              string          `json:"notice"`
+	SourceLinks         []SourceLink    `json:"source_links"`
+	Libraries           []engineLibrary `json:"libraries"`
+}
+
+// servedWasmSHA256 is the hex sha256 of the openscad.wasm served from
+// /models/assets/, so a user can verify the file the browser is handed.
+func servedWasmSHA256() string {
+	sum := sha256.Sum256(engineWasm)
+	return hex.EncodeToString(sum[:])
 }
 
 func mustEngineManifest() engineManifest {
@@ -83,17 +99,22 @@ func engineComponents() []Component {
 			LicenceName: "GPL-3.0-or-later, NO WARRANTY",
 			LicenceText: engineLicenceText(engineComponentID),
 			SHA256:      manifest.EngineSHA256,
-			SourceLinks: manifest.SourceLinks,
+			// SHA256Subject says which artefact SHA256 hashes (the upstream
+			// release zip); ServedWASMSHA256 covers the file actually served.
+			SHA256Subject:    manifest.EngineSHA256Subject,
+			ServedWASMSHA256: servedWasmSHA256(),
+			SourceLinks:      manifest.SourceLinks,
 		},
 	}
 	for _, library := range manifest.Libraries {
 		components = append(components, Component{
-			ID:          library.ID,
-			Name:        library.Name,
-			Version:     library.Version,
-			Copyright:   library.Copyright,
-			LicenceName: library.LicenceName,
-			LicenceText: engineLicenceText(library.ID),
+			ID:               library.ID,
+			Name:             library.Name,
+			Version:          library.Version,
+			Copyright:        library.Copyright,
+			LicenceName:      library.LicenceName,
+			LicenceText:      engineLicenceText(library.ID),
+			VersionBestKnown: library.VersionBestKnown,
 		})
 	}
 	return components

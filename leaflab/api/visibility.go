@@ -28,6 +28,8 @@ type VisibleBoard struct {
 	AccessLevel      AccessLevel
 	// Shared is true when access comes from a friend grant, not ownership.
 	Shared bool
+	// Support is true when access comes from an honoured support grant.
+	Support bool
 }
 
 // Sees reports whether t falls inside the caller's history window.
@@ -140,6 +142,7 @@ func (r *Repository) ListVisibleBoards(ctx context.Context, userID int64) (map[i
 			OwnerDisplayName: ans.OwnerDisplayName,
 			AccessLevel:      ans.Level,
 			Shared:           shared,
+			Support:          res.supportAccessID != 0,
 		}
 		out[boardID] = v
 	}

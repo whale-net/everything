@@ -1,6 +1,8 @@
 package modelassets
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"strings"
 	"testing"
 
@@ -107,4 +109,74 @@ func TestAssetsWithLicenceHeaderAreAttributed(t *testing.T) {
 			}
 		}
 	}
+}
+
+// unpinnedEngineLibraries are cloned from default branches by the
+// openscad-wasm Makefile at 225b86a01, so their listed version is the
+// best-known one, not a pin.
+var unpinnedEngineLibraries = []string{
+	"cairo", "libffi", "eigen", "fontconfig", "freetype", "harfbuzz",
+	"libexpat", "liblzma", "libzip", "zlib", "libxml2", "doubleconversion",
+}
+
+func TestUnpinnedEngineLibrariesAreMarkedBestKnown(t *testing.T) {
+	byID := componentsByID(t)
+	unpinned := map[string]bool{}
+	for _, id := range unpinnedEngineLibraries {
+		unpinned[id] = true
+		library, ok := byID[id]
+		require.True(t, ok, "manifest missing engine library %q", id)
+		assert.True(t, library.VersionBestKnown, "library %q is unpinned upstream and must be marked version_best_known", id)
+	}
+	for _, component := range Components() {
+		if unpinned[component.ID] {
+			continue
+		}
+		assert.False(t, component.VersionBestKnown, "component %q is pinned and must not be marked best-known", component.ID)
+	}
+}
+
+func TestEngineNoticeDoesNotClaimRetiredSourceTarball(t *testing.T) {
+	for _, component := range Components() {
+		assert.NotContains(t, component.LicenceText, "openscad-source.tar.gz", "component %q still claims the retired source tarball", component.ID)
+	}
+	engine := componentsByID(t)[engineComponentID]
+	assert.Contains(t, engine.LicenceText, "release source archive")
+	assert.Contains(t, engine.LicenceText, "openscad-wasm build scripts")
+	assert.Contains(t, engine.LicenceText, "/models/licences")
+}
+
+func TestEngineNoticeNamesWhatEachSHA256Hashes(t *testing.T) {
+	engine := componentsByID(t)[engineComponentID]
+	assert.Equal(t, mustEngineManifest().EngineSHA256, engine.SHA256)
+	assert.Contains(t, engine.SHA256Subject, "WebAssembly-web.zip", "engine sha256 must say it hashes the upstream release archive")
+	assert.Equal(t, servedWasmSHA256(), engine.ServedWASMSHA256, "served openscad.wasm sha256 must hash the embedded wasm")
+	assert.Len(t, engine.ServedWASMSHA256, 64)
+}
+
+// TestServedWASMSHA256VerifiesServedAsset hashes the bytes the asset registry
+// serves, independently of servedWasmSHA256, so the displayed digest really
+// verifies the file a browser downloads.
+func TestServedWASMSHA256VerifiesServedAsset(t *testing.T) {
+	engine := componentsByID(t)[engineComponentID]
+	wasm := assetByName(t, "openscad.wasm")
+	sum := sha256.Sum256(wasm.Data)
+	assert.Equal(t, hex.EncodeToString(sum[:]), engine.ServedWASMSHA256, "displayed served-wasm sha256 must match the bytes served from /models/assets/")
+	assert.NotEqual(t, engine.SHA256, engine.ServedWASMSHA256, "upstream release archive sha256 and served wasm sha256 are different artefacts")
+}
+
+// TestEngineSourceLinksPointAtServedSources checks the notice points at the
+// upstream release source archive and the openscad-wasm build scripts at the
+// pinned commit, since openscad-source.tar.gz is no longer published.
+func TestEngineSourceLinksPointAtServedSources(t *testing.T) {
+	engine := componentsByID(t)[engineComponentID]
+	var urls []string
+	for _, link := range engine.SourceLinks {
+		urls = append(urls, link.URL)
+	}
+	joined := strings.Join(urls, "\n")
+	assert.Contains(t, joined, "openscad/releases/download/openscad-"+openscadVersionPinned+"/", "source links must include the OpenSCAD release source archive")
+	assert.Contains(t, joined, "openscad-wasm/blob/225b86a01/", "source links must include the openscad-wasm build scripts at the pinned commit")
+	assert.Contains(t, engine.LicenceText, "release source archive")
+	assert.Contains(t, engine.LicenceText, "openscad-wasm build scripts at the pinned commit")
 }

@@ -72,6 +72,9 @@ func refuseSetupAgentSettingsCaller(ctx context.Context, action string) error {
 
 // GetSetupAgentSettings returns the calling user's setup-agent change setting.
 func (s *LeafLabAPIServer) GetSetupAgentSettings(ctx context.Context, _ *pb.GetSetupAgentSettingsRequest) (*pb.GetSetupAgentSettingsResponse, error) {
+	if err := s.refuseSupportCall(ctx); err != nil {
+		return nil, err
+	}
 	if err := refuseSetupAgentSettingsCaller(ctx, "read the setup-agent change setting"); err != nil {
 		return nil, err
 	}
@@ -92,6 +95,9 @@ func (s *LeafLabAPIServer) GetSetupAgentSettings(ctx context.Context, _ *pb.GetS
 
 // SetSetupAgentChanges sets the calling user's setup-agent change setting.
 func (s *LeafLabAPIServer) SetSetupAgentChanges(ctx context.Context, req *pb.SetSetupAgentChangesRequest) (*pb.SetSetupAgentChangesResponse, error) {
+	if err := s.refuseSupportCall(ctx); err != nil {
+		return nil, err
+	}
 	if err := refuseSetupAgentSettingsCaller(ctx, "change the setup-agent change setting"); err != nil {
 		return nil, err
 	}

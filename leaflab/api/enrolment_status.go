@@ -14,6 +14,9 @@ import (
 // GetEnrolmentCodeStatus tells a code's issuer what became of it. Anyone else
 // gets NotFound, so handles cannot be probed.
 func (s *LeafLabAPIServer) GetEnrolmentCodeStatus(ctx context.Context, req *pb.GetEnrolmentCodeStatusRequest) (*pb.GetEnrolmentCodeStatusResponse, error) {
+	if err := s.refuseSupportCall(ctx); err != nil {
+		return nil, err
+	}
 	callerUserID, err := s.callerUserID(ctx)
 	if err != nil {
 		return nil, err
