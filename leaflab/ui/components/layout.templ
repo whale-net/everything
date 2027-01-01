@@ -31,6 +31,16 @@ type LayoutData struct {
 	// the page content (whose content it is, when it ends, and an end control).
 	// Nil on every ordinary page.
 	SupportBanner templ.Component
+	// SupportPrefix is the /support/{access_id} URL prefix while viewing a
+	// support access. Empty on every ordinary page.
+	SupportPrefix string
+}
+
+func brandHref(supportPrefix string) string {
+	if supportPrefix != "" {
+		return supportPrefix
+	}
+	return "/"
 }
 
 // SupportNotice is the new-visit notice data rendered on every signed-in page.
@@ -46,21 +56,28 @@ type SupportNotice struct {
 // re-parent). "Admin" links to the admin ownership screen (#1777: FR11-FR14)
 // and renders only when isAdmin is true — see LayoutData.IsAdmin's doc
 // comment for why hiding it here is presentation only.
-templ nav(isAdmin, setupHelp bool) {
+templ nav(isAdmin, setupHelp bool, supportPrefix string) {
 	<ul class="menu menu-horizontal px-1">
-		<li><a href="/">Home</a></li>
-		<li><a href="/boards">Boards</a></li>
-		<li><a href="/sharing">Sharing</a></li>
-		<li><a href="/regions">Regions</a></li>
-		<li><a href="/dashboards/types">Sensor Types</a></li>
-		<li><a href="/settings">Settings</a></li>
-		<li><a href="/flash">Flash</a></li>
-		<li><a href="/models">3D models</a></li>
-		if setupHelp {
-			<li><a href="/help/setup">Setup help</a></li>
-		}
-		if isAdmin {
-			<li><a href="/admin/boards">Admin</a></li>
+		if supportPrefix != "" {
+			<li><a href={ templ.URL(supportPrefix) }>Home</a></li>
+			<li><a href={ templ.URL(supportPrefix + "/boards") }>Boards</a></li>
+			<li><a href={ templ.URL(supportPrefix + "/regions") }>Locations</a></li>
+			<li><a href={ templ.URL(supportPrefix + "/dashboards/types") }>Sensor Types</a></li>
+		} else {
+			<li><a href="/">Home</a></li>
+			<li><a href="/boards">Boards</a></li>
+			<li><a href="/sharing">Sharing</a></li>
+			<li><a href="/regions">Regions</a></li>
+			<li><a href="/dashboards/types">Sensor Types</a></li>
+			<li><a href="/settings">Settings</a></li>
+			<li><a href="/flash">Flash</a></li>
+			<li><a href="/models">3D models</a></li>
+			if setupHelp {
+				<li><a href="/help/setup">Setup help</a></li>
+			}
+			if isAdmin {
+				<li><a href="/admin/boards">Admin</a></li>
+			}
 		}
 	</ul>
 }
@@ -88,8 +105,8 @@ templ Layout(data LayoutData) {
 	@htmxui.Shell(htmxui.ShellData{
 		Title:      data.Title,
 		BrandLabel: "LeafLab",
-		BrandHref:  "/",
-		Nav:        nav(data.IsAdmin, data.SetupHelp),
+		BrandHref:  brandHref(data.SupportPrefix),
+		Nav:        nav(data.IsAdmin, data.SetupHelp, data.SupportPrefix),
 		HeaderRight: htmxui.UserMenu(htmxui.UserMenuData{
 			IdentityLabel: identityLabel(data.User),
 			LogoutHref:    "/auth/logout",

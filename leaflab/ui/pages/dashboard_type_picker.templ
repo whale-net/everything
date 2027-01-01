@@ -43,7 +43,7 @@ templ DashboardTypePicker(model DashboardTypePickerModel) {
 					<ul class="divide-y divide-base-200">
 						for _, sensorType := range model.SensorTypes {
 							<li>
-								<a href={ templ.URL(sensorTypeDashboardHref(sensorType)) } class="flex items-center justify-between px-5 py-3 hover:bg-base-200/60 transition-colors">
+								<a href={ templ.URL(model.Layout.SupportPrefix + sensorTypeDashboardHref(sensorType)) } class="flex items-center justify-between px-5 py-3 hover:bg-base-200/60 transition-colors">
 									<span class="font-medium">{ sensorType }</span>
 									<span class="text-sm text-base-content/60">View dashboard &rarr;</span>
 								</a>

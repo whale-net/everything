@@ -40,12 +40,12 @@ func (app *App) resolveDashboardLocation(w http.ResponseWriter, r *http.Request)
 func (app *App) handleSensorTypePicker(w http.ResponseWriter, r *http.Request) {
 	user := htmxauth.GetUser(r.Context())
 	model := pages.DashboardTypePickerModel{
-		Layout: components.LayoutData{
+		Layout: app.supportLayout(r.Context(), components.LayoutData{
 			Title:         "Sensor Type Dashboards",
 			User:          user,
 			SetupHelp:     app.setupHelpOffered(),
 			SupportNotice: app.supportNotice(r.Context()),
-		},
+		}),
 	}
 
 	resp, err := app.api.ListSensorTypes(r.Context())
@@ -90,18 +90,22 @@ func (app *App) handleSensorTypeDashboard(w http.ResponseWriter, r *http.Request
 
 	user := htmxauth.GetUser(r.Context())
 	title := fmt.Sprintf("%s Dashboard", sensorType)
+	prefix := ""
+	if sv := supportViewFromContext(r.Context()); sv != nil {
+		prefix = sv.Prefix
+	}
 	model := pages.DashboardPageModel{
-		Layout: components.LayoutData{
+		Layout: app.supportLayout(r.Context(), components.LayoutData{
 			Title:         title,
 			User:          user,
 			SetupHelp:     app.setupHelpOffered(),
 			SupportNotice: app.supportNotice(r.Context()),
-		},
+		}),
 		Title:        title,
 		Subtitle:     "Every sensor of this type across all locations and boards",
-		BackHref:     "/dashboards/types",
+		BackHref:     prefix + "/dashboards/types",
 		BackLabel:    "Sensor Types",
-		BasePath:     "/dashboards/types/" + url.PathEscape(sensorType),
+		BasePath:     prefix + "/dashboards/types/" + url.PathEscape(sensorType),
 		From:         dr.From.Unix(),
 		To:           dr.To.Unix(),
 		TimeZone:     dr.TimeZone,

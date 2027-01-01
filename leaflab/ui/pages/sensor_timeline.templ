@@ -21,6 +21,8 @@ type SensorTimelinePage struct {
 	Now      time.Time
 	// Shared is a view-only board share, so location and wiring are hidden.
 	Shared bool
+	// SupportPrefix is the /support/{access_id} URL prefix in support view.
+	SupportPrefix string
 }
 
 // rows are the listed sensors and how many are hidden.
@@ -100,7 +102,7 @@ func (p SensorTimelinePage) barTitle(period *leaflabapipb.SensorTimelinePeriod) 
 templ SensorTimeline(data components.LayoutData, page SensorTimelinePage) {
 	@components.Layout(data) {
 		<div class="mb-4">
-			<a href={ templ.URL(fmt.Sprintf("/boards/%d", page.BoardID)) } class="link link-hover text-sm text-base-content/70">&larr; Back to board</a>
+			<a href={ templ.URL(fmt.Sprintf("%s/boards/%d", page.SupportPrefix, page.BoardID)) } class="link link-hover text-sm text-base-content/70">&larr; Back to board</a>
 		</div>
 		if page.LoadErr != nil {
 			<h1 class="text-2xl font-bold mb-4">Sensor timeline</h1>
@@ -129,9 +131,9 @@ templ sensorTimelineBody(page SensorTimelinePage) {
 		<div class="flex flex-wrap items-center gap-2">
 			if hidden > 0 {
 				<span class="text-sm text-base-content/70">{ hiddenSensorsText(hidden) }</span>
-				<a href={ templ.URL(fmt.Sprintf("/boards/%d/timeline?sensors=all", page.BoardID)) } class="btn btn-outline">Include inactive and retired</a>
+				<a href={ templ.URL(fmt.Sprintf("%s/boards/%d/timeline?sensors=all", page.SupportPrefix, page.BoardID)) } class="btn btn-outline">Include inactive and retired</a>
 			} else if page.ShowAll {
-				<a href={ templ.URL(fmt.Sprintf("/boards/%d/timeline", page.BoardID)) } class="btn btn-outline">Active sensors only</a>
+				<a href={ templ.URL(fmt.Sprintf("%s/boards/%d/timeline", page.SupportPrefix, page.BoardID)) } class="btn btn-outline">Active sensors only</a>
 			}
 		</div>
 	</div>

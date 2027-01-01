@@ -58,12 +58,12 @@ func (app *App) handleRegions(w http.ResponseWriter, r *http.Request) {
 	// generated proto getters nil-check their receiver and return the zero
 	// value. On success, the rendered forest doubles as the pickers' option
 	// source -- the top-level view already contains every region.
-	layoutData := components.LayoutData{
+	layoutData := app.supportLayout(r.Context(), components.LayoutData{
 		Title:         "Regions",
 		User:          user,
 		SetupHelp:     app.setupHelpOffered(),
 		SupportNotice: app.supportNotice(r.Context()),
-	}
+	})
 	if renderErr := RenderTempl(w, r, "Regions", pages.Regions(
 		layoutData,
 		resp.GetRegions(),
@@ -137,12 +137,12 @@ func (app *App) handleRegionDetail(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	layoutData := components.LayoutData{
+	layoutData := app.supportLayout(r.Context(), components.LayoutData{
 		Title:         "Region Detail",
 		User:          user,
 		SetupHelp:     app.setupHelpOffered(),
 		SupportNotice: app.supportNotice(r.Context()),
-	}
+	})
 	if renderErr := RenderTempl(w, r, "Region Detail", pages.Regions(
 		layoutData,
 		resp.GetRegions(),

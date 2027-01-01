@@ -15,12 +15,12 @@ import (
 func (app *App) handleHome(w http.ResponseWriter, r *http.Request) {
 	user := htmxauth.GetUser(r.Context())
 
-	layoutData := components.LayoutData{
+	layoutData := app.supportLayout(r.Context(), components.LayoutData{
 		Title:         "LeafLab",
 		User:          user,
 		SetupHelp:     app.setupHelpOffered(),
 		SupportNotice: app.supportNotice(r.Context()),
-	}
+	})
 
 	if err := RenderTempl(w, r, "LeafLab", pages.Home(layoutData)); err != nil {
 		app.log().Error("failed to render home page", "err", err)

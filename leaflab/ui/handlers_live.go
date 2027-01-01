@@ -138,10 +138,11 @@ func (app *App) handleBoardEvents(w http.ResponseWriter, r *http.Request) {
 // support access at GET /support/{access_id}/boards/{board_id}/events. Every
 // delivery attaches the support-access metadata alongside the reacquired token.
 func (app *App) handleSupportViewBoardEvents(w http.ResponseWriter, r *http.Request) {
-	if _, ok := supportAccessIDFromPath(w, r); !ok {
+	r, _, ok := app.supportViewRequest(w, r)
+	if !ok {
 		return
 	}
-	supportViewNotImplemented(w)
+	app.handleBoardEvents(w, r)
 }
 
 // loadBoardForStream reads the board as the caller, so NotFound means the
@@ -184,6 +185,10 @@ func (app *App) renderBoardLive(r *http.Request, cancel context.CancelFunc, boar
 		tab = pages.TabOverview
 	}
 	page := pages.BoardPageData{Tab: tab, Detail: detail, ShowAll: showAllSensors(r)}
+	if sv := supportViewFromContext(r.Context()); sv != nil {
+		page.SupportPrefix = sv.Prefix
+		page.SupportView = true
+	}
 	var wg sync.WaitGroup
 	switch tab {
 	case pages.TabOverview:

@@ -149,6 +149,11 @@ func (app *App) handleBoardDashboard(w http.ResponseWriter, r *http.Request) {
 	}
 
 	basePath := fmt.Sprintf("/boards/%d/dashboard", boardID)
+	backHref := fmt.Sprintf("/boards/%d", boardID)
+	if sv := supportViewFromContext(r.Context()); sv != nil {
+		basePath = sv.Prefix + basePath
+		backHref = sv.Prefix + backHref
+	}
 	showAll := showAllSensors(r)
 
 	var (
@@ -190,14 +195,14 @@ func (app *App) handleBoardDashboard(w http.ResponseWriter, r *http.Request) {
 
 	title := boardDashboardTitle(boardID, readingsResp.GetSeries(), sensors)
 	model := pages.DashboardPageModel{
-		Layout: components.LayoutData{
+		Layout: app.supportLayout(r.Context(), components.LayoutData{
 			Title:         title,
 			User:          user,
 			SetupHelp:     app.setupHelpOffered(),
 			SupportNotice: app.supportNotice(r.Context()),
-		},
+		}),
 		Title:         title,
-		BackHref:      fmt.Sprintf("/boards/%d", boardID),
+		BackHref:      backHref,
 		BackLabel:     "Back to board",
 		BasePath:      basePath,
 		From:          rng.From.Unix(),
