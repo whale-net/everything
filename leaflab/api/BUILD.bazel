@@ -42,6 +42,7 @@ go_library(
         "sensor_change_validate.go",
         "server.go",
         "setup_agent_settings.go",
+        "setup_proposals.go",
         "units.go",
         "user_settings.go",
         "visibility.go",

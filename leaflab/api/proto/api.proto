@@ -167,6 +167,15 @@ service LeafLabAPI {
   rpc GetSetupAgentSettings(GetSetupAgentSettingsRequest) returns (GetSetupAgentSettingsResponse);
   rpc SetSetupAgentChanges(SetSetupAgentChangesRequest) returns (SetSetupAgentChangesResponse);
 
+  // Approval-gated setup-agent changes: the agent proposes one change, only the
+  // proposing user's own web UI token can approve or decline it, and one
+  // approval applies the stored change exactly once.
+  rpc ProposeSetupChange(ProposeSetupChangeRequest) returns (ProposeSetupChangeResponse);
+  rpc GetSetupChangeProposal(GetSetupChangeProposalRequest) returns (GetSetupChangeProposalResponse);
+  rpc ListSetupChangeProposals(ListSetupChangeProposalsRequest) returns (ListSetupChangeProposalsResponse);
+  rpc ApproveSetupChange(ApproveSetupChangeRequest) returns (ApproveSetupChangeResponse);
+  rpc DeclineSetupChange(DeclineSetupChangeRequest) returns (DeclineSetupChangeResponse);
+
   // List distinct sensor type names known to the system.
   rpc ListSensorTypes(ListSensorTypesRequest) returns (ListSensorTypesResponse);
 
@@ -642,6 +651,115 @@ message SetSetupAgentChangesRequest {
 
 message SetSetupAgentChangesResponse {
   bool setup_agent_changes_enabled = 1;
+}
+
+// -- Setup change proposals ---------------------------------------------------
+
+enum SetupChangeProposalKind {
+  SETUP_CHANGE_PROPOSAL_KIND_UNSPECIFIED = 0;
+  SETUP_CHANGE_PROPOSAL_KIND_RENAME_BOARD = 1;
+  SETUP_CHANGE_PROPOSAL_KIND_RENAME_SENSOR = 2;
+  SETUP_CHANGE_PROPOSAL_KIND_SET_BOARD_LOCATION = 3;
+  SETUP_CHANGE_PROPOSAL_KIND_PLACE_SENSOR = 4;
+  SETUP_CHANGE_PROPOSAL_KIND_ADD_SENSOR_CHIP = 5;
+  SETUP_CHANGE_PROPOSAL_KIND_REWIRE_CHIP = 6;
+  SETUP_CHANGE_PROPOSAL_KIND_RETIRE_SENSOR = 7;
+}
+
+enum SetupChangeProposalState {
+  SETUP_CHANGE_PROPOSAL_STATE_UNSPECIFIED = 0;
+  SETUP_CHANGE_PROPOSAL_STATE_PENDING = 1;
+  SETUP_CHANGE_PROPOSAL_STATE_APPROVED = 2;
+  SETUP_CHANGE_PROPOSAL_STATE_DECLINED = 3;
+  SETUP_CHANGE_PROPOSAL_STATE_REFUSED = 4;
+}
+
+// What became of an approved proposal: still pending on the board, applied,
+// or refused by LeafLab.
+enum SetupChangeOutcome {
+  SETUP_CHANGE_OUTCOME_UNSPECIFIED = 0;
+  SETUP_CHANGE_OUTCOME_WAITING_ON_BOARD = 1;
+  SETUP_CHANGE_OUTCOME_APPLIED = 2;
+  SETUP_CHANGE_OUTCOME_REFUSED = 3;
+}
+
+message SetupChangeProposal {
+  int64 proposal_id = 1;
+  SetupChangeProposalKind kind = 2;
+  int64 board_id = 3;
+  SetupChangeProposalState state = 4;
+  // The exact stored change; the set field matches kind.
+  oneof change {
+    RenameBoardRequest rename_board = 5;
+    RenameSensorRequest rename_sensor = 6;
+    SetBoardRegionRequest set_board_location = 7;
+    PlaceSensorRequest place_sensor = 8;
+    AddSensorChipRequest add_sensor_chip = 9;
+    RewireChipRequest rewire_chip = 10;
+    RetireSensorRequest retire_sensor = 11;
+  }
+  // Every sensor this change would retire, as shown before approval.
+  repeated SensorToRetire retired_sensors = 12;
+  SetupChangeOutcome outcome = 13;
+  // LeafLab's reason when refused; empty otherwise.
+  string refusal_reason = 14;
+  // The sensor change this approved proposal submitted, when applicable.
+  int64 change_id = 15;
+  google.protobuf.Timestamp created_at = 16;
+  google.protobuf.Timestamp decided_at = 17;
+  google.protobuf.Timestamp applied_at = 18;
+}
+
+message ProposeSetupChangeRequest {
+  // Exactly one change, matching one of the proposal kinds.
+  oneof change {
+    RenameBoardRequest rename_board = 1;
+    RenameSensorRequest rename_sensor = 2;
+    SetBoardRegionRequest set_board_location = 3;
+    PlaceSensorRequest place_sensor = 4;
+    AddSensorChipRequest add_sensor_chip = 5;
+    RewireChipRequest rewire_chip = 6;
+    RetireSensorRequest retire_sensor = 7;
+  }
+}
+
+message ProposeSetupChangeResponse {
+  SetupChangeProposal proposal = 1;
+  // LeafLab page where the proposing user approves or declines it.
+  string approval_url = 2;
+}
+
+message GetSetupChangeProposalRequest {
+  int64 proposal_id = 1;
+}
+
+message GetSetupChangeProposalResponse {
+  SetupChangeProposal proposal = 1;
+}
+
+message ListSetupChangeProposalsRequest {
+  // 0 lists the caller's proposals across all their boards.
+  int64 board_id = 1;
+}
+
+message ListSetupChangeProposalsResponse {
+  repeated SetupChangeProposal proposals = 1;
+}
+
+message ApproveSetupChangeRequest {
+  int64 proposal_id = 1;
+}
+
+message ApproveSetupChangeResponse {
+  SetupChangeProposal proposal = 1;
+}
+
+message DeclineSetupChangeRequest {
+  int64 proposal_id = 1;
+}
+
+message DeclineSetupChangeResponse {
+  SetupChangeProposal proposal = 1;
 }
 
 // LeafLabUser is the wire-safe projection of a leaflab_user row. Never

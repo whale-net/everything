@@ -20,6 +20,7 @@
 | `FIRMWARE_S3_PUBLIC_PATH_STYLE` | `false` | `true` for path-style presigned URLs (MinIO) |
 | `FIRMWARE_S3_ACCESS_KEY` / `FIRMWARE_S3_SECRET_KEY` | `""` | Static credentials (MinIO); else default AWS chain |
 | `GRPC_OIDC_CLIENT_ID` | `""` **This API's own** client/audience, not the UI's. `grpcauth` validates that an incoming token's `aud` includes this value, so a token minted for a different client (e.g. the leaflab UI) is rejected here unless the UI's client is configured to include this API in its access token's audience. See `libs/go/grpcauth/KEYCLOAK.md`'s audience-mapper step. |
+| `LEAFLAB_API_SETUP_AGENT_CHANGES_ENABLED` | `false` | Allows claim callers to propose approval-gated setup changes (`ProposeSetupChange`). While false, propose stays refused; every other write RPC stays refused to claim callers regardless. Approve/decline are always refuse-only for claim callers. |
 
 ## Firmware releases (M7a)
 
