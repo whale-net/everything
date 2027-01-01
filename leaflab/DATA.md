@@ -328,6 +328,40 @@ No rows are backfilled, so after upgrade no board is visible to anyone but
 its owner. `leaflab_user.email_verified` (migration 044) records whether the
 user's sign-in email was verified, `FALSE` by default.
 
+#### Why can't they see a shared board? (operator lookup)
+
+A read-only query over every share row, open and ended, showing why access is
+or is not active. A share is open only while both `board_share.valid_to` and
+its ownership period's `board_owner_history.valid_to` are `NULL`; an unverified
+email (`email_verified = FALSE`) cannot be shared with until that person signs
+in on the web again. Run it in `psql` as a read-only user; it changes nothing.
+
+```sql
+-- Replace both filters with the recipient's sign-in email and board_id.
+SELECT bs.board_share_id,
+       bs.board_id,
+       b.device_id,
+       COALESCE(b.name, '') AS board_name,
+       r.email AS recipient_email,
+       r.email_verified,
+       COALESCE(NULLIF(r.display_name, ''), NULLIF(r.preferred_username, ''), '') AS recipient_name,
+       o.email AS owner_email,
+       bs.valid_from,
+       bs.valid_to,
+       e.email AS ended_by_email,
+       boh.valid_from AS ownership_from,
+       boh.valid_to AS ownership_to
+FROM board_share bs
+JOIN board b ON b.board_id = bs.board_id
+JOIN leaflab_user r ON r.leaflab_user_id = bs.recipient_leaflab_user_id
+JOIN leaflab_user o ON o.leaflab_user_id = bs.created_by_leaflab_user_id
+JOIN board_owner_history boh ON boh.board_owner_history_id = bs.board_owner_history_id
+LEFT JOIN leaflab_user e ON e.leaflab_user_id = bs.ended_by_leaflab_user_id
+WHERE r.email = 'friend@example.com'
+  AND bs.board_id = 1
+ORDER BY bs.valid_from DESC;
+```
+
 `leaflab_user_role` (FR10, migration 016) is leaflab-local role storage --
 it is never read from OIDC `realm_access.roles`. It is SCD2-shaped like
 `board_owner_history`: granting, revoking, and re-granting a role preserves

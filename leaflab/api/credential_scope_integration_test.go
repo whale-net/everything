@@ -271,6 +271,12 @@ func TestCredentialScope_EveryWriteRPC(t *testing.T) {
 		{"ReleaseBoard", "release a board", func(ctx context.Context) (any, error) {
 			return srv.ReleaseBoard(ctx, &pb.ReleaseBoardRequest{BoardId: boardID})
 		}},
+		{"ShareBoard", "share a board", func(ctx context.Context) (any, error) {
+			return srv.ShareBoard(ctx, &pb.ShareBoardRequest{BoardId: boardID, RecipientEmail: "friend@example.com"})
+		}},
+		{"EndBoardShare", "end a board share", func(ctx context.Context) (any, error) {
+			return srv.EndBoardShare(ctx, &pb.EndBoardShareRequest{BoardShareId: 1})
+		}},
 		{"SetUserTimeZone", notAccepted, func(ctx context.Context) (any, error) {
 			return srv.SetUserTimeZone(ctx, &pb.SetUserTimeZoneRequest{TimeZone: "Europe/Paris"})
 		}},

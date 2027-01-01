@@ -50,6 +50,11 @@ var apiAccessRules = map[string]apiAccessRule{
 	"GetBrowserFlashRelease":   {apiRuleCurrent, "shared firmware build; CRED refused", apiSharedPublic},
 	"GetBrowserFlashPart":      {apiRuleCurrent, "shared firmware image bytes; CRED refused", apiSharedPublic},
 
+	// Board sharing (M15-04)
+	"ShareBoard":    {apiRuleOwnershipWrite, "board owner, web sign-in only, exact verified email; no CRED", apiSharedOwnOnly},
+	"EndBoardShare": {apiRuleOwnershipWrite, "board owner or recipient, web sign-in only; no CRED", apiSharedOwnOnly},
+	"ListShares":    {apiRuleCurrent, "both directions of caller's board shares; CRED allowed", apiSharedOwnOnly},
+
 	// history
 	"GetSensorReadingHistory": {apiRuleHistory, "OWN; CRED refused", apiSharedOwnOnly},
 	"GetDeviceConfig":         {apiRuleHistory, "OWN; CRED refused", apiSharedOwnOnly},

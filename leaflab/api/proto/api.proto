@@ -118,6 +118,23 @@ service LeafLabAPI {
   // Admin: the user list the reassign picker selects from (FR11, FR12).
   rpc ListUsers(ListUsersRequest) returns (ListUsersResponse);
 
+  // Owner-only: share one board view-only with one signed-in user named by
+  // exact verified sign-in email. No account, several accounts or an
+  // unverified email all get the same refusal. Refused to API tokens, agent
+  // credentials, export credentials and the agent/export login client. The
+  // grant binds to the account, not the email.
+  rpc ShareBoard(ShareBoardRequest) returns (ShareBoardResponse);
+
+  // Owner withdraws a share of their board, or the recipient removes a share
+  // to them. Records end time and ender; the row is kept and never revives.
+  // Refused to API tokens, agent credentials, export credentials and the
+  // agent/export login client.
+  rpc EndBoardShare(EndBoardShareRequest) returns (EndBoardShareResponse);
+
+  // Both directions of the caller's board shares: shared with me and shared by
+  // me. API tokens and agent credentials may call this read.
+  rpc ListShares(ListSharesRequest) returns (ListSharesResponse);
+
   // M3: create a region (FR1) owned by the calling user from the moment it
   // exists, with an optional parent (0 = top-level). Writes the region row
   // and its initial open region_parent_history row in the same transaction.
@@ -1465,4 +1482,50 @@ message GetBrowserFlashCheckInResponse {
   // The build the board reported running; set only when reported.
   int64 build_number = 2;
   google.protobuf.Timestamp reported_at = 3;
+}
+
+// SharedWithMeShare is one open board share granted to the calling user.
+message SharedWithMeShare {
+  int64 board_share_id = 1;
+  int64 board_id = 2;
+  string board_name = 3;
+  string owner_display_name = 4;
+  // True while the share grants view access only.
+  bool view_only = 5;
+  google.protobuf.Timestamp since = 6;
+}
+
+// SharedByMeShare is one open board share the calling user granted.
+message SharedByMeShare {
+  int64 board_share_id = 1;
+  int64 board_id = 2;
+  string board_name = 3;
+  string recipient_display_name = 4;
+  // True while the share grants view access only.
+  bool view_only = 5;
+  google.protobuf.Timestamp since = 6;
+}
+
+message ShareBoardRequest {
+  int64 board_id = 1;
+  // Exact sign-in email of the recipient account.
+  string recipient_email = 2;
+}
+
+message ShareBoardResponse {
+  int64 board_share_id = 1;
+  google.protobuf.Timestamp since = 2;
+}
+
+message EndBoardShareRequest {
+  int64 board_share_id = 1;
+}
+
+message EndBoardShareResponse {}
+
+message ListSharesRequest {}
+
+message ListSharesResponse {
+  repeated SharedWithMeShare shared_with_me = 1;
+  repeated SharedByMeShare shared_by_me = 2;
 }

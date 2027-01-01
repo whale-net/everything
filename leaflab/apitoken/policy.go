@@ -39,4 +39,6 @@ var CredentialDenied = map[string]string{
 	apiMethodPrefix + "WithdrawFirmwareRelease": "withdraw firmware",
 	apiMethodPrefix + "ApproveRelease":          "approve firmware",
 	apiMethodPrefix + "ReleaseBoard":            "release a board",
+	apiMethodPrefix + "ShareBoard":              "share a board",
+	apiMethodPrefix + "EndBoardShare":           "end a board share",
 }

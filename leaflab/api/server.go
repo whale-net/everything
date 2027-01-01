@@ -184,6 +184,7 @@ type LeafLabAPIServer struct {
 	releases           *firmwareReleaseDeps
 	browserFlash       browserFlashStore
 	browserFlashImages browserFlashImageReader
+	grantClientID      string
 	logger             *slog.Logger
 	now                func() time.Time
 	exportSemOnce      sync.Once
