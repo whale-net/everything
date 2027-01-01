@@ -6,7 +6,7 @@ Go library for gRPC authentication/authorization in the manmanv2 platform. Provi
 
 | Mode | Server behavior | Client behavior |
 |------|-----------------|-----------------|
-| `none` (default) | Injects fake `Claims{Subject: "dev-user", Roles: ["admin"]}` — no token required | Sends no credentials |
+| `none` (default) | Injects fake `Claims{Subject: "dev-user", Roles: ["admin"]}` — no token required | Sends no service-account credentials; a per-request user token is still forwarded |
 | `oidc` | Validates `Authorization: Bearer <token>` via local JWKS; returns `codes.Unauthenticated` on failure | Fetches/refreshes token automatically |
 
 Set `GRPC_AUTH_MODE` consistently across all components. A mismatch (e.g. server=oidc, client=none) causes `codes.Unauthenticated` on every call.
