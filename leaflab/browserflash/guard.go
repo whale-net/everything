@@ -104,11 +104,11 @@ type WriteResult struct {
 	Detail string
 }
 
-func readBoardPartition(ctx context.Context, flasher SerialFlasher, offset, size uint32, name string) ([]byte, error) {
+func readBoardPartition(ctx context.Context, flasher SerialFlasher, offset, size uint32, name string, report ProgressReporter) ([]byte, error) {
 	if flasher == nil {
 		return nil, fmt.Errorf("browserflash: no serial flasher to read the %s partition", name)
 	}
-	data, err := flasher.Read(ctx, offset, size)
+	data, err := readCheckBoardBytes(ctx, flasher, offset, size, report)
 	if err != nil {
 		return nil, fmt.Errorf("browserflash: read %s partition: %w", name, err)
 	}
@@ -118,13 +118,37 @@ func readBoardPartition(ctx context.Context, flasher SerialFlasher, offset, size
 	return data, nil
 }
 
+// readCheckBoardBytes reads one partition as check-board progress, so a slow
+// but advancing read keeps the page's no-progress watchdog from firing.
+func readCheckBoardBytes(ctx context.Context, flasher SerialFlasher, offset, size uint32, report ProgressReporter) ([]byte, error) {
+	byteFlasher, ok := flasher.(ByteProgressFlasher)
+	if !ok {
+		report.Step(StepCheckBoard)
+		return flasher.Read(ctx, offset, size)
+	}
+	tracker := newByteTracker(report, StepCheckBoard, int64(size))
+	tracker.begin()
+	data, err := byteFlasher.ReadWithProgress(ctx, offset, size, tracker.transfer(int64(size)))
+	if err != nil {
+		return nil, err
+	}
+	tracker.finish(int64(size))
+	return data, nil
+}
+
 // ReadBoardPartitions reads the connected board's default NVS (0x9000/0x5000)
 // and identity partition (0x3D0000/0x20000).
 func ReadBoardPartitions(ctx context.Context, flasher SerialFlasher) (nvs, identity []byte, err error) {
-	if nvs, err = readBoardPartition(ctx, flasher, NVSPartitionOffset, NVSPartitionSize, "nvs"); err != nil {
+	return ReadBoardPartitionsWithProgress(ctx, flasher, nil)
+}
+
+// ReadBoardPartitionsWithProgress is ReadBoardPartitions that reports byte
+// progress for each partition read to report.
+func ReadBoardPartitionsWithProgress(ctx context.Context, flasher SerialFlasher, report ProgressReporter) (nvs, identity []byte, err error) {
+	if nvs, err = readBoardPartition(ctx, flasher, NVSPartitionOffset, NVSPartitionSize, "nvs", report); err != nil {
 		return nil, nil, err
 	}
-	if identity, err = readBoardPartition(ctx, flasher, IdentityPartitionOffset, IdentityPartitionSize, "identity"); err != nil {
+	if identity, err = readBoardPartition(ctx, flasher, IdentityPartitionOffset, IdentityPartitionSize, "identity", report); err != nil {
 		return nil, nil, err
 	}
 	return nvs, identity, nil
@@ -133,7 +157,11 @@ func ReadBoardPartitions(ctx context.Context, flasher SerialFlasher) (nvs, ident
 // ParseConnectedBoard reads and parses the connected board's NVS and identity
 // partitions.
 func ParseConnectedBoard(ctx context.Context, flasher SerialFlasher) (Board, error) {
-	nvs, identity, err := ReadBoardPartitions(ctx, flasher)
+	return parseConnectedBoard(ctx, flasher, nil)
+}
+
+func parseConnectedBoard(ctx context.Context, flasher SerialFlasher, report ProgressReporter) (Board, error) {
+	nvs, identity, err := ReadBoardPartitionsWithProgress(ctx, flasher, report)
 	if err != nil {
 		return Board{}, err
 	}
@@ -147,7 +175,13 @@ func ParseConnectedBoard(ctx context.Context, flasher SerialFlasher) (Board, err
 // ReadStickerPassword re-reads the sticker password from the board's identity
 // partition, as needed when retrying a flash.
 func ReadStickerPassword(ctx context.Context, flasher SerialFlasher) (string, bool, error) {
-	identity, err := readBoardPartition(ctx, flasher, IdentityPartitionOffset, IdentityPartitionSize, "identity")
+	return ReadStickerPasswordWithProgress(ctx, flasher, nil)
+}
+
+// ReadStickerPasswordWithProgress is ReadStickerPassword that reports byte
+// progress of the identity read to report.
+func ReadStickerPasswordWithProgress(ctx context.Context, flasher SerialFlasher, report ProgressReporter) (string, bool, error) {
+	identity, err := readBoardPartition(ctx, flasher, IdentityPartitionOffset, IdentityPartitionSize, "identity", report)
 	if err != nil {
 		return "", false, err
 	}
@@ -161,19 +195,26 @@ func ReadStickerPassword(ctx context.Context, flasher SerialFlasher) (string, bo
 // CheckWriteGuard reads the board and asks LeafLab about it. Any read or check
 // failure, and a board owned by another user, refuses every flash mode.
 func CheckWriteGuard(ctx context.Context, flasher SerialFlasher, checker BoardChecker, deviceID string) (WriteGuard, error) {
+	return CheckWriteGuardWithProgress(ctx, flasher, checker, deviceID, nil)
+}
+
+// CheckWriteGuardWithProgress is CheckWriteGuard that reports check-board
+// progress for the board reads and the LeafLab lookup to report.
+func CheckWriteGuardWithProgress(ctx context.Context, flasher SerialFlasher, checker BoardChecker, deviceID string, report ProgressReporter) (WriteGuard, error) {
 	refuseCannotTell := WriteGuard{
 		Allowed: false,
 		Refusal: GuardRefusedCannotTell,
 		Message: CannotTellMessage,
 	}
 
-	board, err := ParseConnectedBoard(ctx, flasher)
+	board, err := parseConnectedBoard(ctx, flasher, report)
 	if err != nil {
 		return refuseCannotTell, nil
 	}
 	if checker == nil {
 		return refuseCannotTell, nil
 	}
+	report.Step(StepCheckBoard)
 	check, err := checker.CheckBoard(ctx, deviceID)
 	if err != nil {
 		return refuseCannotTell, nil
@@ -449,7 +490,7 @@ func RunGuardedFlashWithProgress(ctx context.Context, flasher SerialFlasher, gua
 		if len(opts.Identity) == 0 && mode == ModeNewBoard {
 			// A retry after the identity was already written keeps that
 			// identity and its sticker password.
-			if existing, err := readBoardPartition(ctx, flasher, IdentityPartitionOffset, IdentityPartitionSize, "identity"); err == nil {
+			if existing, err := readBoardPartition(ctx, flasher, IdentityPartitionOffset, IdentityPartitionSize, "identity", report); err == nil {
 				if pw, ok, err := stickerPasswordFromIdentity(existing); err == nil && ok {
 					opts.Identity = existing
 					newStickerPassword = pw

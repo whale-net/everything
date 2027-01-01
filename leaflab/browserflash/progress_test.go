@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 )
 
 // progressTestLog records every update a flow reports, in order.
@@ -130,9 +131,16 @@ func TestNewBoardFlashReportsWriteThenVerifyToCompletion(t *testing.T) {
 		t.Fatalf("flash not verified: err=%v res=%+v", err, res)
 	}
 
-	steps := log.steps()
+	// A new board with no identity in the options re-reads the identity for a
+	// retry first; that read is check-board progress and is filtered here.
+	var steps []FlowStep
+	for _, st := range log.steps() {
+		if st != StepCheckBoard {
+			steps = append(steps, st)
+		}
+	}
 	if len(steps) != 2 || steps[0] != StepWrite || steps[1] != StepVerify {
-		t.Fatalf("steps = %v, want [write verify] (new board erases nothing)", steps)
+		t.Fatalf("steps = %v, want [write verify] (new board erases nothing)", log.steps())
 	}
 	writes := log.within(StepWrite)
 	verifies := log.within(StepVerify)
@@ -366,5 +374,109 @@ func TestOutcomeReportEncodesStepLabelAndSafety(t *testing.T) {
 	}
 	if got["step"] != "erase" || got["safe_to_unplug"] != false || got["retry"] != true {
 		t.Errorf("payload = %v", got)
+	}
+}
+
+// checkBoardClockFlasher reports byte progress for each read and advances a fake
+// clock by chunkTime per chunk, so a read can run past the stall limit while
+// every gap between updates stays under it.
+type checkBoardClockFlasher struct {
+	*guardTestFlasher
+	now       *time.Duration
+	chunkTime time.Duration
+	chunks    int64
+}
+
+func (f checkBoardClockFlasher) WriteWithProgress(ctx context.Context, address uint32, data []byte, onBytes ByteCallback) error {
+	return f.guardTestFlasher.Write(ctx, address, data)
+}
+
+func (f checkBoardClockFlasher) VerifyWithProgress(ctx context.Context, onBytes ByteCallback) error {
+	return f.guardTestFlasher.Verify(ctx)
+}
+
+func (f checkBoardClockFlasher) ReadWithProgress(ctx context.Context, address, length uint32, onBytes ByteCallback) ([]byte, error) {
+	out, err := f.guardTestFlasher.Read(ctx, address, length)
+	if err != nil {
+		return nil, err
+	}
+	n := int64(len(out))
+	for i := int64(1); i <= f.chunks; i++ {
+		*f.now += f.chunkTime
+		onBytes(n*i/f.chunks, n)
+	}
+	return out, nil
+}
+
+// checkBoardSilentFlasher reads a partition in one call with no byte progress,
+// taking the same fake time as checkBoardClockFlasher.
+type checkBoardSilentFlasher struct {
+	*guardTestFlasher
+	now      *time.Duration
+	readTime time.Duration
+}
+
+func (f checkBoardSilentFlasher) Read(ctx context.Context, address, length uint32) ([]byte, error) {
+	*f.now += f.readTime
+	return f.guardTestFlasher.Read(ctx, address, length)
+}
+
+// maxSilentGap is the longest fake-clock gap between consecutive stamps.
+func maxSilentGap(stamps []time.Duration) time.Duration {
+	var gap time.Duration
+	for i := 1; i < len(stamps); i++ {
+		if d := stamps[i] - stamps[i-1]; d > gap {
+			gap = d
+		}
+	}
+	return gap
+}
+
+func TestSlowButAdvancingCheckBoardReadDoesNotStall(t *testing.T) {
+	nvs := boardWithIdentity(t)
+	identity := bytes.Repeat([]byte{0xFF}, IdentityPartitionSize)
+	limit := StallLimit(StepCheckBoard)
+	var now time.Duration
+	f := checkBoardClockFlasher{guardTestFlasher: guardTestFlasherFor(t, nvs, identity), now: &now, chunkTime: 5 * time.Second, chunks: 8}
+
+	var stamps []time.Duration
+	report := func(p Progress) {
+		if p.Step == StepCheckBoard {
+			stamps = append(stamps, now)
+		}
+	}
+	if _, _, err := ReadBoardPartitionsWithProgress(context.Background(), f, report); err != nil {
+		t.Fatalf("ReadBoardPartitionsWithProgress: %v", err)
+	}
+	stamps = append(stamps, now)
+
+	if now <= limit {
+		t.Fatalf("fake read took %v, want it longer than the %v limit so the test covers a slow read", now, limit)
+	}
+	if gap := maxSilentGap(stamps); gap >= limit {
+		t.Fatalf("largest gap without progress was %v, which reaches the %v stall limit", gap, limit)
+	}
+}
+
+func TestSilentCheckBoardReadOfSameDurationWouldStall(t *testing.T) {
+	nvs := boardWithIdentity(t)
+	identity := bytes.Repeat([]byte{0xFF}, IdentityPartitionSize)
+	limit := StallLimit(StepCheckBoard)
+	var now time.Duration
+	f := checkBoardSilentFlasher{guardTestFlasher: guardTestFlasherFor(t, nvs, identity), now: &now, readTime: 40 * time.Second}
+
+	var stamps []time.Duration
+	report := func(p Progress) {
+		if p.Step == StepCheckBoard {
+			stamps = append(stamps, now)
+		}
+	}
+	if _, _, err := ReadBoardPartitionsWithProgress(context.Background(), f, report); err != nil {
+		t.Fatalf("ReadBoardPartitionsWithProgress: %v", err)
+	}
+	stamps = append(stamps, now)
+
+	if gap := maxSilentGap(stamps); gap < limit {
+		t.Fatalf("silent read gap %v is under the %v limit; the byte-progress path would not be needed", gap, limit)
 	}
 }

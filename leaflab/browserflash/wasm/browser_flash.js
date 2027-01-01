@@ -1113,7 +1113,7 @@ async function handleConnect() {
     if (preview.state === "refused") {
       renderOutcomeView(callOutcome("refused", "", preview.message || ""));
     }
-    renderStickerView(await watch(attempt, "check_board", () => callFlash("sticker")));
+    renderStickerView(await watch(attempt, "check_board", () => callFlash("sticker", progressFor(attempt))));
     if (preview.state === "preview") {
       const verified = await watch(attempt, "download_release", () => callFlash("download", progressFor(attempt)));
       renderState(verified);

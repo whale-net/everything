@@ -516,11 +516,11 @@ func guardResponse(current sessionState, guard browserflash.WriteGuard, sticker 
 	return out
 }
 
-func refreshStickerPassword(ctx context.Context, flasher browserflash.SerialFlasher, session *sessionState) {
+func refreshStickerPassword(ctx context.Context, flasher browserflash.SerialFlasher, session *sessionState, report browserflash.ProgressReporter) {
 	if session.stickerPassword == "" {
 		return
 	}
-	if pw, ok, err := browserflash.ReadStickerPassword(ctx, flasher); err == nil && ok {
+	if pw, ok, err := browserflash.ReadStickerPasswordWithProgress(ctx, flasher, report); err == nil && ok {
 		session.stickerPassword = pw
 	}
 }
@@ -537,9 +537,10 @@ func guardFlow(args []js.Value) map[string]any {
 	flasher := jsSerialFlasher{adapter: js.Global().Get("leafLabSerialAdapter")}
 	ctx := context.Background()
 
-	progressArg(args, 0).Step(browserflash.StepCheckBoard)
-	nvs, _, readErr := browserflash.ReadBoardPartitions(ctx, flasher)
-	guard, guardErr := browserflash.CheckWriteGuard(ctx, flasher, httpBoardChecker{}, current.deviceID)
+	report := progressArg(args, 0)
+	report.Step(browserflash.StepCheckBoard)
+	nvs, _, readErr := browserflash.ReadBoardPartitionsWithProgress(ctx, flasher, report)
+	guard, guardErr := browserflash.CheckWriteGuardWithProgress(ctx, flasher, httpBoardChecker{}, current.deviceID, report)
 	if readErr != nil || guardErr != nil {
 		guard = browserflash.WriteGuard{
 			Allowed: false,
@@ -555,7 +556,7 @@ func guardFlow(args []js.Value) map[string]any {
 		if readErr == nil {
 			session.boardNVS = nvs
 		}
-		refreshStickerPassword(ctx, flasher, &session)
+		refreshStickerPassword(ctx, flasher, &session, report)
 	}
 	sticker := session.stickerPassword
 	current = session
@@ -607,8 +608,8 @@ func writeFlow(args []js.Value) map[string]any {
 	ctx := context.Background()
 
 	report.Step(browserflash.StepCheckBoard)
-	nvs, _, readErr := browserflash.ReadBoardPartitions(ctx, flasher)
-	guard, guardErr := browserflash.CheckWriteGuard(ctx, flasher, httpBoardChecker{}, current.deviceID)
+	nvs, _, readErr := browserflash.ReadBoardPartitionsWithProgress(ctx, flasher, report)
+	guard, guardErr := browserflash.CheckWriteGuardWithProgress(ctx, flasher, httpBoardChecker{}, current.deviceID, report)
 	if readErr != nil || guardErr != nil {
 		guard = browserflash.WriteGuard{
 			Allowed: false,
@@ -624,7 +625,7 @@ func writeFlow(args []js.Value) map[string]any {
 		if readErr == nil {
 			session.boardNVS = nvs
 		}
-		refreshStickerPassword(ctx, flasher, &session)
+		refreshStickerPassword(ctx, flasher, &session, report)
 	}
 	sticker := session.stickerPassword
 	current = session
@@ -759,12 +760,14 @@ func writeFlow(args []js.Value) map[string]any {
 // stickerFlow decides whether the connected board's stored sticker password
 // may be shown. It reads the board and LeafLab's ownership check, not a release,
 // so it works with no release or an incompatible chip.
-func stickerFlow(_ []js.Value) map[string]any {
+func stickerFlow(args []js.Value) map[string]any {
 	flasher := jsSerialFlasher{adapter: js.Global().Get("leafLabSerialAdapter")}
 	ctx := context.Background()
 
 	input := browserflash.StickerInput{}
-	board, readErr := browserflash.ReadStickerBoard(ctx, flasher)
+	report := progressArg(args, 0)
+	report.Step(browserflash.StepCheckBoard)
+	board, readErr := browserflash.ReadStickerBoardWithProgress(ctx, flasher, report)
 	input.BoardReadErr = readErr
 	input.Board = board
 
