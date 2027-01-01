@@ -34,6 +34,9 @@ const (
 	boxLibDep     = "breakout_box/box_lib.scad"
 	carrierLibDep = "breakout_carrier/carrier_lib.scad"
 	hubLibDep     = "sensor_hub/hub_lib.scad"
+	muxDimsDep    = "breakout_box/mux_dims.scad"
+	sensorDimsDep = "breakout_box/sensor_dims.scad"
+	perfboardDep  = "breakout_carrier/perfboard.scad"
 	mountDep      = "smart_pot/mount.scad"
 
 	materialPLAOrPETG = "PLA or PETG"
@@ -61,7 +64,7 @@ var catalog = []Enclosure{
 					"Duct tape or a 3M Command strip for the mounting ears",
 				},
 				ScriptPath: "breakout_box/mux_box.scad",
-				ScriptDeps: []string{boxLibDep},
+				ScriptDeps: []string{boxLibDep, muxDimsDep},
 			},
 			{
 				ID:          "mux_lid",
@@ -74,7 +77,7 @@ var catalog = []Enclosure{
 				Material:    materialPLAOrPETG,
 				Hardware:    []string{"None"},
 				ScriptPath:  "breakout_box/mux_lid.scad",
-				ScriptDeps:  []string{boxLibDep},
+				ScriptDeps:  []string{boxLibDep, muxDimsDep},
 			},
 			{
 				ID:          "sensor_box",
@@ -90,7 +93,7 @@ var catalog = []Enclosure{
 					"Duct tape or a 3M Command strip for the mounting ears",
 				},
 				ScriptPath: "breakout_box/sensor_box.scad",
-				ScriptDeps: []string{boxLibDep},
+				ScriptDeps: []string{boxLibDep, sensorDimsDep},
 			},
 			{
 				ID:          "sensor_lid",
@@ -103,7 +106,7 @@ var catalog = []Enclosure{
 				Material:    materialPLAOrPETG,
 				Hardware:    []string{"None"},
 				ScriptPath:  "breakout_box/sensor_lid.scad",
-				ScriptDeps:  []string{boxLibDep},
+				ScriptDeps:  []string{boxLibDep, sensorDimsDep},
 			},
 		},
 	},
@@ -141,7 +144,7 @@ var catalog = []Enclosure{
 					"ESP32 lead",
 				},
 				ScriptPath: "breakout_carrier/carrier_body.scad",
-				ScriptDeps: []string{carrierLibDep, boxLibDep},
+				ScriptDeps: []string{carrierLibDep, boxLibDep, perfboardDep},
 			},
 			{
 				ID:          "carrier_lid",
@@ -154,7 +157,7 @@ var catalog = []Enclosure{
 				Material:    materialPLAOrPETG,
 				Hardware:    []string{"None"},
 				ScriptPath:  "breakout_carrier/carrier_lid.scad",
-				ScriptDeps:  []string{carrierLibDep, boxLibDep},
+				ScriptDeps:  []string{carrierLibDep, boxLibDep, perfboardDep},
 			},
 			{
 				ID:           "port_blank",
@@ -168,7 +171,7 @@ var catalog = []Enclosure{
 				Material:     materialPLAOrPETG,
 				Hardware:     []string{"None"},
 				ScriptPath:   "breakout_carrier/port_blank.scad",
-				ScriptDeps:   []string{carrierLibDep, boxLibDep},
+				ScriptDeps:   []string{carrierLibDep, boxLibDep, perfboardDep},
 			},
 		},
 	},
@@ -196,7 +199,7 @@ var catalog = []Enclosure{
 					"Duct tape or a 3M Command strip for the mounting ears",
 				},
 				ScriptPath: "sensor_hub/hub_body.scad",
-				ScriptDeps: []string{hubLibDep, boxLibDep},
+				ScriptDeps: []string{hubLibDep, boxLibDep, muxDimsDep},
 			},
 			{
 				ID:           "hub_body_terminal",
@@ -218,7 +221,7 @@ var catalog = []Enclosure{
 					"Duct tape or a 3M Command strip for the mounting ears",
 				},
 				ScriptPath: "sensor_hub/hub_body_terminal.scad",
-				ScriptDeps: []string{hubLibDep, boxLibDep},
+				ScriptDeps: []string{hubLibDep, boxLibDep, muxDimsDep},
 			},
 			{
 				ID:          "hub_lid_mux",
@@ -231,7 +234,7 @@ var catalog = []Enclosure{
 				Material:    materialPLAOrPETG,
 				Hardware:    []string{"None"},
 				ScriptPath:  "sensor_hub/hub_lid_mux.scad",
-				ScriptDeps:  []string{hubLibDep, boxLibDep},
+				ScriptDeps:  []string{hubLibDep, boxLibDep, muxDimsDep},
 			},
 			{
 				ID:          "hub_lid_humid",
@@ -244,7 +247,7 @@ var catalog = []Enclosure{
 				Material:    materialPLAOrPETG,
 				Hardware:    []string{"None"},
 				ScriptPath:  "sensor_hub/hub_lid_humid.scad",
-				ScriptDeps:  []string{hubLibDep, boxLibDep},
+				ScriptDeps:  []string{hubLibDep, boxLibDep, muxDimsDep},
 			},
 		},
 	},
