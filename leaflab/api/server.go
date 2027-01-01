@@ -251,6 +251,9 @@ func (s *LeafLabAPIServer) callerUserID(ctx context.Context) (int64, error) {
 // visibility helpers return empty sets and every read comes back empty. Returning
 // (0, nil) is enough, since leaflab_user_id is
 // BIGSERIAL starting at 1 and can never legitimately equal 0.
+//
+// A claim caller with no leaflab_user row is an explicit error instead, so an
+// unlinked identity never looks like an empty account.
 func (s *LeafLabAPIServer) callerUserIDForRead(ctx context.Context) (int64, error) {
 	claims, ok := grpcauth.ClaimsFromContext(ctx)
 	if !ok {
@@ -262,6 +265,11 @@ func (s *LeafLabAPIServer) callerUserIDForRead(ctx context.Context) (int64, erro
 		return 0, status.Errorf(codes.Internal, "resolve caller identity: %v", err)
 	}
 	if !found {
+		if _, isClaim := claimCallerFromContext(ctx); isClaim {
+			return 0, status.Errorf(codes.PermissionDenied,
+				"no leaflab_user found for subject %q -- sign in to leaflab-ui at least once to create your LeafLab account",
+				claims.Subject)
+		}
 		return 0, nil
 	}
 	return userID, nil
@@ -327,6 +335,9 @@ func (s *LeafLabAPIServer) authorizeBoardWrite(ctx context.Context, boardID int6
 // realm_access.roles) is never consulted here -- leaflab owns its own roles
 // (see leaflab/PRODUCT.md section Non-goals).
 func (s *LeafLabAPIServer) requireAdmin(ctx context.Context) (callerUserID int64, err error) {
+	if _, isClaim := claimCallerFromContext(ctx); isClaim {
+		return 0, status.Error(codes.PermissionDenied, "the setup agent has no admin access; use LeafLab's pages instead")
+	}
 	callerUserID, err = s.callerUserID(ctx)
 	if err != nil {
 		return 0, err
@@ -628,10 +639,12 @@ func (s *LeafLabAPIServer) ListBoardsWithState(ctx context.Context, _ *pb.ListBo
 	// an unresolved caller (no claims, or no leaflab_user row yet) simply
 	// yields false rather than failing the whole listing.
 	callerIsAdmin := false
-	if callerUserID, err := s.callerUserID(ctx); err == nil {
-		callerIsAdmin, err = s.repo.HasRole(ctx, callerUserID, adminRole)
-		if err != nil {
-			return nil, status.Errorf(codes.Internal, "check admin role: %v", err)
+	if _, isClaim := claimCallerFromContext(ctx); !isClaim {
+		if callerUserID, err := s.callerUserID(ctx); err == nil {
+			callerIsAdmin, err = s.repo.HasRole(ctx, callerUserID, adminRole)
+			if err != nil {
+				return nil, status.Errorf(codes.Internal, "check admin role: %v", err)
+			}
 		}
 	}
 

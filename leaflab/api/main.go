@@ -132,7 +132,16 @@ func run() error {
 		return fmt.Errorf("api tokens: %w", err)
 	}
 
-	grpcServer := newGRPCServer(apiServer, unaryAuth, streamAuth, apiTokens, grantClientID, writeClientIDs)
+	// whagent-net claims (leaflab/api/whagent_auth.go); unset settings refuse claims.
+	whagentClaims, err := newWhagentAuth(ctx, whagentAuthConfigFromEnv(), logger)
+	if err != nil {
+		return fmt.Errorf("whagent auth: %w", err)
+	}
+	if whagentClaims == nil {
+		logger.Warn("LEAFLAB_API_WHAGENT_* or GRPC_OIDC_ISSUER unset: whagent-net claims are refused")
+	}
+
+	grpcServer := newGRPCServerWithClaims(apiServer, unaryAuth, streamAuth, apiTokens, whagentClaims, grantClientID, writeClientIDs)
 
 	listener, err := net.Listen("tcp", fmt.Sprintf(":%s", port))
 	if err != nil {
@@ -170,10 +179,16 @@ func run() error {
 
 // newGRPCServer builds the server with its tracing, logging and auth chain.
 func newGRPCServer(api pb.LeafLabAPIServer, unaryAuth grpc.UnaryServerInterceptor, streamAuth grpc.StreamServerInterceptor, tokens apiTokenStore, grantClientID string, writeClientIDs []string) *grpc.Server {
+	return newGRPCServerWithClaims(api, unaryAuth, streamAuth, tokens, nil, grantClientID, writeClientIDs)
+}
+
+// newGRPCServerWithClaims is newGRPCServer with the whagent-net claim path;
+// a nil claims refuses every claim.
+func newGRPCServerWithClaims(api pb.LeafLabAPIServer, unaryAuth grpc.UnaryServerInterceptor, streamAuth grpc.StreamServerInterceptor, tokens apiTokenStore, claims *whagentAuth, grantClientID string, writeClientIDs []string) *grpc.Server {
 	server := grpc.NewServer(
 		grpc.StatsHandler(otelgrpc.NewServerHandler()),
-		grpc.ChainUnaryInterceptor(logging.NewUnaryServerLoggingInterceptor("grpc"), selectiveUnaryInterceptor(unaryAuth, tokens, writeClientIDs...), grantClientUnaryInterceptor(grantClientID)),
-		grpc.ChainStreamInterceptor(logging.NewStreamServerLoggingInterceptor("grpc"), selectiveStreamInterceptor(streamAuth, tokens, writeClientIDs...), grantClientStreamInterceptor(grantClientID)),
+		grpc.ChainUnaryInterceptor(logging.NewUnaryServerLoggingInterceptor("grpc"), selectiveUnaryInterceptorWithClaims(unaryAuth, tokens, claims, writeClientIDs...), grantClientUnaryInterceptor(grantClientID)),
+		grpc.ChainStreamInterceptor(logging.NewStreamServerLoggingInterceptor("grpc"), selectiveStreamInterceptorWithClaims(streamAuth, tokens, claims, writeClientIDs...), grantClientStreamInterceptor(grantClientID)),
 	)
 	pb.RegisterLeafLabAPIServer(server, api)
 	reflection.Register(server)

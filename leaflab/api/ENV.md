@@ -151,6 +151,20 @@ token names this API's client ID in its `aud` claim — otherwise every call to
 the three fenced RPCs is rejected with `codes.Unauthenticated` even from a
 legitimately signed-in user. See `libs/go/grpcauth/KEYCLOAK.md`.
 
+## whagent-net claims
+
+`leaflab-api` accepts a whagent-net claim (`//libs/go/whagent`) as a bearer
+credential from `leaflab-mcp` and verifies it against whagent-net's JWKS.
+All three settings are required; any unset refuses every claim.
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `LEAFLAB_API_WHAGENT_JWKS_URL` | `""` | whagent-net `api`'s JWKS endpoint (`http://<whagent-net-api>:8090/.well-known/jwks.json`); verified claim signatures must match it |
+| `LEAFLAB_API_WHAGENT_ISSUER` | `""` | whagent-net's own `iss` value (`WHAGENT_ISSUER`, never a Keycloak realm URL); a claim's `iss` must equal it |
+| `LEAFLAB_API_WHAGENT_CLAIM_AUDIENCE` | `""` | `leaflab-mcp`'s public claim URL; a claim's `aud` must contain it (the agent definition's `server_url` equals it verbatim) |
+
+All three `LEAFLAB_API_WHAGENT_*` settings plus `GRPC_OIDC_ISSUER` must be set for claim callers to be accepted; if any is unset every claim is refused. A verified claim maps its `(sub_iss, sub)` to `leaflab_user.oidc_sub` only when `sub_iss` equals `GRPC_OIDC_ISSUER`. Claim callers are read-only: only the explicit read RPC allowlist in `leaflab/api/whagent_auth.go` is accepted, every write and every enrolment-code, re-pair-code, firmware, ownership and credential action is refused with a message to use LeafLab's pages, and claim callers never get admin access. An identity with no `leaflab_user` row is an explicit error, not an empty result.
+
 Standard `libs/go/logging` environment auto-detection also applies
 (`APP_NAME`, `APP_DOMAIN`, `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_*_DISABLED`,
 etc.) — see that package's doc comment for the full list.
