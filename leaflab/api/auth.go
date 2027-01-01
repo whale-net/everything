@@ -84,7 +84,7 @@ var methodAccess = map[string]accessKind{
 	"/leaflab.api.v1.LeafLabAPI/ReparentRegion":          accessWrite,
 	"/leaflab.api.v1.LeafLabAPI/SetBoardRegion":          accessWrite,
 	"/leaflab.api.v1.LeafLabAPI/SetUserTimeZone":         accessWrite,
-	"/leaflab.api.v1.LeafLabAPI/SetSetupAgentChanges":     accessWrite,
+	"/leaflab.api.v1.LeafLabAPI/SetSetupAgentChanges":    accessWrite,
 	"/leaflab.api.v1.LeafLabAPI/ImportFirmwareRelease":   accessWrite,
 	"/leaflab.api.v1.LeafLabAPI/WithdrawFirmwareRelease": accessWrite,
 	"/leaflab.api.v1.LeafLabAPI/ApproveRelease":          accessWrite,
@@ -232,7 +232,7 @@ var authenticatedMethods = map[string]bool{
 	"/leaflab.api.v1.LeafLabAPI/GetUserSettings":       true,
 	"/leaflab.api.v1.LeafLabAPI/SetUserTimeZone":       true,
 	"/leaflab.api.v1.LeafLabAPI/GetSetupAgentSettings": true,
-	"/leaflab.api.v1.LeafLabAPI/SetSetupAgentChanges":   true,
+	"/leaflab.api.v1.LeafLabAPI/SetSetupAgentChanges":  true,
 	// M9 dashboard membership reads: require a signed-in user (NFR2).
 	"/leaflab.api.v1.LeafLabAPI/ListSensorTypes": true,
 	"/leaflab.api.v1.LeafLabAPI/ListSensors":     true,

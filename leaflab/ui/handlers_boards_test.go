@@ -320,6 +320,14 @@ func (f *fakeLeafLabAPIClient) SetUserTimeZone(ctx context.Context, in *leaflaba
 	return &leaflabapipb.SetUserTimeZoneResponse{TimeZone: in.GetTimeZone()}, nil
 }
 
+func (f *fakeLeafLabAPIClient) GetSetupAgentSettings(context.Context, *leaflabapipb.GetSetupAgentSettingsRequest, ...grpc.CallOption) (*leaflabapipb.GetSetupAgentSettingsResponse, error) {
+	return &leaflabapipb.GetSetupAgentSettingsResponse{}, nil
+}
+
+func (f *fakeLeafLabAPIClient) SetSetupAgentChanges(_ context.Context, in *leaflabapipb.SetSetupAgentChangesRequest, _ ...grpc.CallOption) (*leaflabapipb.SetSetupAgentChangesResponse, error) {
+	return &leaflabapipb.SetSetupAgentChangesResponse{SetupAgentChangesEnabled: in.GetEnabled()}, nil
+}
+
 // TestHandleBoards_RendersBoardsFromAPI covers the happy path: handleBoards
 // calls ListBoardsWithState via app.api (no SQL) and renders what it
 // returns, including the full-length device_id (FR4/FR5's UI half).
