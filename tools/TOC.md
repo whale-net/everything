@@ -24,6 +24,7 @@ Build, release, and development tooling.
 - `//tools/scripts:sync_plugins` — reconciles canonical plugin `plugin.json`/`.mcp.json` files to Claude symlinks, AGY `mcp_config.json`, `.agents/plugins{,.json}`, and on-demand `.pi/mcp.json`
 - [project-manager/README.md](project-manager/README.md) — AGY & Claude Code plugin: multi-persona GitHub-tracked planning pipeline (producer/architect/stakeholder/planner/worker/validator/system-validator), scoping products into milestones before designing each one
 - [project-manager/CONVENTIONS.md](project-manager/CONVENTIONS.md) — the plugin's GitHub label/workflow contract (product brief & milestones, issue kinds, lifecycle, worker unblock procedure) — every persona file follows this exactly
+- [omnigent/agents/README.md](omnigent/agents/README.md) — Omnigent-native agent bundles (e.g. `local-pi`, uploadable via `sys_session_create`), distinct from `project-manager/omnigent-agents/`'s ported Claude Code personas
 - [app_registry/TOC.md](app_registry/TOC.md) — includes the `app-registry` AGY/Claude Code plugin: three crystaldba `postgres-mcp` servers (`app-registry-pg-{tilt,dev,prod}`)
 
 ## Code Generation
