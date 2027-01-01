@@ -24,6 +24,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
@@ -530,6 +531,27 @@ func TestFirmwareImport_TokenIdentity(t *testing.T) {
 	}
 }
 
+// startFwrelGRPCServer starts a fake registry on an ephemeral loopback port
+// and returns its address once the server is accepting connections.
+func startFwrelGRPCServer(t *testing.T, register func(*grpc.Server)) string {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	server := grpc.NewServer()
+	register(server)
+	go func() { _ = server.Serve(listener) }()
+	t.Cleanup(server.Stop)
+
+	// Dial synchronously so the test never races the Serve goroutine.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	conn, err := grpc.DialContext(ctx, listener.Addr().String(),
+		grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithBlock())
+	require.NoError(t, err)
+	_ = conn.Close()
+	return listener.Addr().String()
+}
+
 // fwrelAppRegistry is a fake app-registry-api handing out download URLs.
 type fwrelAppRegistry struct {
 	arpb.UnimplementedArtifactRegistryServer
@@ -609,19 +631,14 @@ func TestFirmwareImport_NoURLOrSecretInLogsOrErrors(t *testing.T) {
 	}))
 	defer objects.Close()
 
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
 	fake := &fwrelAppRegistry{fw: fw}
-	server := grpc.NewServer()
-	arpb.RegisterArtifactRegistryServer(server, fake)
-	go func() { _ = server.Serve(listener) }()
-	defer server.Stop()
+	addr := startFwrelGRPCServer(t, func(s *grpc.Server) { arpb.RegisterArtifactRegistryServer(s, fake) })
 
 	previous := slog.Default()
 	slog.SetDefault(h.log.logger())
 	defer slog.SetDefault(previous)
 
-	adapter := newAppRegistryFirmware(listener.Addr().String(), "leaflab/sensorboard", grpc.EmptyDialOption{})
+	adapter := newAppRegistryFirmware(addr, "leaflab/sensorboard", grpc.EmptyDialOption{})
 	h.deps.registry = adapter
 	var errs []string
 	fails := func(name, downloadURL, objectMode, want string) {
@@ -649,7 +666,7 @@ func TestFirmwareImport_NoURLOrSecretInLogsOrErrors(t *testing.T) {
 
 	// Registry errors keep their code.
 	fake.getErr = status.Error(codes.NotFound, "no such build")
-	_, err = h.importBuild(fwrelCI(), 3)
+	_, err := h.importBuild(fwrelCI(), 3)
 	assert.Equal(t, codes.NotFound, status.Code(err))
 	fake.getErr, fake.downloadErr = nil, status.Error(codes.PermissionDenied, "denied")
 	_, err = h.importBuild(fwrelCI(), 3)
@@ -691,21 +708,16 @@ func TestFirmwareRegistry_AdapterFetchesFlashSet(t *testing.T) {
 	}))
 	defer objects.Close()
 
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
 	fake := &fwrelAppRegistry{fw: fw, url: objects.URL + "/image", partURLs: map[string]string{}}
 	for _, p := range fw.Parts {
 		fake.partURLs[p.Name] = objects.URL + "/parts/" + p.Name
 	}
-	server := grpc.NewServer()
-	arpb.RegisterArtifactRegistryServer(server, fake)
-	go func() { _ = server.Serve(listener) }()
-	defer server.Stop()
+	addr := startFwrelGRPCServer(t, func(s *grpc.Server) { arpb.RegisterArtifactRegistryServer(s, fake) })
 
-	adapter := newAppRegistryFirmware(listener.Addr().String(), "leaflab/sensorboard", grpc.EmptyDialOption{})
+	adapter := newAppRegistryFirmware(addr, "leaflab/sensorboard", grpc.EmptyDialOption{})
 	h.deps.registry = adapter
 
-	_, err = h.importBuild(fwrelCI(), 7)
+	_, err := h.importBuild(fwrelCI(), 7)
 	require.NoError(t, err)
 	require.Len(t, h.store.rows, 1)
 	got := h.store.rows[0]
@@ -755,19 +767,14 @@ func TestFirmwareRegistry_AdapterRefusesMismatchedPart(t *testing.T) {
 	}))
 	defer objects.Close()
 
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
 	fake := &fwrelAppRegistry{fw: fw, url: objects.URL + "/image", partURLs: map[string]string{}}
 	for _, p := range fw.Parts {
 		fake.partURLs[p.Name] = objects.URL + "/parts/" + p.Name
 	}
-	server := grpc.NewServer()
-	arpb.RegisterArtifactRegistryServer(server, fake)
-	go func() { _ = server.Serve(listener) }()
-	defer server.Stop()
+	addr := startFwrelGRPCServer(t, func(s *grpc.Server) { arpb.RegisterArtifactRegistryServer(s, fake) })
 
-	h.deps.registry = newAppRegistryFirmware(listener.Addr().String(), "leaflab/sensorboard", grpc.EmptyDialOption{})
-	_, err = h.importBuild(fwrelCI(), 7)
+	h.deps.registry = newAppRegistryFirmware(addr, "leaflab/sensorboard", grpc.EmptyDialOption{})
+	_, err := h.importBuild(fwrelCI(), 7)
 	assert.Equal(t, codes.FailedPrecondition, status.Code(err), "%v", err)
 	assert.ErrorContains(t, err, "does not match its recorded SHA-256")
 	h.assertNothingRecorded(t)
@@ -781,17 +788,12 @@ func TestFirmwareRegistry_AdapterPartDownloadError(t *testing.T) {
 		_, _ = w.Write(fw.Image)
 	}))
 	defer objects.Close()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
 	fake := &fwrelAppRegistry{fw: fw, url: objects.URL + "/image",
 		partErr: status.Error(codes.PermissionDenied, "denied")}
-	server := grpc.NewServer()
-	arpb.RegisterArtifactRegistryServer(server, fake)
-	go func() { _ = server.Serve(listener) }()
-	defer server.Stop()
+	addr := startFwrelGRPCServer(t, func(s *grpc.Server) { arpb.RegisterArtifactRegistryServer(s, fake) })
 
-	h.deps.registry = newAppRegistryFirmware(listener.Addr().String(), "leaflab/sensorboard", grpc.EmptyDialOption{})
-	_, err = h.importBuild(fwrelCI(), 7)
+	h.deps.registry = newAppRegistryFirmware(addr, "leaflab/sensorboard", grpc.EmptyDialOption{})
+	_, err := h.importBuild(fwrelCI(), 7)
 	assert.Equal(t, codes.PermissionDenied, status.Code(err), "%v", err)
 	h.assertNothingRecorded(t)
 }
