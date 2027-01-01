@@ -307,31 +307,57 @@ func failedSegmentName(err error) string {
 	return ""
 }
 
-func writePlanSegments(ctx context.Context, flasher SerialFlasher, plan WritePlan, written func(Segment)) error {
+func writePlanSegments(ctx context.Context, flasher SerialFlasher, plan WritePlan, written func(Segment), report ProgressReporter) error {
 	if flasher == nil {
 		return fmt.Errorf("browserflash: no serial flasher to write to")
 	}
+	byteFlasher, hasBytes := flasher.(ByteProgressFlasher)
 	if plan.EraseAll {
+		report.Step(StepErase)
 		if err := flasher.EraseAll(ctx); err != nil {
 			return fmt.Errorf("browserflash: erase all: %w", err)
 		}
 	}
+
+	size := segmentBytes(plan)
+	writes := newByteTracker(report, StepWrite, size)
+	writes.begin()
 	for _, seg := range plan.Segments {
 		if len(seg.Data) == 0 {
 			continue
 		}
-		if err := flasher.Write(ctx, seg.Offset, seg.Data); err != nil {
+		n := int64(len(seg.Data))
+		var err error
+		if hasBytes {
+			err = byteFlasher.WriteWithProgress(ctx, seg.Offset, seg.Data, writes.transfer(n))
+		} else {
+			err = flasher.Write(ctx, seg.Offset, seg.Data)
+		}
+		if err != nil {
 			return &segmentWriteError{Name: seg.Name, Offset: seg.Offset, Err: err}
 		}
+		writes.finish(n)
 		if written != nil {
 			written(seg)
 		}
 	}
+
+	// Verification reads every segment back, then the adapter re-reads all of
+	// it in Verify; the step's total covers both passes.
+	checks := newByteTracker(report, StepVerify, 2*size)
+	checks.begin()
 	for _, seg := range plan.Segments {
 		if len(seg.Data) == 0 {
 			continue
 		}
-		got, err := flasher.Read(ctx, seg.Offset, uint32(len(seg.Data)))
+		n := int64(len(seg.Data))
+		var got []byte
+		var err error
+		if hasBytes {
+			got, err = byteFlasher.ReadWithProgress(ctx, seg.Offset, uint32(n), checks.transfer(n))
+		} else {
+			got, err = flasher.Read(ctx, seg.Offset, uint32(n))
+		}
 		if err != nil {
 			return &segmentVerifyError{Name: seg.Name, Offset: seg.Offset, Detail: err.Error()}
 		}
@@ -342,17 +368,25 @@ func writePlanSegments(ctx context.Context, flasher SerialFlasher, plan WritePla
 				Detail: fmt.Sprintf("read back %d bytes that do not match the written data", len(got)),
 			}
 		}
+		checks.finish(n)
 	}
-	if err := flasher.Verify(ctx); err != nil {
-		return fmt.Errorf("browserflash: verify written flash: %w", err)
+	var verifyErr error
+	if hasBytes {
+		verifyErr = byteFlasher.VerifyWithProgress(ctx, checks.transfer(size))
+	} else {
+		verifyErr = flasher.Verify(ctx)
 	}
+	if verifyErr != nil {
+		return fmt.Errorf("browserflash: verify written flash: %w", verifyErr)
+	}
+	checks.finish(size)
 	return nil
 }
 
 // WritePlanToBoard erases all when the plan asks, writes every segment, and
 // verifies everything written before reporting success.
 func WritePlanToBoard(ctx context.Context, flasher SerialFlasher, plan WritePlan) error {
-	return writePlanSegments(ctx, flasher, plan, nil)
+	return writePlanSegments(ctx, flasher, plan, nil, nil)
 }
 
 func stickerPasswordFromIdentity(identity []byte) (string, bool, error) {
@@ -363,9 +397,14 @@ func stickerPasswordFromIdentity(identity []byte) (string, bool, error) {
 	return board.StickerPassword, board.HasStickerPassword, nil
 }
 
-// RunGuardedFlash executes one guarded flash after the guard allowed the
-// chosen mode and the user completed the matching confirmation.
+// RunGuardedFlash executes one guarded flash without progress reporting.
 func RunGuardedFlash(ctx context.Context, flasher SerialFlasher, guard WriteGuard, flashSet FlashSet, opts PlanOptions, mode Mode, confirmed bool) (WriteResult, error) {
+	return RunGuardedFlashWithProgress(ctx, flasher, guard, flashSet, opts, mode, confirmed, nil)
+}
+
+// RunGuardedFlashWithProgress is RunGuardedFlash that also reports step and
+// write progress to report.
+func RunGuardedFlashWithProgress(ctx context.Context, flasher SerialFlasher, guard WriteGuard, flashSet FlashSet, opts PlanOptions, mode Mode, confirmed bool, report ProgressReporter) (WriteResult, error) {
 	if !guard.Allowed {
 		msg := guard.Message
 		if msg == "" {
@@ -455,7 +494,7 @@ func RunGuardedFlash(ctx context.Context, flasher SerialFlasher, guard WriteGuar
 		if seg.Offset < IdentityPartitionOffset+IdentityPartitionSize && seg.Offset+uint32(len(seg.Data)) > IdentityPartitionOffset {
 			identityWritten = true
 		}
-	})
+	}, report)
 
 	result := WriteResult{}
 	if err != nil {

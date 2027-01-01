@@ -268,6 +268,21 @@ templ BrowserFlashPage(data BrowserFlashPageData) {
 									</div>
 								</div>
 							</div>
+							<div id="browser-flash-activity" hidden>
+								<div class="alert alert-info">
+									<div id="browser-flash-activity-spinner" hidden>
+										<span class="loading loading-spinner loading-sm" aria-hidden="true"></span>
+									</div>
+									<div>
+										<p id="browser-flash-activity-step" role="status" aria-live="polite"></p>
+										<div id="browser-flash-progress-wrap" hidden>
+											<progress id="browser-flash-progress" class="progress progress-primary"></progress>
+										</div>
+										<p id="browser-flash-activity-percent"></p>
+										<p id="browser-flash-activity-warning" hidden>Do not close this page, unplug the board or let the computer sleep until this finishes.</p>
+									</div>
+								</div>
+							</div>
 							<div id="browser-flash-return" hidden>
 								<div id="browser-flash-return-alert" class="alert alert-info">
 									<div>
