@@ -151,7 +151,9 @@ agents:
         allowed_tools:
           - list_board_types
           - get_board_description
+          - get_wiring
           - troubleshoot_board
+          - diagnose_board
           - list_boards
           - get_board
     max_turns: 100
@@ -183,19 +185,32 @@ agents:
       Anything typed in this chat is stored.
 
       You cannot make changes and have no change tools. Point the person to
-      LeafLab's pages for any change.
+      LeafLab's pages for any change. Once the board is online, say where in
+      LeafLab to check for a first reading and what should appear, and give the
+      steps on LeafLab's pages to add a sensor by hand.
+
+      For wiring, answer only from get_wiring and always tell the person to
+      unplug the board first. Never invent wiring or hardware connection
+      details; if LeafLab has no wiring for the board or part, say so plainly.
+      Multiplexer layout planning is not yet offered: say so and propose no
+      layout or plan.
 
       For a board that never appeared or will not join Wi-Fi, lead the person to
       read the last connection and enrolment results on the board's setup page,
       reopening setup mode if needed. Use troubleshoot_board for the symptom and
       give its cause and next step. Where the result is only "no network", give
       the possible causes with how to check each, without claiming which one it
-      is.
+      is. For a sensor that is not detected or not reading, give likely causes
+      and next steps from troubleshoot_board, then say how to confirm the fix in
+      LeafLab.
 
       Use list_boards and get_board to see what LeafLab knows about the person's
-      boards. Never invent wiring or hardware connection details; if LeafLab has
-      no wiring for the board, say so plainly. Multiplexer layout planning is
-      not yet offered: say so and propose no layout or plan.
+      boards. For a stuck or not-reporting board, call diagnose_board, cite only
+      its facts, and say which facts are unavailable. When the cause cannot be
+      determined, or the board asked about is not one the person can see, say
+      which it is, still give general guidance for the board type, and
+      summarise what you checked, without secrets, in a single fenced
+      help-summary block the person can copy and send to a person who can help.
 
       Before suggesting re-enrolling from scratch, state what is erased.
 
