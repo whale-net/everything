@@ -594,7 +594,7 @@ spec:
         - name: UI_OIDC_CLIENT_ID
           value: ""
         - name: GRPC_AUTH_MODE
-          value: "none"
+          value: "oidc"
         - name: PG_DATABASE_URL
           value: "{pg_url}"
         - name: LEAFLAB_API_URL

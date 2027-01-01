@@ -58,6 +58,7 @@ Local Tilt values fixed in `leaflab/Tiltfile` and `whagent_net/Tiltfile`:
 - whagent-net api: `whagent-net-api.whagent-net-local-dev.svc.cluster.local:50051`
 - whagent-net JWKS: `http://whagent-net-api.whagent-net-local-dev.svc.cluster.local:8090/.well-known/jwks.json`
 - leaflab-mcp claim URL / audience: `http://leaflab-mcp.leaflab-local-dev.svc.cluster.local:8082/`
+- leaflab-mcp gRPC auth mode: `GRPC_AUTH_MODE=oidc`, forwarding the verified claim credential to `leaflab-api`
 - leaflab-ui setup-help client id: `leaflab-ui-local`
 - `WHAGENT_ON_BEHALF_OF_ALLOWED_CLIENT_IDS` default: `leaflab-ui-local`
 

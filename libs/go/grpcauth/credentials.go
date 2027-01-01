@@ -90,19 +90,18 @@ func (s *serviceAccountCreds) RequireTransportSecurity() bool {
 	return s.requireTransportSecurity
 }
 
-// userTokenCreds implements PerRPCCredentials by reading the token from the call context
+// userTokenCreds implements PerRPCCredentials by reading the token from the call context.
+// A token present in the context is forwarded in every auth mode, so a server
+// that verifies credentials (service tokens, whagent-net claims) still receives it.
 type userTokenCreds struct {
 	mode     AuthMode
 	optional bool
 }
 
 func (u *userTokenCreds) GetRequestMetadata(ctx context.Context, uri ...string) (map[string]string, error) {
-	if u.mode == AuthModeNone {
-		return map[string]string{}, nil
-	}
 	token, ok := ctx.Value(userTokenKey{}).(string)
 	if !ok || token == "" {
-		if u.optional {
+		if u.optional || u.mode == AuthModeNone {
 			return map[string]string{}, nil
 		}
 		return nil, fmt.Errorf("no user token in context")

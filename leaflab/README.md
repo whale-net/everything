@@ -238,7 +238,9 @@ readings) can be exercised end to end without a flashed board — see
 
 Under Tilt, `leaflab-api` and `leaflab-ui` both run with `GRPC_AUTH_MODE=none`
 (no OIDC config), so every request is treated as a signed-in caller with
-subject `dev-user`. The Tilt `leaflab-dev-user` resource seeds the `dev-user`
+subject `dev-user`. `leaflab-mcp` runs with `GRPC_AUTH_MODE=oidc` and forwards
+the verified whagent-net claim credential, so claim callers resolve as the
+claim's subject instead of `dev-user`. The Tilt `leaflab-dev-user` resource seeds the `dev-user`
 `leaflab_user` row, and the emulator enrols its boards with `dev-user`'s
 enrolment codes. So emulator boards arrive already owned by `dev-user`: they
 show in `/boards` in `leaflab-ui`, and `PushDeviceConfig` (with the local push

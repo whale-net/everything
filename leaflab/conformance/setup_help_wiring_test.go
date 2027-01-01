@@ -125,6 +125,25 @@ func TestSetupHelpTiltfilesShareIdentifiers(t *testing.T) {
 	}
 }
 
+// TestLeaflabMCPTiltAuthModeForwardsClaims proves the local leaflab-mcp
+// deployment forwards verified whagent claims to leaflab-api.
+func TestLeaflabMCPTiltAuthModeForwardsClaims(t *testing.T) {
+	leaflabTF := mustRead(t, "leaflab/Tiltfile")
+	blockRe := regexp.MustCompile(`(?s)name: leaflab-mcp\n.*?(?:\n---|\z)`)
+	block := blockRe.FindString(leaflabTF)
+	if block == "" {
+		t.Fatal("leaflab/Tiltfile must define the leaflab-mcp deployment")
+	}
+	authModeRe := regexp.MustCompile(`- name: GRPC_AUTH_MODE\s*\n\s*value: "([^"]+)"`)
+	match := authModeRe.FindStringSubmatch(block)
+	if len(match) != 2 {
+		t.Fatal("leaflab-mcp deployment must set GRPC_AUTH_MODE")
+	}
+	if match[1] != "oidc" {
+		t.Errorf("leaflab-mcp GRPC_AUTH_MODE = %q, want oidc so the claim is forwarded", match[1])
+	}
+}
+
 // TestSetupHelpTiltDeploymentsWireEnv proves each local Tilt deployment gets
 // its half of the setup-help chain, fed from the shared top-level values.
 func TestSetupHelpTiltDeploymentsWireEnv(t *testing.T) {
