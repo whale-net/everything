@@ -104,12 +104,28 @@ go_library(
 go_test(
     name = "modelassets_test",
     size = "small",
-    srcs = ["modelassets_test.go"],
+    srcs = [
+        "licences_test.go",
+        "modelassets_test.go",
+    ],
     embed = [":modelassets"],
     deps = [
         "//leaflab/models",
         "//libs/go/htmxui",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
+    ],
+)
+
+sh_test(
+    name = "three_modules_node_test",
+    size = "small",
+    srcs = ["three_modules_node_test.sh"],
+    data = [
+        ":three_core_min_js",
+        ":three_module_min_js",
+        ":three_orbit_controls_js",
+        ":three_stl_loader_js",
+        "//tools/openscad:node_bin",
     ],
 )

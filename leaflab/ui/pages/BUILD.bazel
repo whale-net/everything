@@ -44,6 +44,7 @@ go_test(
         "dashboard_test.go",
         "dashboard_type_picker_test.go",
         "helpers_test.go",
+        "model_licences_test.go",
         "models_layout_test.go",
         "period_figures_test.go",
         "sensor_history_test.go",

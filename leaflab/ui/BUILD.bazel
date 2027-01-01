@@ -161,6 +161,7 @@ go_test(
         "handlers_firmware_test.go",
         "handlers_live_test.go",
         "handlers_model_assets_test.go",
+        "handlers_model_licences_test.go",
         "handlers_needs_approval_test.go",
         "handlers_notebook_credentials_test.go",
         "handlers_owned_routes_notfound_test.go",
@@ -177,7 +178,10 @@ go_test(
         "main_test.go",
         "two_owner_routes_test.go",
     ],
-    data = ["//leaflab/browserflash/repro:page.html"],
+    data = [
+        "//leaflab/browserflash/repro:page.html",
+        ":third_party_licences_tar",
+    ],
     embedsrcs = ["testdata/browser_flash_existing_board_nvs.bin"],
     embed = [":ui_lib"],
     deps = [
