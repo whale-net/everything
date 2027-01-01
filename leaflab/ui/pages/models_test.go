@@ -183,7 +183,7 @@ func TestModelDetailPageRendersDownloadViewerAndSiblings(t *testing.T) {
 	for _, id := range []string{"model-viewer-status", "model-viewer-size", "model-viewer-reset", "model-viewer-error", "model-viewer-fallback"} {
 		assert.Contains(t, body, `id="`+id+`"`, "detail must include viewer element %s", id)
 	}
-	assert.NotContains(t, strings.ToLower(body), "customiz", "no customization controls in this phase")
+	assert.Contains(t, body, "data-model-customizer", "detail must include the size customizer section")
 }
 
 func TestModelDetailPageDownloadStaysUsableWithoutViewerScript(t *testing.T) {

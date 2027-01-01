@@ -36,6 +36,9 @@ var modelViewerJS []byte
 //go:embed model_renderer.js
 var modelRendererJS []byte
 
+//go:embed model_customize.js
+var modelCustomizeJS []byte
+
 //go:embed openscad_worker.js
 var openscadWorkerJS []byte
 
@@ -126,6 +129,7 @@ func buildAssets() []Asset {
 		{Name: "theme.js", ContentType: contentTypeJS, Data: themeJS},
 		{Name: "model_viewer.js", ContentType: contentTypeJS, Data: modelViewerJS},
 		{Name: "model_renderer.js", ContentType: contentTypeJS, Data: modelRendererJS},
+		{Name: "model_customize.js", ContentType: contentTypeJS, Data: modelCustomizeJS},
 		{Name: "openscad_worker.js", ContentType: contentTypeJS, Data: openscadWorkerJS},
 		{Name: "three.module.min.js", ContentType: contentTypeJS, Component: "three", Data: threeModuleJS},
 		{Name: "three.core.min.js", ContentType: contentTypeJS, Component: "three", Data: threeCoreJS},

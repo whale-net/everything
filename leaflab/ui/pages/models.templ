@@ -38,17 +38,35 @@ type ModelsPageData struct {
 	Enclosures []ModelPageEnclosure
 }
 
+// ModelParameterView is one adjustable dimension on the model detail page.
+type ModelParameterView struct {
+	Name    string
+	Label   string
+	Measure string
+	Unit    string
+	Default float64
+	Min     float64
+	Max     float64
+	Step    float64
+	Mates   []string
+}
+
 // ModelDetailPageData is what one model's page renders.
 type ModelDetailPageData struct {
-	Title          string
-	Username       string
-	Theme          string
-	Themes         []htmxui.Theme
-	Model           ModelPagePart
-	EnclosureName   string
-	EnclosureHolds  string
-	Siblings        []ModelPagePart
-	ViewerScriptURL string
+	Title              string
+	Username           string
+	Theme              string
+	Themes             []htmxui.Theme
+	Model              ModelPagePart
+	EnclosureName      string
+	EnclosureHolds     string
+	Siblings           []ModelPagePart
+	ViewerScriptURL    string
+	CustomizeScriptURL string
+	AssetBase          string
+	Parameters         []ModelParameterView
+	NoParametersNote   string
+	FixedNote          string
 }
 
 // ModelsPage lists every catalogue model grouped by enclosure.
@@ -134,10 +152,11 @@ templ ModelDetailPage(data ModelDetailPageData) {
 					</div>
 				</dl>
 				<div class="card-actions">
-					<a class="btn btn-primary" href={ templ.URL(data.Model.STLURL) } download={ data.Model.STLFileName }>Download STL</a>
+					<a id="model-download" class="btn btn-primary" href={ templ.URL(data.Model.STLURL) } download={ data.Model.STLFileName }>Download STL</a>
 				</div>
 			</div>
 		</section>
+		@modelParameters(data)
 		<div id="model-viewer" hidden data-stl-url={ data.Model.STLURL } data-model-name={ data.Model.Name }>
 			<div class="card bg-base-100 border border-base-300 shadow-sm">
 				<div class="card-body space-y-3">
@@ -158,6 +177,9 @@ templ ModelDetailPage(data ModelDetailPageData) {
 		<div id="model-viewer-fallback"><div class="alert alert-info">The interactive 3D preview could not load. The STL download above still works.</div></div>
 		if data.ViewerScriptURL != "" {
 			<script type="module" src={ templ.URL(data.ViewerScriptURL) }></script>
+		}
+		if data.CustomizeScriptURL != "" {
+			<script type="module" src={ templ.URL(data.CustomizeScriptURL) }></script>
 		}
 		if len(data.Siblings) > 0 {
 			<section class="space-y-3">
@@ -182,6 +204,46 @@ templ ModelDetailPage(data ModelDetailPageData) {
 			<a class="btn btn-ghost" href={ templ.URL("/models") }>Back to all models</a>
 		</div>
 	}
+}
+
+// modelParameters renders the model's size controls and status region.
+templ modelParameters(data ModelDetailPageData) {
+	<section class="card bg-base-100 border border-base-300 shadow-sm" data-model-customizer data-model-id={ data.Model.ID } data-asset-base={ templ.URL(data.AssetBase) } data-default-stl-url={ templ.URL(data.Model.STLURL) }>
+		<div class="card-body space-y-4">
+			<div class="flex flex-wrap items-center justify-between gap-2">
+				<h2 class="card-title">Sizes</h2>
+				if len(data.Parameters) > 0 {
+					<button id="model-parameters-reset-all" type="button" class="btn btn-ghost btn-sm" disabled>Reset all</button>
+				}
+			</div>
+			if data.NoParametersNote != "" {
+				<p id="model-parameters-note" class="text-sm text-base-content/70">{ data.NoParametersNote }</p>
+			}
+			if data.FixedNote != "" {
+				<p id="model-parameters-fixed" class="text-sm text-base-content/70">{ data.FixedNote }</p>
+			}
+			if len(data.Parameters) > 0 {
+				<div class="grid gap-4">
+					for _, p := range data.Parameters {
+						<div class="space-y-1" data-parameter={ p.Name }>
+							<label class="font-medium" for={ "param-" + p.Name }>{ p.Label }</label>
+							<div class="flex flex-wrap items-center gap-2">
+								<input id={ "param-" + p.Name } name={ p.Name } type="number" class="input input-bordered w-32" value={ fmtFloat(p.Default) } min={ fmtFloat(p.Min) } max={ fmtFloat(p.Max) } step={ fmtFloat(p.Step) } autocomplete="off" disabled/>
+								<span class="text-sm text-base-content/70">{ p.Unit }</span>
+								<button type="button" class="btn btn-ghost btn-sm" data-param-reset={ p.Name } disabled>Reset</button>
+							</div>
+							<p class="text-sm text-base-content/70">{ p.Measure }</p>
+							if len(p.Mates) > 0 {
+								<p class="text-sm text-base-content/70">Use the same value on: { fmtMates(p.Mates) }</p>
+							}
+							<p class="text-sm text-error" data-param-error hidden></p>
+						</div>
+					}
+				</div>
+			}
+			<div id="model-customize-status" aria-live="polite" class="space-y-2"></div>
+		</div>
+	</section>
 }
 
 // ModelNotFoundPage is the real 404 page for an unknown model id.
