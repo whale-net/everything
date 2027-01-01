@@ -40,7 +40,10 @@ go_binary(
 # path run() builds above, instead of grpcauth's ["admin"] default.
 go_test(
     name = "api_test",
-    srcs = ["main_test.go"],
+    srcs = [
+        "main_test.go",
+        "speech_settings_test.go",
+    ],
     embed = [":api_lib"],
     deps = [
         "//libs/go/grpcauth",
