@@ -47,6 +47,9 @@ var claimToolAllowlist = map[string]bool{
 	"list_sensor_changes":       true,
 	"get_sensor_change":         true,
 	"get_sensor_wiring_history": true,
+	"list_board_types":          true,
+	"get_board_description":     true,
+	"troubleshoot_board":        true,
 }
 
 // claimSecretTools are tools that accept or return a password, credential or
