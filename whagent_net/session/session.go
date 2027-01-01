@@ -83,6 +83,9 @@ func (s *Store) ModelDefinitions() ModelDefinitionStore { return modelDefinition
 // Usage returns the UsageStore implementation (usage.go, LB6).
 func (s *Store) Usage() UsageStore { return usageStore{pool: s.pool} }
 
+// Speech returns the SpeechUsageStore implementation (speech_usage.go, LB6).
+func (s *Store) Speech() SpeechUsageStore { return speechUsageStore{pool: s.pool} }
+
 // Idempotency returns the IdempotencyLedger implementation
 // (idempotency.go, LB4).
 func (s *Store) Idempotency() IdempotencyLedger { return idempotencyLedgerStore{pool: s.pool} }

@@ -748,6 +748,9 @@ query, not a separately-mutated counter — so a client reading usage never
 sees a figure that could diverge from what cap evaluation itself used to
 decide `capped`.
 
+Speech costs live in their own append-only `speech_usage` table, outside
+`turn_usage` and turns; see [docs/VOICE.md](docs/VOICE.md) "Cost records".
+
 Each `turn_usage` row also records `web_search_requests`, summed over the
 turn's model calls, and `web_search_count_incomplete`, set when a call made
 with search on reported no count; `GetSessionUsage` returns the sum and the

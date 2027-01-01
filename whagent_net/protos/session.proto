@@ -181,6 +181,14 @@ service SessionService {
   // lookup modes, FAILED_PRECONDITION for a cycle or missing chain link,
   // RESOURCE_EXHAUSTED when the chain hop or byte limit is exceeded.
   rpc GetContext(GetContextRequest) returns (GetContextResponse);
+
+  // TranscribeSpeech transcribes recorded audio for a session. Access rules
+  // are exactly SendTurn's. Empty text means no speech was heard.
+  rpc TranscribeSpeech(TranscribeSpeechRequest) returns (TranscribeSpeechResponse);
+
+  // GetSpeechReport aggregates speech_usage by UTC calendar period and
+  // direction; private sessions the caller may not read are left out.
+  rpc GetSpeechReport(GetSpeechReportRequest) returns (GetSpeechReportResponse);
 }
 
 // SessionState mirrors whagent_net/session.Status (#2109) as an explicit
@@ -493,6 +501,43 @@ message UsageTotals {
 message GetUsageReportResponse {
   repeated UsageRow rows = 1;
   UsageTotals total = 2;
+}
+
+enum SpeechDirection {
+  SPEECH_DIRECTION_UNSPECIFIED = 0;
+  SPEECH_DIRECTION_SPEECH_TO_TEXT = 1;
+  SPEECH_DIRECTION_TEXT_TO_SPEECH = 2;
+}
+
+message TranscribeSpeechRequest {
+  string session_id = 1;
+  bytes audio = 2;
+  string mime_type = 3;
+}
+
+message TranscribeSpeechResponse {
+  // Empty means no speech was heard.
+  string text = 1;
+}
+
+message GetSpeechReportRequest {
+  UsagePeriod period = 1;
+}
+
+message SpeechUsageRow {
+  // YYYY-MM-DD (UTC bucket start); empty for ALL_TIME/NONE totals.
+  string period_start = 1;
+  SpeechDirection direction = 2;
+  // Unset when no cost in the bucket is known.
+  optional double known_cost_usd = 3;
+  int64 requests = 4;
+  int64 unknown_cost_requests = 5;
+}
+
+message GetSpeechReportResponse {
+  repeated SpeechUsageRow rows = 1;
+  repeated SpeechUsageRow totals = 2;
+  int64 stale_unknown_count = 3;
 }
 
 message ListAgentDefinitionScopesRequest {}

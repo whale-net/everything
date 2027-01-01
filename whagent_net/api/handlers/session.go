@@ -153,6 +153,8 @@ type SessionServer struct {
 	// below, exactly when eventsConsumer is non-nil; nil (and unused by
 	// StreamEvents, which checks eventsConsumer instead) otherwise.
 	broadcaster *eventBroadcaster
+	// speechStore backs the speech usage read/write paths.
+	speechStore session.SpeechUsageStore
 	// contextStore is the read-only Context API's shared CachingContextStore
 	// (context.go). Wired by main.go after NewSessionServer so existing
 	// callers/tests keep their constructor signature.
@@ -238,6 +240,9 @@ func (s *SessionServer) SetDefaultIdleTimeout(d time.Duration) { s.defaultIdleTi
 
 // SetContextStore wires the read-only Context API's backing store.
 func (s *SessionServer) SetContextStore(store session.ContextStore) { s.contextStore = store }
+
+// SetSpeechStore wires the speech usage store.
+func (s *SessionServer) SetSpeechStore(store session.SpeechUsageStore) { s.speechStore = store }
 
 // SetContextChainLimits configures the head-chain traversal bounds GetContext uses.
 func (s *SessionServer) SetContextChainLimits(limits session.ChainLimits) {
