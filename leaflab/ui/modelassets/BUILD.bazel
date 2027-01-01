@@ -1,0 +1,34 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+genrule(
+    name = "daisyui_css",
+    srcs = ["@leaflab_browserflash_daisyui_css//file"],
+    outs = ["daisyui.css"],
+    cmd = "cp $< $@",
+)
+
+go_library(
+    name = "modelassets",
+    srcs = ["modelassets.go"],
+    embedsrcs = [
+        "daisyui.css",
+        "theme.js",
+    ],
+    importpath = "github.com/whale-net/everything/leaflab/ui/modelassets",
+    visibility = ["//leaflab/ui:__pkg__"],
+    deps = [
+        "//leaflab/models",
+        "//libs/go/htmxui",
+    ],
+)
+
+go_test(
+    name = "modelassets_test",
+    size = "small",
+    srcs = ["modelassets_test.go"],
+    embed = [":modelassets"],
+    deps = [
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+    ],
+)

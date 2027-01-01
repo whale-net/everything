@@ -1,0 +1,27 @@
+package pages
+
+import "github.com/whale-net/everything/libs/go/htmxui"
+
+// ModelsLayoutData is what the self-hosted models page layout renders.
+type ModelsLayoutData struct {
+	Title    string
+	Username string
+	Themes   []htmxui.Theme
+	Theme    string
+}
+
+// ModelsLayout is the self-hosted document layout for every /models page.
+// It loads only LeafLab-served assets, never the shared CDN layout.
+templ ModelsLayout(data ModelsLayoutData) {
+	<!DOCTYPE html>
+	<html lang="en" data-theme={ data.Theme }>
+		<head>
+			<meta charset="utf-8"/>
+			<meta name="viewport" content="width=device-width, initial-scale=1"/>
+			<title>{ data.Title }</title>
+		</head>
+		<body>
+			{ children... }
+		</body>
+	</html>
+}

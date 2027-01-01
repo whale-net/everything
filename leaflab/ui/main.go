@@ -586,6 +586,9 @@ func (app *App) setupRoutes(mux routeRegistrar) {
 	mux.HandleFunc("GET /flash/board", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleBrowserFlashBoard)))
 	mux.HandleFunc("GET /flash/checkin", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleBrowserFlashCheckIn)))
 	mux.HandleFunc("POST /flash/enrolment-code", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleBrowserFlashEnrolmentCode)))
+	// Models page assets (handlers_model_assets.go): versioned, self-hosted
+	// files; no RPC is called, so no access token is attached.
+	mux.HandleFunc("GET /models/assets/{version}/{name}", app.auth.RequireAuthFunc(app.handleModelAsset))
 	// Setup help page (handlers_setup_help.go).
 	mux.HandleFunc("GET /help/setup", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleSetupHelpPage)))
 	mux.HandleFunc("POST /help/setup/messages", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleSetupHelpSend)))
