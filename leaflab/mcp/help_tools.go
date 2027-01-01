@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -44,6 +46,7 @@ type GetBoardDescriptionOutput struct {
 	Troubleshooting     []boards.Troubleshooting `json:"troubleshooting,omitempty"`
 	Wiring              []map[string]any         `json:"wiring,omitempty"`
 	WiringAnswer        string                   `json:"wiring_answer,omitempty"`
+	MuxPlanningAnswer   string                   `json:"mux_planning_answer,omitempty"`
 }
 
 // TroubleshootBoardInput is the input schema for troubleshoot_board.
@@ -60,19 +63,60 @@ type TroubleshootBoardOutput struct {
 	NextStep  string `json:"next_step"`
 }
 
-var errHelpToolsNotImplemented = errors.New("help tools: not implemented")
+var helpSections = []string{
+	"identifying_features",
+	"pins",
+	"button_led",
+	"modes",
+	"flashing",
+	"provisioning",
+	"wiring",
+	"troubleshooting",
+}
+
+func unsupportedBoardTypeError(boardType string) error {
+	return fmt.Errorf("unsupported board type %q: ask the user what is printed on the board and choose from list_board_types", boardType)
+}
 
 // registerHelpTools registers the board-knowledge read tools that serve
-// package leaflab/boards.
+// package leaflab/boards from the embedded descriptions.
 func registerHelpTools(srv *mcp.Server) {
+	registerHelpToolsWithCatalog(srv, nil)
+}
+
+// registerHelpToolsWithCatalog registers the same tools over catalog; a nil
+// catalog serves the embedded board descriptions.
+func registerHelpToolsWithCatalog(srv *mcp.Server, catalog *boards.Catalog) {
+	loadCatalog := func() (*boards.Catalog, error) {
+		if catalog != nil {
+			return catalog, nil
+		}
+		return boards.Default()
+	}
 	readOnly := &mcp.ToolAnnotations{ReadOnlyHint: true}
 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "list_board_types",
 		Description: "List the supported board types with their name. Ask the user to identify the board by what is visible on it; do not assume the type." + helpStepGuidance,
 		Annotations: readOnly,
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in ListBoardTypesInput) (*mcp.CallToolResult, ListBoardTypesOutput, error) {
-		return nil, ListBoardTypesOutput{}, errHelpToolsNotImplemented
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ ListBoardTypesInput) (*mcp.CallToolResult, ListBoardTypesOutput, error) {
+		cat, err := loadCatalog()
+		if err != nil {
+			return nil, ListBoardTypesOutput{}, fmt.Errorf("board information is not available: %w", err)
+		}
+		types := cat.ListBoardTypes()
+		out := ListBoardTypesOutput{BoardTypes: make([]BoardTypeSummary, 0, len(types))}
+		for _, boardType := range types {
+			desc, err := cat.GetBoardDescription(boardType)
+			if err != nil {
+				return nil, ListBoardTypesOutput{}, err
+			}
+			out.BoardTypes = append(out.BoardTypes, BoardTypeSummary{
+				BoardType: string(boardType),
+				Name:      desc.Name,
+			})
+		}
+		return nil, out, nil
 	})
 
 	mcp.AddTool(srv, &mcp.Tool{
@@ -80,7 +124,66 @@ func registerHelpTools(srv *mcp.Server) {
 		Description: "Describe one supported board type: identifying features, pins, button and LED behaviour, modes, flashing, provisioning, wiring and troubleshooting. An unsupported type is reported as unsupported with no other board's facts." + helpStepGuidance,
 		Annotations: readOnly,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in GetBoardDescriptionInput) (*mcp.CallToolResult, GetBoardDescriptionOutput, error) {
-		return nil, GetBoardDescriptionOutput{}, errHelpToolsNotImplemented
+		boardType := strings.TrimSpace(in.BoardType)
+		if boardType == "" {
+			return nil, GetBoardDescriptionOutput{}, errors.New("board_type is required: ask the user which board they have by what is visible on it")
+		}
+		cat, err := loadCatalog()
+		if err != nil {
+			return nil, GetBoardDescriptionOutput{}, fmt.Errorf("board information is not available: %w", err)
+		}
+		desc, err := cat.GetBoardDescription(boards.BoardType(boardType))
+		if err != nil {
+			if errors.Is(err, boards.ErrUnsupportedBoardType) {
+				return nil, GetBoardDescriptionOutput{}, unsupportedBoardTypeError(boardType)
+			}
+			return nil, GetBoardDescriptionOutput{}, err
+		}
+
+		section := strings.ToLower(strings.TrimSpace(in.Section))
+		section = strings.NewReplacer("/", "_", " ", "_").Replace(section)
+		out := GetBoardDescriptionOutput{BoardType: string(desc.Type), Name: desc.Name}
+
+		include := func(name string) bool { return section == "" || section == name }
+		if section != "" {
+			known := false
+			for _, name := range helpSections {
+				if section == name {
+					known = true
+					break
+				}
+			}
+			if !known {
+				return nil, GetBoardDescriptionOutput{}, fmt.Errorf("unknown section %q: use identifying_features, pins, button_led, modes, flashing, provisioning, wiring or troubleshooting", in.Section)
+			}
+		}
+
+		if include("identifying_features") {
+			out.IdentifyingFeatures = desc.IdentifyingFeatures
+		}
+		if include("pins") {
+			out.Pins = desc.Pins
+		}
+		if include("button_led") {
+			out.ButtonLED = desc.ButtonLED
+		}
+		if include("modes") {
+			out.Modes = desc.Modes
+		}
+		if include("flashing") {
+			out.Flashing = desc.Flashing
+		}
+		if include("provisioning") {
+			out.Provisioning = desc.Provisioning
+		}
+		if include("troubleshooting") {
+			out.Troubleshooting = desc.Troubleshooting
+		}
+		if include("wiring") {
+			out.Wiring, out.WiringAnswer = desc.WiringEntries()
+			out.MuxPlanningAnswer = boards.MuxPlanningAnswer
+		}
+		return nil, out, nil
 	})
 
 	mcp.AddTool(srv, &mcp.Tool{
@@ -88,6 +191,34 @@ func registerHelpTools(srv *mcp.Server) {
 		Description: "Look up the cause and next step for a symptom on one supported board type. An unsupported type or unknown symptom is reported as such with no other board's facts." + helpStepGuidance,
 		Annotations: readOnly,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in TroubleshootBoardInput) (*mcp.CallToolResult, TroubleshootBoardOutput, error) {
-		return nil, TroubleshootBoardOutput{}, errHelpToolsNotImplemented
+		boardType := strings.TrimSpace(in.BoardType)
+		if boardType == "" {
+			return nil, TroubleshootBoardOutput{}, errors.New("board_type is required: ask the user which board they have by what is visible on it")
+		}
+		symptom := strings.TrimSpace(in.Symptom)
+		if symptom == "" {
+			return nil, TroubleshootBoardOutput{}, errors.New("symptom is required: ask the user what they see and what the board's setup page shows")
+		}
+		cat, err := loadCatalog()
+		if err != nil {
+			return nil, TroubleshootBoardOutput{}, fmt.Errorf("board information is not available: %w", err)
+		}
+		entry, err := cat.TroubleshootBoard(boards.BoardType(boardType), symptom)
+		if err != nil {
+			switch {
+			case errors.Is(err, boards.ErrUnsupportedBoardType):
+				return nil, TroubleshootBoardOutput{}, unsupportedBoardTypeError(boardType)
+			case errors.Is(err, boards.ErrSymptomNotFound):
+				return nil, TroubleshootBoardOutput{}, fmt.Errorf("no troubleshooting entry for symptom %q on board type %q: ask the user to read the last connection and enrolment results on the board's setup page", symptom, boardType)
+			default:
+				return nil, TroubleshootBoardOutput{}, err
+			}
+		}
+		return nil, TroubleshootBoardOutput{
+			BoardType: boardType,
+			Symptom:   entry.Symptom,
+			Cause:     entry.Cause,
+			NextStep:  entry.NextStep,
+		}, nil
 	})
 }
