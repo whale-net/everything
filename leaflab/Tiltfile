@@ -18,6 +18,7 @@
 #   mosquitto_sub -h localhost -p 1883 -u rabbit -P password -t 'leaflab/#' -v
 
 load('ext://namespace', 'namespace_create')
+load('ext://dotenv', 'dotenv')
 load('../tools/tilt/common.tilt',
      'setup_dev_util', 'setup_postgres', 'build_images_from_apps', 'detect_platform',
      'get_watch_paths', 'print_startup_banner', 'print_footer_info',
@@ -29,6 +30,7 @@ load('../tools/tilt/common.tilt',
 
 namespace = 'leaflab-local-dev'
 namespace_create(namespace)
+dotenv()
 
 platform = detect_platform()
 
@@ -245,6 +247,44 @@ pg_url = 'postgres://{}:{}@{}:{}/leaflab?sslmode=disable'.format(
 )
 
 # ===========================
+# Setup help cross-domain wiring
+# ===========================
+#
+# leaflab-ui delegates /help/setup turns to whagent-net's api on behalf of
+# the signed-in user; whagent-net's worker calls leaflab-mcp with a minted
+# claim, and leaflab-mcp and leaflab-api verify it against whagent-net's
+# JWKS. Run whagent_net/Tiltfile alongside this one. Values must stay
+# byte-identical across both Tiltfiles and whagent_net/config/agents.yaml's
+# leaflab-setup-help server_url; see SETUP-HELP.md for the per-environment
+# steps, missing-dependency symptoms and the enablement gate.
+whagent_namespace = 'whagent-net-local-dev'
+leaflab_whagent_jwks_url = os.environ.get(
+    'LEAFLAB_WHAGENT_JWKS_URL',
+    'http://whagent-net-api.{}.svc.cluster.local:8090/.well-known/jwks.json'.format(whagent_namespace),
+)
+leaflab_whagent_issuer = os.environ.get('WHAGENT_ISSUER', 'whagent-net')
+# Also read by whagent_net/Tiltfile as its WHAGENT_OIDC_ISSUER, so
+# leaflab-ui's OIDC_ISSUER, leaflab-api's GRPC_OIDC_ISSUER and whagent-net's
+# OIDC issuer stay one byte-identical string.
+leaflab_setup_help_oidc_issuer = os.environ.get('WHAGENT_OIDC_ISSUER', 'dev-issuer')
+leaflab_mcp_claim_url = os.environ.get(
+    'LEAFLAB_MCP_WHAGENT_AUDIENCE',
+    'http://leaflab-mcp.leaflab-local-dev.svc.cluster.local:8082/',
+)
+# Local Tilt is the only committed configuration that defaults this switch
+# on; every deployed environment keeps it false until SETUP-HELP.md's enable
+# gate is confirmed by a person.
+leaflab_setup_help_enabled = os.environ.get('LEAFLAB_SETUP_HELP_ENABLED', 'true')
+leaflab_setup_help_whagent_address = os.environ.get(
+    'LEAFLAB_SETUP_HELP_WHAGENT_ADDRESS',
+    'whagent-net-api.{}.svc.cluster.local:50051'.format(whagent_namespace),
+)
+leaflab_setup_help_agent_id = os.environ.get('LEAFLAB_SETUP_HELP_AGENT_ID', 'leaflab-setup-help')
+leaflab_setup_help_client_id = os.environ.get('LEAFLAB_SETUP_HELP_CLIENT_ID', 'leaflab-ui-local')
+leaflab_setup_help_client_secret = os.environ.get('LEAFLAB_SETUP_HELP_CLIENT_SECRET', '')
+leaflab_setup_help_token_url = os.environ.get('LEAFLAB_SETUP_HELP_TOKEN_URL', '')
+
+# ===========================
 # Application Images
 # ===========================
 
@@ -383,6 +423,16 @@ spec:
         # Agent/export login client; empty because local dev runs without OIDC.
         - name: GRPC_GRANT_CLIENT_ID
           value: ""
+        # Setup help claim verification (leaflab-mcp forwards the agent's
+        # claim here); see SETUP-HELP.md.
+        - name: GRPC_OIDC_ISSUER
+          value: "{leaflab_oidc_issuer}"
+        - name: LEAFLAB_API_WHAGENT_JWKS_URL
+          value: "{whagent_jwks_url}"
+        - name: LEAFLAB_API_WHAGENT_ISSUER
+          value: "{whagent_issuer}"
+        - name: LEAFLAB_API_WHAGENT_CLAIM_AUDIENCE
+          value: "{leaflab_mcp_claim_url}"
 ---
 apiVersion: v1
 kind: Service
@@ -397,7 +447,15 @@ spec:
   - port: 50051
     targetPort: 50051
     nodePort: 30051
-""".format(namespace=namespace, rabbitmq_url=rabbitmq_url, pg_url=pg_url)))
+""".format(
+    namespace=namespace,
+    rabbitmq_url=rabbitmq_url,
+    pg_url=pg_url,
+    leaflab_oidc_issuer=leaflab_setup_help_oidc_issuer,
+    whagent_jwks_url=leaflab_whagent_jwks_url,
+    whagent_issuer=leaflab_whagent_issuer,
+    leaflab_mcp_claim_url=leaflab_mcp_claim_url,
+)))
 
 k8s_resource(
     'leaflab-api',
@@ -407,8 +465,9 @@ k8s_resource(
 )
 
 # UI — HTMX/templ web app (leaflab/ui). AUTH_MODE=none and GRPC_AUTH_MODE=none
-# for local dev: no OIDC config is set here, matching leaflab-api's own
-# unauthenticated local-dev default above.
+# for local dev: no sign-in OIDC config is set here, matching leaflab-api's own
+# unauthenticated local-dev default above. OIDC_ISSUER is set only so setup
+# help's on-behalf-of subject matches whagent-net's WHAGENT_OIDC_ISSUER.
 k8s_yaml(blob("""
 apiVersion: apps/v1
 kind: Deployment
@@ -450,6 +509,20 @@ spec:
           value: "leaflab-api.{namespace}.svc.cluster.local:50051"
         - name: RABBITMQ_URL
           value: "{rabbitmq_url}"
+        - name: OIDC_ISSUER
+          value: "{leaflab_oidc_issuer}"
+        - name: LEAFLAB_SETUP_HELP_ENABLED
+          value: "{setup_help_enabled}"
+        - name: LEAFLAB_SETUP_HELP_WHAGENT_ADDRESS
+          value: "{setup_help_whagent_address}"
+        - name: LEAFLAB_SETUP_HELP_AGENT_ID
+          value: "{setup_help_agent_id}"
+        - name: LEAFLAB_SETUP_HELP_CLIENT_ID
+          value: "{setup_help_client_id}"
+        - name: LEAFLAB_SETUP_HELP_CLIENT_SECRET
+          value: "{setup_help_client_secret}"
+        - name: LEAFLAB_SETUP_HELP_TOKEN_URL
+          value: "{setup_help_token_url}"
 ---
 apiVersion: v1
 kind: Service
@@ -463,7 +536,18 @@ spec:
     - name: http
       port: 8000
       targetPort: 8000
-""".format(namespace=namespace, pg_url=pg_url, rabbitmq_url=rabbitmq_url)))
+""".format(
+    namespace=namespace,
+    pg_url=pg_url,
+    rabbitmq_url=rabbitmq_url,
+    leaflab_oidc_issuer=leaflab_setup_help_oidc_issuer,
+    setup_help_enabled=leaflab_setup_help_enabled,
+    setup_help_whagent_address=leaflab_setup_help_whagent_address,
+    setup_help_agent_id=leaflab_setup_help_agent_id,
+    setup_help_client_id=leaflab_setup_help_client_id,
+    setup_help_client_secret=leaflab_setup_help_client_secret,
+    setup_help_token_url=leaflab_setup_help_token_url,
+)))
 
 k8s_resource(
     'leaflab-ui',
@@ -508,6 +592,12 @@ spec:
           value: "{pg_url}"
         - name: LEAFLAB_API_URL
           value: "leaflab-api.{namespace}.svc.cluster.local:50051"
+        - name: LEAFLAB_MCP_WHAGENT_JWKS_URL
+          value: "{whagent_jwks_url}"
+        - name: LEAFLAB_MCP_WHAGENT_ISSUER
+          value: "{whagent_issuer}"
+        - name: LEAFLAB_MCP_WHAGENT_AUDIENCE
+          value: "{leaflab_mcp_claim_url}"
 ---
 apiVersion: v1
 kind: Service
@@ -521,7 +611,13 @@ spec:
     - name: http
       port: 8082
       targetPort: 8082
-""".format(namespace=namespace, pg_url=pg_url)))
+""".format(
+    namespace=namespace,
+    pg_url=pg_url,
+    whagent_jwks_url=leaflab_whagent_jwks_url,
+    whagent_issuer=leaflab_whagent_issuer,
+    leaflab_mcp_claim_url=leaflab_mcp_claim_url,
+)))
 
 k8s_resource(
     'leaflab-mcp',
