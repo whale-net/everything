@@ -119,6 +119,10 @@ func attemptTestWriteFlow(ctx context.Context, page *attemptPage, attempt Attemp
 			return WriteResult{}, err
 		}
 	}
+	// "write" abandons after the last check, in the window before the guarded write.
+	if awaitAbandon == "write" {
+		page.abandoned = true
+	}
 	return attempt.RunGuardedFlash(ctx, flasher, guard, testFlashSet(), PlanOptions{NVS: nvs}, mode, true, nil)
 }
 
@@ -167,6 +171,7 @@ func TestLateWriteAfterAbandonIssuesNoAdapterCalls(t *testing.T) {
 			abandonCase{name: "during-board-check", checkAbandon: true},
 			abandonCase{name: "during-download", awaitAbandon: "download"},
 			abandonCase{name: "during-enrolment-code", awaitAbandon: "enrolment"},
+			abandonCase{name: "before-guarded-write", awaitAbandon: "write"},
 		)
 
 		for _, tc := range cases {
@@ -286,6 +291,98 @@ func TestAbandonedAttemptRefusesEveryBoardCallIncludingProgressVariants(t *testi
 	}
 	if len(flasher.ops) != 0 {
 		t.Fatalf("RunGuardedFlash on a stale attempt reached the board: %v", flasher.ops)
+	}
+}
+
+// attemptPlainFlasher is a SerialFlasher without the byte-progress methods, so
+// the gate's fallback delegation is the path under test.
+type attemptPlainFlasher struct {
+	inner *FakeSerialFlasher
+	calls []string
+}
+
+func (p *attemptPlainFlasher) Chip(ctx context.Context) (string, error) {
+	p.calls = append(p.calls, "chip")
+	return p.inner.Chip(ctx)
+}
+
+func (p *attemptPlainFlasher) FlashSize(ctx context.Context) (string, error) {
+	p.calls = append(p.calls, "flashsize")
+	return p.inner.FlashSize(ctx)
+}
+
+func (p *attemptPlainFlasher) MAC(ctx context.Context) (string, error) {
+	p.calls = append(p.calls, "mac")
+	return p.inner.MAC(ctx)
+}
+
+func (p *attemptPlainFlasher) Read(ctx context.Context, address, length uint32) ([]byte, error) {
+	p.calls = append(p.calls, "read")
+	return p.inner.Read(ctx, address, length)
+}
+
+func (p *attemptPlainFlasher) Write(ctx context.Context, address uint32, data []byte) error {
+	p.calls = append(p.calls, "write")
+	return p.inner.Write(ctx, address, data)
+}
+
+func (p *attemptPlainFlasher) EraseAll(ctx context.Context) error {
+	p.calls = append(p.calls, "erase")
+	return p.inner.EraseAll(ctx)
+}
+
+func (p *attemptPlainFlasher) Verify(ctx context.Context) error {
+	p.calls = append(p.calls, "verify")
+	return p.inner.Verify(ctx)
+}
+
+// TestGatedFlasherFallbackRefusesStaleCalls covers the non-progress delegation:
+// a live attempt forwards every call, and a stale attempt forwards none.
+func TestGatedFlasherFallbackRefusesStaleCalls(t *testing.T) {
+	nvs := boardWithIdentity(t)
+	blankIdentity := bytes.Repeat([]byte{0xFF}, IdentityPartitionSize)
+	ctx := context.Background()
+	newPlain := func() *attemptPlainFlasher {
+		return &attemptPlainFlasher{inner: &FakeSerialFlasher{
+			ChipValue: "esp32", FlashSizeValue: "4MB", MACValue: "AA:BB:CC:DD:EE:FF",
+			Memory: guardTestBoardMemory(t, nvs, blankIdentity),
+		}}
+	}
+
+	page := &attemptPage{}
+	live := newPlain()
+	gated := NewAttempt(page.Current).Flasher(live)
+	byteFlasher, ok := gated.(ByteProgressFlasher)
+	if !ok {
+		t.Fatal("gated flasher does not keep the byte-progress interface")
+	}
+	if _, err := byteFlasher.ReadWithProgress(ctx, 0, 4, nil); err != nil {
+		t.Fatalf("live ReadWithProgress: %v", err)
+	}
+	if err := byteFlasher.WriteWithProgress(ctx, 0, []byte{1}, nil); err != nil {
+		t.Fatalf("live WriteWithProgress: %v", err)
+	}
+	if err := byteFlasher.VerifyWithProgress(ctx, nil); err != nil {
+		t.Fatalf("live VerifyWithProgress: %v", err)
+	}
+	if got := strings.Join(live.calls, ","); got != "read,write,verify" {
+		t.Fatalf("live calls = %q, want read,write,verify", got)
+	}
+
+	page.abandoned = true
+	stale := newPlain()
+	staleGated := NewAttempt(page.Current).Flasher(stale).(ByteProgressFlasher)
+	if _, err := staleGated.ReadWithProgress(ctx, 0, 4, nil); !errors.Is(err, ErrAttemptAbandoned) {
+		t.Errorf("stale ReadWithProgress: err = %v, want ErrAttemptAbandoned", err)
+	}
+	if err := staleGated.WriteWithProgress(ctx, 0, []byte{1}, nil); !errors.Is(err, ErrAttemptAbandoned) {
+		t.Errorf("stale WriteWithProgress: err = %v, want ErrAttemptAbandoned", err)
+	}
+	if err := staleGated.VerifyWithProgress(ctx, nil); !errors.Is(err, ErrAttemptAbandoned) {
+		t.Errorf("stale VerifyWithProgress: err = %v, want ErrAttemptAbandoned", err)
+	}
+	if len(stale.calls) != 0 {
+		t.Fatalf("stale attempt reached the plain flasher: %v", stale.calls)
 	}
 }
 
