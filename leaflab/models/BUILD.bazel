@@ -27,10 +27,22 @@ go_library(
     srcs = [
         "catalog.go",
         "embed.go",
+        "params.go",
     ],
     embedsrcs = [":packaged"],
     importpath = "github.com/whale-net/everything/leaflab/models",
     visibility = ["//leaflab:__subpackages__"],
+)
+
+go_test(
+    name = "params_test",
+    size = "small",
+    srcs = ["params_test.go"],
+    embed = [":models"],
+    deps = [
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+    ],
 )
 
 go_test(

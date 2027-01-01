@@ -18,8 +18,11 @@ type Model struct {
 	Material     string   `json:"material"`
 	Hardware     []string `json:"hardware,omitempty"`
 	Reference    bool     `json:"reference,omitempty"`
-	ScriptPath   string   `json:"script_path"`
-	ScriptDeps   []string `json:"script_deps,omitempty"`
+	ScriptPath       string      `json:"script_path"`
+	ScriptDeps       []string    `json:"script_deps,omitempty"`
+	Parameters       []Parameter `json:"parameters,omitempty"`
+	NoParametersNote string      `json:"no_parameters_note,omitempty"`
+	FixedNote        string      `json:"fixed_note,omitempty"`
 }
 
 // Enclosure groups the models for one enclosure design.
