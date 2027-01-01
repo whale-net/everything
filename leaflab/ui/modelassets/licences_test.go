@@ -1,6 +1,8 @@
 package modelassets
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"strings"
 	"testing"
 
@@ -150,4 +152,31 @@ func TestEngineNoticeNamesWhatEachSHA256Hashes(t *testing.T) {
 	assert.Contains(t, engine.SHA256Subject, "WebAssembly-web.zip", "engine sha256 must say it hashes the upstream release archive")
 	assert.Equal(t, servedWasmSHA256(), engine.ServedWASMSHA256, "served openscad.wasm sha256 must hash the embedded wasm")
 	assert.Len(t, engine.ServedWASMSHA256, 64)
+}
+
+// TestServedWASMSHA256VerifiesServedAsset hashes the bytes the asset registry
+// serves, independently of servedWasmSHA256, so the displayed digest really
+// verifies the file a browser downloads.
+func TestServedWASMSHA256VerifiesServedAsset(t *testing.T) {
+	engine := componentsByID(t)[engineComponentID]
+	wasm := assetByName(t, "openscad.wasm")
+	sum := sha256.Sum256(wasm.Data)
+	assert.Equal(t, hex.EncodeToString(sum[:]), engine.ServedWASMSHA256, "displayed served-wasm sha256 must match the bytes served from /models/assets/")
+	assert.NotEqual(t, engine.SHA256, engine.ServedWASMSHA256, "upstream release archive sha256 and served wasm sha256 are different artefacts")
+}
+
+// TestEngineSourceLinksPointAtServedSources checks the notice points at the
+// upstream release source archive and the openscad-wasm build scripts at the
+// pinned commit, since openscad-source.tar.gz is no longer published.
+func TestEngineSourceLinksPointAtServedSources(t *testing.T) {
+	engine := componentsByID(t)[engineComponentID]
+	var urls []string
+	for _, link := range engine.SourceLinks {
+		urls = append(urls, link.URL)
+	}
+	joined := strings.Join(urls, "\n")
+	assert.Contains(t, joined, "openscad/releases/download/openscad-"+openscadVersionPinned+"/", "source links must include the OpenSCAD release source archive")
+	assert.Contains(t, joined, "openscad-wasm/blob/225b86a01/", "source links must include the openscad-wasm build scripts at the pinned commit")
+	assert.Contains(t, engine.LicenceText, "release source archive")
+	assert.Contains(t, engine.LicenceText, "openscad-wasm build scripts at the pinned commit")
 }
