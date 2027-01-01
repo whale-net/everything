@@ -203,7 +203,7 @@ func registerHelpToolsWithCatalog(srv *mcp.Server, catalog *boards.Catalog) {
 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "get_wiring",
-		Description: "Give the pin-by-pin wiring table for one part on a supported board type: unplug first, supply voltage, each sensor pin and its board pin, I2C address and address-select pin, pull-ups, and chip-specific pins. A part with no entry says LeafLab has no wiring for this and assigns no pins; a multiplexer layout request is answered as not yet offered, none proposed." + helpStepGuidance,
+		Description: "Give the pin-by-pin wiring table for one part on a supported board type: unplug first, supply voltage, each sensor pin and its board pin, I2C address and address-select pin, pull-ups, and chip-specific pins. A part with no entry says LeafLab has no wiring for this and assigns no pins; a multiplexer layout request is sent to plan_mux_wiring, and refused as cannot yet plan one with no layout proposed when that tool is not available." + helpStepGuidance,
 		Annotations: readOnly,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in GetWiringInput) (*mcp.CallToolResult, GetWiringOutput, error) {
 		boardType := strings.TrimSpace(in.BoardType)

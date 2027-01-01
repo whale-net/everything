@@ -341,8 +341,12 @@ func TestWiringWithNoEntriesReturnsExplicitNoWiringAnswer(t *testing.T) {
 	if strings.Contains(strings.ToLower(MuxPlanningAnswer), "layout:") || strings.Contains(strings.ToLower(MuxPlanningAnswer), "channel") {
 		t.Errorf("multiplexer answer proposes a layout: %q", MuxPlanningAnswer)
 	}
-	if !strings.Contains(strings.ToLower(MuxPlanningAnswer), "not yet offered") {
-		t.Errorf("MuxPlanningAnswer does not say it is not yet offered: %q", MuxPlanningAnswer)
+	lowerMux := strings.ToLower(MuxPlanningAnswer)
+	if !strings.Contains(lowerMux, "plan_mux_wiring") {
+		t.Errorf("MuxPlanningAnswer does not point at plan_mux_wiring: %q", MuxPlanningAnswer)
+	}
+	if !strings.Contains(lowerMux, "cannot yet plan one") || !strings.Contains(lowerMux, "not available") {
+		t.Errorf("MuxPlanningAnswer does not keep the refusal conditional on plan_mux_wiring being unavailable: %q", MuxPlanningAnswer)
 	}
 }
 

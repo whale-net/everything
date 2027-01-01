@@ -78,7 +78,7 @@ These read LeafLab's built-in board knowledge and call no user data.
 | --- | --- |
 | `list_board_types` | Supported board types and their names. |
 | `get_board_description` | One board's identifying features, pins, button/LED behaviour, modes, flashing, provisioning, wiring and troubleshooting, optionally one section. An unsupported type is reported as unsupported. |
-| `get_wiring` | The pin-by-pin wiring table for one sensor or part on one board type, matching part-name aliases such as SHT31-D. A part with no entry says LeafLab has no wiring and assigns no pins; a multiplexer layout request is answered as not yet offered, none proposed. |
+| `get_wiring` | The pin-by-pin wiring table for one sensor or part on one board type, matching part-name aliases such as SHT31-D. A part with no entry says LeafLab has no wiring and assigns no pins; a multiplexer layout request is sent to `plan_mux_wiring`, and refused as cannot yet plan one with no layout proposed when that tool is not available. |
 | `troubleshoot_board` | The cause and next step for a symptom on one board type. |
 
 ## Change Access
