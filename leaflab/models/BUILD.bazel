@@ -77,3 +77,21 @@ go_test(
         "@com_github_stretchr_testify//require",
     ],
 )
+
+sh_test(
+    name = "param_render_test",
+    size = "medium",
+    shard_count = 4,
+    srcs = ["param_render_test_runner.sh"],
+    args = [
+        "$(rlocationpath //tools/openscad:node_bin)",
+        "$(rlocationpath //tools/openscad:openscad_js)",
+        "$(rlocationpath :param_render_test.mjs)",
+    ],
+    data = [
+        "param_render_test.mjs",
+        ":packaged",
+        "//tools/openscad:node_bin",
+        "//tools/openscad:openscad_js",
+    ],
+)

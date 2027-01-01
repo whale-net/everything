@@ -6,18 +6,18 @@ import "fmt"
 
 // Model is one printable part in the enclosure catalogue.
 type Model struct {
-	ID           string   `json:"id"`
-	Name         string   `json:"name"`
-	Description  string   `json:"description"`
-	Enclosure    string   `json:"enclosure"`
-	Quantity     string   `json:"quantity"`
-	QuantityNote string   `json:"quantity_note,omitempty"`
-	Alternative  bool     `json:"alternative,omitempty"`
-	Orientation  string   `json:"orientation"`
-	Supports     string   `json:"supports"`
-	Material     string   `json:"material"`
-	Hardware     []string `json:"hardware,omitempty"`
-	Reference    bool     `json:"reference,omitempty"`
+	ID               string      `json:"id"`
+	Name             string      `json:"name"`
+	Description      string      `json:"description"`
+	Enclosure        string      `json:"enclosure"`
+	Quantity         string      `json:"quantity"`
+	QuantityNote     string      `json:"quantity_note,omitempty"`
+	Alternative      bool        `json:"alternative,omitempty"`
+	Orientation      string      `json:"orientation"`
+	Supports         string      `json:"supports"`
+	Material         string      `json:"material"`
+	Hardware         []string    `json:"hardware,omitempty"`
+	Reference        bool        `json:"reference,omitempty"`
 	ScriptPath       string      `json:"script_path"`
 	ScriptDeps       []string    `json:"script_deps,omitempty"`
 	Parameters       []Parameter `json:"parameters,omitempty"`
@@ -68,6 +68,11 @@ var catalog = []Enclosure{
 				},
 				ScriptPath: "breakout_box/mux_box.scad",
 				ScriptDeps: []string{boxLibDep, muxDimsDep},
+				Parameters: []Parameter{
+					withMates(paramMuxBoardL, "mux_lid"),
+					withMates(paramMuxBoardW, "mux_lid"),
+					withMates(paramMuxHoleInset),
+				},
 			},
 			{
 				ID:          "mux_lid",
@@ -81,6 +86,10 @@ var catalog = []Enclosure{
 				Hardware:    []string{"None"},
 				ScriptPath:  "breakout_box/mux_lid.scad",
 				ScriptDeps:  []string{boxLibDep, muxDimsDep},
+				Parameters: []Parameter{
+					withMates(paramMuxBoardL, "mux_box"),
+					withMates(paramMuxBoardW, "mux_box"),
+				},
 			},
 			{
 				ID:          "sensor_box",
@@ -97,6 +106,11 @@ var catalog = []Enclosure{
 				},
 				ScriptPath: "breakout_box/sensor_box.scad",
 				ScriptDeps: []string{boxLibDep, sensorDimsDep},
+				Parameters: []Parameter{
+					withMates(paramSensorIX, "sensor_lid"),
+					withMates(paramSensorIY, "sensor_lid"),
+					withMates(paramSensorIH),
+				},
 			},
 			{
 				ID:          "sensor_lid",
@@ -110,6 +124,10 @@ var catalog = []Enclosure{
 				Hardware:    []string{"None"},
 				ScriptPath:  "breakout_box/sensor_lid.scad",
 				ScriptDeps:  []string{boxLibDep, sensorDimsDep},
+				Parameters: []Parameter{
+					withMates(paramSensorIX, "sensor_box"),
+					withMates(paramSensorIY, "sensor_box"),
+				},
 			},
 		},
 	},
@@ -131,6 +149,10 @@ var catalog = []Enclosure{
 				Hardware:     []string{"None"},
 				Reference:    true,
 				ScriptPath:   "breakout_carrier/perfboard.scad",
+				Parameters: []Parameter{
+					withMates(paramBoardL, "carrier_body", "carrier_lid"),
+					withMates(paramBoardW, "carrier_body", "carrier_lid"),
+				},
 			},
 			{
 				ID:          "carrier_body",
@@ -148,6 +170,10 @@ var catalog = []Enclosure{
 				},
 				ScriptPath: "breakout_carrier/carrier_body.scad",
 				ScriptDeps: []string{carrierLibDep, boxLibDep, perfboardDep},
+				Parameters: []Parameter{
+					withMates(paramBoardL, "perfboard", "carrier_lid"),
+					withMates(paramBoardW, "perfboard", "carrier_lid"),
+				},
 			},
 			{
 				ID:          "carrier_lid",
@@ -161,20 +187,25 @@ var catalog = []Enclosure{
 				Hardware:    []string{"None"},
 				ScriptPath:  "breakout_carrier/carrier_lid.scad",
 				ScriptDeps:  []string{carrierLibDep, boxLibDep, perfboardDep},
+				Parameters: []Parameter{
+					withMates(paramBoardL, "perfboard", "carrier_body"),
+					withMates(paramBoardW, "perfboard", "carrier_body"),
+				},
 			},
 			{
-				ID:           "port_blank",
-				Name:         "Cable-port blanking lid",
-				Description:  "Friction-fit blanking lid for an unused 18 × 8 mm cable port.",
-				Enclosure:    "breakout_carrier",
-				Quantity:     "1 per unused port (0–4)",
-				QuantityNote: "Print one blank for each unused cable port.",
-				Orientation:  "Plug up",
-				Supports:     supportsNone,
-				Material:     materialPLAOrPETG,
-				Hardware:     []string{"None"},
-				ScriptPath:   "breakout_carrier/port_blank.scad",
-				ScriptDeps:   []string{carrierLibDep, boxLibDep, perfboardDep},
+				ID:               "port_blank",
+				Name:             "Cable-port blanking lid",
+				Description:      "Friction-fit blanking lid for an unused 18 × 8 mm cable port.",
+				Enclosure:        "breakout_carrier",
+				Quantity:         "1 per unused port (0–4)",
+				QuantityNote:     "Print one blank for each unused cable port.",
+				Orientation:      "Plug up",
+				Supports:         supportsNone,
+				Material:         materialPLAOrPETG,
+				Hardware:         []string{"None"},
+				ScriptPath:       "breakout_carrier/port_blank.scad",
+				ScriptDeps:       []string{carrierLibDep, boxLibDep, perfboardDep},
+				NoParametersNote: noParamsPortBlank,
 			},
 		},
 	},
@@ -203,6 +234,12 @@ var catalog = []Enclosure{
 				},
 				ScriptPath: "sensor_hub/hub_body.scad",
 				ScriptDeps: []string{hubLibDep, boxLibDep, muxDimsDep},
+				Parameters: []Parameter{
+					withMates(paramMuxBoardL, "hub_lid_mux"),
+					withMates(paramMuxBoardW, "hub_lid_mux"),
+					withMates(paramMuxHoleInset),
+				},
+				FixedNote: fixedHubPods,
 			},
 			{
 				ID:           "hub_body_terminal",
@@ -225,6 +262,12 @@ var catalog = []Enclosure{
 				},
 				ScriptPath: "sensor_hub/hub_body_terminal.scad",
 				ScriptDeps: []string{hubLibDep, boxLibDep, muxDimsDep},
+				Parameters: []Parameter{
+					withMates(paramMuxBoardL, "hub_lid_mux"),
+					withMates(paramMuxBoardW, "hub_lid_mux"),
+					withMates(paramMuxHoleInset),
+				},
+				FixedNote: fixedHubPods,
 			},
 			{
 				ID:          "hub_lid_mux",
@@ -238,19 +281,24 @@ var catalog = []Enclosure{
 				Hardware:    []string{"None"},
 				ScriptPath:  "sensor_hub/hub_lid_mux.scad",
 				ScriptDeps:  []string{hubLibDep, boxLibDep, muxDimsDep},
+				Parameters: []Parameter{
+					withMates(paramMuxBoardL, "hub_body", "hub_body_terminal"),
+					withMates(paramMuxBoardW, "hub_body", "hub_body_terminal"),
+				},
 			},
 			{
-				ID:          "hub_lid_humid",
-				Name:        "Sensor hub humidity pod lid",
-				Description: "Friction-fit lid for the SHT31-D pod with three louver slots starting over the DFN aperture.",
-				Enclosure:   "sensor_hub",
-				Quantity:    "1",
-				Orientation: "Plug up",
-				Supports:    supportsNone,
-				Material:    materialPLAOrPETG,
-				Hardware:    []string{"None"},
-				ScriptPath:  "sensor_hub/hub_lid_humid.scad",
-				ScriptDeps:  []string{hubLibDep, boxLibDep, muxDimsDep},
+				ID:               "hub_lid_humid",
+				Name:             "Sensor hub humidity pod lid",
+				Description:      "Friction-fit lid for the SHT31-D pod with three louver slots starting over the DFN aperture.",
+				Enclosure:        "sensor_hub",
+				Quantity:         "1",
+				Orientation:      "Plug up",
+				Supports:         supportsNone,
+				Material:         materialPLAOrPETG,
+				Hardware:         []string{"None"},
+				ScriptPath:       "sensor_hub/hub_lid_humid.scad",
+				ScriptDeps:       []string{hubLibDep, boxLibDep, muxDimsDep},
+				NoParametersNote: noParamsHubLidHumid,
 			},
 		},
 	},
@@ -275,6 +323,12 @@ var catalog = []Enclosure{
 				},
 				ScriptPath: "smart_pot/smart_pot.scad",
 				ScriptDeps: []string{mountDep},
+				Parameters: []Parameter{
+					withMates(paramLinerBaseD, "sensor_clip"),
+					withMates(paramLinerTopD, "sensor_clip"),
+					withMates(paramLinerH, "sensor_clip"),
+				},
+				FixedNote: fixedSmartPotBay,
 			},
 			{
 				ID:          "sensor_clip",
@@ -292,19 +346,25 @@ var catalog = []Enclosure{
 				},
 				ScriptPath: "smart_pot/sensor_clip.scad",
 				ScriptDeps: []string{mountDep},
+				Parameters: []Parameter{
+					withMates(paramLinerBaseD, "smart_pot"),
+					withMates(paramLinerTopD, "smart_pot"),
+					withMates(paramLinerH, "smart_pot"),
+				},
 			},
 			{
-				ID:           "feet",
-				Name:         "Glue-in feet",
-				Description:  "Optional glue-in pegs for the four sockets in the dished base; the file contains all four feet.",
-				Enclosure:    "smart_pot",
-				Quantity:     "1 print (4 pegs)",
-				QuantityNote: "Optional; print the file once, it already contains all four feet.",
-				Orientation:  "Upright",
-				Supports:     supportsNone,
-				Material:     materialPLAOrPETG,
-				Hardware:     []string{"None"},
-				ScriptPath:   "smart_pot/feet.scad",
+				ID:               "feet",
+				Name:             "Glue-in feet",
+				Description:      "Optional glue-in pegs for the four sockets in the dished base; the file contains all four feet.",
+				Enclosure:        "smart_pot",
+				Quantity:         "1 print (4 pegs)",
+				QuantityNote:     "Optional; print the file once, it already contains all four feet.",
+				Orientation:      "Upright",
+				Supports:         supportsNone,
+				Material:         materialPLAOrPETG,
+				Hardware:         []string{"None"},
+				ScriptPath:       "smart_pot/feet.scad",
+				NoParametersNote: noParamsFeet,
 			},
 		},
 	},
