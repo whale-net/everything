@@ -27,7 +27,7 @@ harness="$(rlocation "$4")"
 scenario="${5:-}"
 
 if [[ -z "$scenario" ]]; then
-  echo "usage: bazel run //leaflab/browserflash/repro:repro -- <stall-retry|reenrol-swap|normal|stall-then-flash|release-502|part-502|enrol-502|connect-network|connect-not-found|reenrol-erase-fail>" >&2
+  echo "usage: bazel run //leaflab/browserflash/repro:repro -- <stall-retry|reenrol-swap|normal|stall-then-flash|release-502|part-502|enrol-502|connect-network|connect-not-found|reenrol-erase-fail|settings-error>" >&2
   exit 2
 fi
 if ! command -v node >/dev/null 2>&1; then
