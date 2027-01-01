@@ -288,12 +288,6 @@ leaflab_setup_help_client_id = os.environ.get('LEAFLAB_SETUP_HELP_CLIENT_ID', 'l
 leaflab_setup_help_client_secret = os.environ.get('LEAFLAB_SETUP_HELP_CLIENT_SECRET', '')
 leaflab_setup_help_token_url = os.environ.get('LEAFLAB_SETUP_HELP_TOKEN_URL', '')
 
-# The web UI's own login client azp: support-access metadata is honoured only
-# from a human sign-in whose azp equals it. Local Tilt runs GRPC_AUTH_MODE=none,
-# whose dev claims carry no azp, so support access stays off locally even
-# though the env is set to match the deployed wiring.
-leaflab_api_web_client_id = os.environ.get('LEAFLAB_WEB_CLIENT_ID', 'leaflab-ui-local')
-
 # ===========================
 # Application Images
 # ===========================
@@ -430,11 +424,8 @@ spec:
           value: "{rabbitmq_url}"
         - name: PG_DATABASE_URL
           value: "{pg_url}"
-        # Web UI login client; must also be in GRPC_WRITE_CLIENT_IDS.
-        - name: GRPC_WRITE_CLIENT_IDS
-          value: "{leaflab_api_web_client_id}"
-        - name: GRPC_WEB_CLIENT_ID
-          value: "{leaflab_api_web_client_id}"
+        # No GRPC_WRITE_CLIENT_IDS / GRPC_WEB_CLIENT_ID: local dev runs
+        # GRPC_AUTH_MODE=none, where empty write clients exempt writes.
         # Agent/export login client; empty because local dev runs without OIDC.
         - name: GRPC_GRANT_CLIENT_ID
           value: ""
@@ -473,7 +464,6 @@ spec:
     whagent_issuer=leaflab_whagent_issuer,
     leaflab_mcp_claim_url=leaflab_mcp_claim_url,
     leaflab_api_setup_agent_changes_enabled=leaflab_api_setup_agent_changes_enabled,
-    leaflab_api_web_client_id=leaflab_api_web_client_id,
 )))
 
 k8s_resource(
