@@ -77,7 +77,8 @@ to toggle the diagram.
 bazel build //leaflab/enclosures/breakout_carrier:all
 ```
 
-Print the body bottom-down, the main lid and blanks plug-up, no supports.
+Print in PLA or PETG: the body bottom-down, the main lid and blanks plug-up, no
+supports.
 
 1. Solder the four blocks along the perfboard's ±6.35 hole rows and wire the
    underside as above.

@@ -10,8 +10,14 @@ var packaged embed.FS
 
 // STL returns the packaged default STL bytes for id.
 func STL(id string) ([]byte, bool) {
-	// Reading and validating the packaged STLs is implemented in the implementation phase.
-	return nil, false
+	if _, ok := ByID(id); !ok {
+		return nil, false
+	}
+	data, err := packaged.ReadFile(STLFileName(id))
+	if err != nil || len(data) == 0 {
+		return nil, false
+	}
+	return data, true
 }
 
 // Scripts returns the packaged .scad tree, rooted where relative include and
