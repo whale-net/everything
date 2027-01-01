@@ -27,6 +27,7 @@ filegroup(
         "testdata/speech/sample.m4a",
         "testdata/speech/sample.webm",
     ],
+    visibility = ["//visibility:public"],
 )
 
 go_test(
