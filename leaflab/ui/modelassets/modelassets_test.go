@@ -61,7 +61,13 @@ func TestRegistryIncludesEveryDefaultSTL(t *testing.T) {
 			stlCount++
 		}
 	}
-	assert.Equal(t, len(All())-3, stlCount)
+	nonSTL := 0
+	for _, asset := range All() {
+		if !strings.HasSuffix(asset.Name, ".stl") {
+			nonSTL++
+		}
+	}
+	assert.Equal(t, len(All())-nonSTL, stlCount)
 }
 
 func TestLookupAcceptsCurrentVersionOnly(t *testing.T) {

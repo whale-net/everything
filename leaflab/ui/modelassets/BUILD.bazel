@@ -7,12 +7,88 @@ genrule(
     cmd = "cp $< $@",
 )
 
+genrule(
+    name = "three_module_min_js",
+    srcs = ["@leaflab_models_three_module_min_js//file"],
+    outs = ["three.module.min.js"],
+    cmd = "cp $< $@",
+)
+
+genrule(
+    name = "three_core_min_js",
+    srcs = ["@leaflab_models_three_core_min_js//file"],
+    outs = ["three.core.min.js"],
+    cmd = "cp $< $@",
+)
+
+genrule(
+    name = "pinned_versions_go",
+    srcs = ["//:MODULE.bazel"],
+    outs = ["versions_gen.go"],
+    cmd = """\
+set -e
+three=$$(sed -n 's/^THREE_VERSION = "\\(.*\\)"$$/\\1/p' $(location //:MODULE.bazel))
+daisy=$$(sed -n 's/^DAISYUI_VERSION = "\\(.*\\)"$$/\\1/p' $(location //:MODULE.bazel))
+test -n "$$three"
+test -n "$$daisy"
+printf 'package modelassets\n\nconst (\n\tdaisyUIVersionPinned = "%s"\n\tthreeVersionPinned   = "%s"\n)\n' "$$daisy" "$$three" > $@
+""",
+)
+
+genrule(
+    name = "three_stl_loader_js",
+    srcs = ["@leaflab_models_three_stl_loader_js//file"],
+    outs = ["STLLoader.js"],
+    cmd = """\
+set -e
+grep -q "from 'three'" $< || { echo "STLLoader.js: bare three specifier not found" >&2; exit 1; }
+sed "s|from 'three'|from './three.module.min.js'|g" $< > $@
+if grep -q "from 'three'" $@; then echo "STLLoader.js: bare three specifier remains" >&2; exit 1; fi
+""",
+)
+
+genrule(
+    name = "three_orbit_controls_js",
+    srcs = ["@leaflab_models_three_orbit_controls_js//file"],
+    outs = ["OrbitControls.js"],
+    cmd = """\
+set -e
+grep -q "from 'three'" $< || { echo "OrbitControls.js: bare three specifier not found" >&2; exit 1; }
+sed "s|from 'three'|from './three.module.min.js'|g" $< > $@
+if grep -q "from 'three'" $@; then echo "OrbitControls.js: bare three specifier remains" >&2; exit 1; fi
+""",
+)
+
+genrule(
+    name = "third_party_licences",
+    srcs = [
+        "@leaflab_models_three_license//file",
+        "@leaflab_models_daisyui_license//file",
+    ],
+    outs = [
+        "licences/three/LICENSE.txt",
+        "licences/daisyui/LICENSE.txt",
+    ],
+    cmd = "mkdir -p $(@D)/licences/three $(@D)/licences/daisyui && cp $(location @leaflab_models_three_license//file) $(@D)/licences/three/LICENSE.txt && cp $(location @leaflab_models_daisyui_license//file) $(@D)/licences/daisyui/LICENSE.txt",
+    visibility = ["//leaflab/ui:__pkg__"],
+)
+
 go_library(
     name = "modelassets",
-    srcs = ["modelassets.go"],
+    srcs = [
+        "licences.go",
+        "modelassets.go",
+        "versions_gen.go",
+    ],
     embedsrcs = [
+        "OrbitControls.js",
+        "STLLoader.js",
         "daisyui.css",
+        "licences/daisyui/LICENSE.txt",
+        "licences/three/LICENSE.txt",
         "theme.js",
+        "three.core.min.js",
+        "three.module.min.js",
     ],
     importpath = "github.com/whale-net/everything/leaflab/ui/modelassets",
     visibility = [
@@ -28,12 +104,28 @@ go_library(
 go_test(
     name = "modelassets_test",
     size = "small",
-    srcs = ["modelassets_test.go"],
+    srcs = [
+        "licences_test.go",
+        "modelassets_test.go",
+    ],
     embed = [":modelassets"],
     deps = [
         "//leaflab/models",
         "//libs/go/htmxui",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
+    ],
+)
+
+sh_test(
+    name = "three_modules_node_test",
+    size = "small",
+    srcs = ["three_modules_node_test.sh"],
+    data = [
+        ":three_core_min_js",
+        ":three_module_min_js",
+        ":three_orbit_controls_js",
+        ":three_stl_loader_js",
+        "//tools/openscad:node_bin",
     ],
 )

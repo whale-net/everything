@@ -1,0 +1,43 @@
+package modelassets
+
+import _ "embed"
+
+// Component is one third-party component shipped on the models pages,
+// with the licence notice and full licence text the page must show.
+type Component struct {
+	ID          string
+	Name        string
+	Version     string
+	Copyright   string
+	LicenceName string
+	LicenceText string
+}
+
+//go:embed licences/three/LICENSE.txt
+var threeLicenceText string
+
+//go:embed licences/daisyui/LICENSE.txt
+var daisyUiLicenceText string
+
+// Components returns every third-party component shipped on the models
+// pages, in stable order.
+func Components() []Component {
+	return []Component{
+		{
+			ID:          "daisyui",
+			Name:        "daisyUI",
+			Version:     daisyUIVersionPinned,
+			Copyright:   "Copyright (c) 2020 Pouya Saadeghi",
+			LicenceName: "MIT License",
+			LicenceText: daisyUiLicenceText,
+		},
+		{
+			ID:          "three",
+			Name:        "three.js",
+			Version:     threeVersionPinned,
+			Copyright:   "Copyright © 2010-2025 three.js authors",
+			LicenceName: "MIT License",
+			LicenceText: threeLicenceText,
+		},
+	}
+}

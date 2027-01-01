@@ -36,6 +36,16 @@ page cannot mix old and new assets. Current-version assets are immutable and
 cacheable for a year. STLs are served as `model/stl` attachments,
 `leaflab-<id>.stl`.
 
+## Upgrading three.js
+
+`THREE_VERSION` in `MODULE.bazel` pins the vendored three.js build, its
+`STLLoader.js`/`OrbitControls.js` modules and the licence text; update the
+version and every sha256 together. The build rewrites the bare `from 'three'`
+import in both modules to `./three.module.min.js` and fails if that specifier
+is missing, and `modelassets` refuses assets that do not match the pinned
+version. The third-party licence manifest (`modelassets/licences.go`) lists the
+components the models pages load and drives `/models/licences`.
+
 ## Screens
 
 | Route | Page | Notes |

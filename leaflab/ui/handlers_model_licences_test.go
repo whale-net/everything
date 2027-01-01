@@ -1,0 +1,104 @@
+package main
+
+import (
+	"archive/tar"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/whale-net/everything/leaflab/ui/modelassets"
+)
+
+func serveModelLicences(app *App) *httptest.ResponseRecorder {
+	rec := httptest.NewRecorder()
+	app.handleModelLicences(rec, httptest.NewRequest(http.MethodGet, "/models/licences", nil))
+	return rec
+}
+
+func TestModelLicences_UnauthenticatedRefused(t *testing.T) {
+	mux := browserFlashMuxWithOIDC(t)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/models/licences", nil))
+	if rec.Code != http.StatusSeeOther || !strings.HasPrefix(rec.Header().Get("Location"), "/auth/login") {
+		t.Fatalf("status = %d, Location = %q; want 303 to /auth/login", rec.Code, rec.Header().Get("Location"))
+	}
+}
+
+func TestModelLicences_PageShowsEveryComponent(t *testing.T) {
+	app := &App{}
+	rec := serveModelLicences(app)
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, "text/html; charset=utf-8", rec.Header().Get("Content-Type"))
+
+	body := rec.Body.String()
+	for _, component := range modelassets.Components() {
+		for _, want := range []string{
+			component.Name,
+			component.Version,
+			component.LicenceName,
+		} {
+			assert.Contains(t, body, want, "page missing %q for %s", want, component.ID)
+		}
+	}
+
+	for _, forbidden := range []string{"http://", "https://", "javascript:"} {
+		assert.NotContains(t, body, forbidden)
+	}
+	for _, inline := range []*regexp.Regexp{
+		regexp.MustCompile(`(?i)<style\b`),
+		regexp.MustCompile(`(?i)\sstyle\s*=`),
+		regexp.MustCompile(`(?i)\son[a-z]+\s*=`),
+	} {
+		assert.Empty(t, inline.FindString(body), "page contains inline markup")
+	}
+}
+
+func TestThirdPartyLicenceTarMatchesManifest(t *testing.T) {
+	srcdir := os.Getenv("TEST_SRCDIR")
+	workspace := os.Getenv("TEST_WORKSPACE")
+	require.NotEmpty(t, srcdir, "TEST_SRCDIR must be set; run with bazel test")
+	require.NotEmpty(t, workspace, "TEST_WORKSPACE must be set; run with bazel test")
+
+	path := filepath.Join(srcdir, workspace, "leaflab", "ui", "third_party_licences_tar.tar")
+	f, err := os.Open(path)
+	require.NoError(t, err)
+	defer f.Close()
+
+	entries := map[string]string{}
+	tr := tar.NewReader(f)
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		require.NoError(t, err)
+		if hdr.Typeflag != tar.TypeReg {
+			continue
+		}
+		data, err := io.ReadAll(tr)
+		require.NoError(t, err)
+		entries[hdr.Name] = string(data)
+	}
+
+	components := modelassets.Components()
+	require.Len(t, entries, len(components), "image tar must hold exactly one licence file per component")
+
+	for _, component := range components {
+		found := false
+		for name, text := range entries {
+			if strings.HasSuffix(name, "/"+component.ID+"/LICENSE.txt") {
+				found = true
+				assert.Equal(t, component.LicenceText, text, "tar licence text differs from manifest for %s", component.ID)
+			}
+		}
+		assert.True(t, found, "image tar has no licence file for %s", component.ID)
+	}
+}

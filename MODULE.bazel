@@ -211,6 +211,52 @@ http_file(
     urls = ["https://cdn.jsdelivr.net/npm/daisyui@{v}/daisyui.css".format(v = DAISYUI_VERSION)],
 )
 
+http_file(
+    name = "leaflab_models_daisyui_license",
+    downloaded_file_path = "daisyui.LICENSE",
+    sha256 = "8709e3ac65c84637c422dc8082b893d9997fce093751c77b2f1983bf29dbf9ea",
+    urls = ["https://cdn.jsdelivr.net/npm/daisyui@{v}/LICENSE".format(v = DAISYUI_VERSION)],
+)
+
+# three.js — vendored for the interactive 3D model viewer on /models pages.
+# renovate: datasource=npm depName=three
+THREE_VERSION = "0.180.0"
+
+http_file(
+    name = "leaflab_models_three_module_min_js",
+    downloaded_file_path = "three.module.min.js",
+    sha256 = "e2b5ee6bccd38fd6d8a2428546b83c5f2426d84b152ef82be8055556e3b40eb6",
+    urls = ["https://cdn.jsdelivr.net/npm/three@{v}/build/three.module.min.js".format(v = THREE_VERSION)],
+)
+
+http_file(
+    name = "leaflab_models_three_core_min_js",
+    downloaded_file_path = "three.core.min.js",
+    sha256 = "61ba0df005b05991361d040d8ff670e1aadfd0ce7aeebd1fdb0725957a8957de",
+    urls = ["https://cdn.jsdelivr.net/npm/three@{v}/build/three.core.min.js".format(v = THREE_VERSION)],
+)
+
+http_file(
+    name = "leaflab_models_three_stl_loader_js",
+    downloaded_file_path = "STLLoader.js",
+    sha256 = "023ed97f848b633d8bcd53d4db3b996d29d0c644088700691297c552257d480b",
+    urls = ["https://cdn.jsdelivr.net/npm/three@{v}/examples/jsm/loaders/STLLoader.js".format(v = THREE_VERSION)],
+)
+
+http_file(
+    name = "leaflab_models_three_orbit_controls_js",
+    downloaded_file_path = "OrbitControls.js",
+    sha256 = "b97879c748170baadeb3fb84cea1ffdf4674e283dc06042f34e2acb95a76042c",
+    urls = ["https://cdn.jsdelivr.net/npm/three@{v}/examples/jsm/controls/OrbitControls.js".format(v = THREE_VERSION)],
+)
+
+http_file(
+    name = "leaflab_models_three_license",
+    downloaded_file_path = "three.LICENSE",
+    sha256 = "bfe119ea4fd413f5f7ca3fcd63adb0c4a073ed39daa2fe7d3e6b769e21272601",
+    urls = ["https://cdn.jsdelivr.net/npm/three@{v}/LICENSE".format(v = THREE_VERSION)],
+)
+
 # Python setup with rules_python for interpreter registration
 python = use_extension("@rules_python//python/extensions:python.bzl", "python")
 python.toolchain(

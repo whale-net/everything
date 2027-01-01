@@ -1,0 +1,75 @@
+package modelassets
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func componentsByID(t *testing.T) map[string]Component {
+	t.Helper()
+	out := map[string]Component{}
+	for _, component := range Components() {
+		require.False(t, out[component.ID] != Component{}, "duplicate component id %q", component.ID)
+		out[component.ID] = component
+	}
+	return out
+}
+
+func TestComponentsMatchRegistryComponents(t *testing.T) {
+	fromAssets := map[string]bool{}
+	for _, asset := range All() {
+		if asset.Component != "" {
+			fromAssets[asset.Component] = true
+		}
+	}
+	fromManifest := map[string]bool{}
+	for _, component := range Components() {
+		fromManifest[component.ID] = true
+	}
+	assert.Equal(t, fromManifest, fromAssets, "manifest ids and asset component tags must match in both directions")
+}
+
+func TestComponentsFieldsNonEmpty(t *testing.T) {
+	require.NotEmpty(t, Components())
+	for _, component := range Components() {
+		assert.NotEmpty(t, component.ID)
+		assert.NotEmpty(t, component.Name)
+		assert.NotEmpty(t, component.Version)
+		assert.NotEmpty(t, component.Copyright)
+		assert.NotEmpty(t, component.LicenceName)
+		assert.NotEmpty(t, component.LicenceText)
+	}
+}
+
+func TestComponentVersionsMatchShippedFiles(t *testing.T) {
+	byID := componentsByID(t)
+
+	three, ok := byID["three"]
+	require.True(t, ok, "manifest missing three")
+	core := assetByName(t, "three.core.min.js")
+	revision, ok := threeRevision(core.Data)
+	require.True(t, ok, "could not read REVISION from shipped three.core.min.js")
+	assert.Equal(t, revision, threeRevisionFromVersion(three.Version), "listed three version %q does not match shipped revision %q", three.Version, revision)
+
+	daisy, ok := byID["daisyui"]
+	require.True(t, ok, "manifest missing daisyui")
+	css := assetByName(t, "daisyui.css")
+	assert.Contains(t, string(css.Data), "daisyUI "+daisy.Version, "listed daisyUI version does not match shipped daisyui.css")
+}
+
+func TestAssetsWithLicenceHeaderAreAttributed(t *testing.T) {
+	for _, asset := range All() {
+		if asset.Component != "" {
+			continue
+		}
+		text := string(asset.Data)
+		for _, marker := range []string{"Copyright (c)", "Copyright ©", "Copyright 2010-", "SPDX-License-Identifier", "MIT License", "Apache License"} {
+			if strings.Contains(text, marker) {
+				t.Errorf("asset %q carries licence marker %q but no Component", asset.Name, marker)
+			}
+		}
+	}
+}

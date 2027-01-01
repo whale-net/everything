@@ -596,6 +596,7 @@ func (app *App) setupRoutes(mux routeRegistrar) {
 	// is called, so no access token is attached.
 	mux.HandleFunc("GET /models", app.auth.RequireAuthFunc(app.handleModels))
 	mux.HandleFunc("GET /models/{id}", app.auth.RequireAuthFunc(app.handleModelDetail))
+	mux.HandleFunc("GET /models/licences", app.auth.RequireAuthFunc(app.handleModelLicences))
 	// Setup help page (handlers_setup_help.go).
 	mux.HandleFunc("GET /help/setup", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleSetupHelpPage)))
 	mux.HandleFunc("POST /help/setup/messages", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleSetupHelpSend)))
