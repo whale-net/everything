@@ -17,6 +17,7 @@ leaflab/ui/
   templ_render.go      # wraps a templ.Component in libs/go/htmxbase's layout
   handlers_home.go      # the "/" landing page
   handlers_browser_flash.go # /flash page, self-hosted assets and JSON/bytes endpoints
+  handlers_setup_help.go # /help/setup conversation page and turn endpoints
   components/               # shared chrome (Layout — thin wrapper around libs/go/htmxui's Shell/UserMenu)
   pages/                      # screen-level templ components — see "Screens" below
 ```
@@ -37,6 +38,7 @@ leaflab/ui/
 | `POST /regions/create`, `POST /regions/{region_id}/rename`, `POST /regions/{region_id}/reparent` | (form targets) | M3 FR1-FR3, FR5 — POST-redirect-GET back to the submitting page; failures (including FR5's cycle rejection, surfaced as the API's own `FailedPrecondition` message) ride back as a `?error=` query parameter and render as the action-error banner. Owner authz is enforced server-side by the backing RPCs (NFR2); the pages list only the caller's own regions, so the forms offer only those. |
 | `/admin/boards` | Admin ownership | FR11-FR14 — **admin-only**: lists every currently-owned board and lets an admin reassign or clear its ownership. The "Admin" nav link is hidden for a non-admin (presentation only); the real gate is `requireAdmin` on `leaflab-api`'s `ListOwnedBoards`/`ReassignBoardOwner`/`ClearBoardOwner`/`ListUsers` RPCs — a non-admin reaching this route directly gets a 403-style page (`pages.AdminForbidden`), and calling the RPCs directly (bypassing this UI) is denied server-side regardless of what this UI shows. Admin-only mistake-correction, not a self-service release action (C25 boundary) — there is no "release my board" affordance anywhere in this UI. |
 | `/flash` | Browser flash | M11 — standalone page with its own self-hosted scripts, wasm and styles under a strict CSP; flashes a USB-connected board from current Chrome or Edge. See "Browser flash (/flash)" below. |
+| `/help/setup` | Setup help | Signed-in setup agent conversation, reached from the menu or the flash page. Off by default (`LEAFLAB_SETUP_HELP_ENABLED`); shows a plain state when off, over the daily limit, unreachable or a turn failed, offers retry for failures and says when a limited user can try again. Warns that typed text is stored and never asks for secrets. |
 
 ## Browser flash (/flash)
 
@@ -67,6 +69,30 @@ The page's Go flow (`leaflab/browserflash`, compiled to wasm) talks to the board
 **Outcomes and stalls.** Every connect or flash ends in one outcome panel (`browser-flash-outcome`) worded by Go (`browserflash.OutcomeFor`): succeeded, refused, failed or stalled, with the step, the reason, whether the board is safe to unplug (`browserflash.SafeToUnplugDuring`) and what to try. Each step that does not wait on the owner has a no-progress limit (`browserflash.StallLimit`, read by the page through `leafLabBrowserFlash.stallLimitMs`). `wasm/browser_flash.js` runs each wasm call under a watchdog (`watch`, `touchAttempt`): progress updates restart it, and a stall closes the port (`abandonPort`), bumps the adapter generation so late results cannot issue writes, and calls the Go `abandon` export so a late flow cannot overwrite the session. The retry (`browser-flash-outcome-retry`) reconnects and is the only enabled control during a stall; the sticker password stays on screen.
 
 **Secrets stay local.** The Wi-Fi password, sticker password and device credential stay between the browser and the board: the page sends them to no LeafLab request and LeafLab neither stores nor logs them. An enrolment code is stored only as a hash and never logged. `browser_flash_secrets_test.go` runs the whole flow (new-board, routine and re-enrol) against the real handlers with a fake serial flasher and in-process API, capturing every page request and server log.
+
+## Setup help (/help/setup)
+
+Setup help is the signed-in user's conversation with the setup agent, backed
+by `leaflab/ui/setuphelp` and whagent-net. `LEAFLAB_SETUP_HELP_ENABLED`
+defaults to `false`; while off, the menu and flash-page links are not shown
+and the page states that help is switched off. No whagent-net call or new
+turn happens when help is off or the shared daily limit is reached.
+
+| Endpoint | Purpose |
+|----------|---------|
+| `GET /help/setup` | The page and the user's own persisted conversation. |
+| `POST /help/setup/messages` | Send a message or retry a failed turn; swaps the conversation panel. |
+| `GET /help/setup/turn` | htmx poll while a turn is running; returns the conversation fragment until the turn ends. |
+
+After a send the page shows a working indicator and polls `/help/setup/turn`
+until the turn ends, then renders the reply. Leaving and returning reloads the
+same server-side conversation from the user's own `leaflab_user_id`, never
+from a request parameter; another user (including an admin) cannot list, read
+or send to it. Off, over the daily limit (with the UTC retry time),
+unreachable and failed turns each render a plain notice; failures offer Retry.
+The page warns that typed text is stored and never asks for secrets. Model
+text is escaped, and only `http://`/`https://` URLs become links. An
+unconfigured or unreachable whagent-net leaves every other page working.
 
 ## Auth (FR1, FR3, NFR3)
 
@@ -99,7 +125,8 @@ board, region, or plant ownership is created or implied).
 All board/sensor domain data comes from `leaflab-api` over gRPC, forwarding
 the logged-in user's own access token via `libs/go/grpcauth`
 (`grpc_client.go`). This UI's only direct database use is `htmxauth`
-session storage plus the `leaflab_user` upsert above — it never issues SQL
+session storage, the `leaflab_user` upsert above, and setup help's own
+conversation/usage tables via `leaflab/ui/setuphelp` — it never issues SQL
 against `board`, `sensor`, `sensor_reading`, or any `v_*` view.
 
 ## Local development

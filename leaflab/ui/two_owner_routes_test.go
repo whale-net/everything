@@ -1031,3 +1031,68 @@ func TestTwoOwnerHandedOverBoardSensorLifecycle(t *testing.T) {
 	}
 	twoOwnerForwarded(t, api, "owner-alpha RenameSensor")
 }
+
+// Setup help conversations are scoped to the signed-in user: another user and
+// an admin cannot list, read or send to someone else's conversation, even when
+// they try to name it in the request.
+func TestTwoOwnerSetupHelpRouteIsolation(t *testing.T) {
+	fake := newSetupHelpFake()
+	fake.seedConversation("setup-owner-alpha", "ALPHA QUESTION", "ALPHA PRIVATE ANSWER")
+	_, mux := newSetupHelpProtectedTestMux(t, fake)
+	alpha := setupHelpSessionCookie(t, "setup-owner-alpha", "alpha")
+	bravo := setupHelpSessionCookie(t, "setup-owner-bravo", "bravo")
+	admin := setupHelpSessionCookie(t, "setup-owner-admin", "admin")
+
+	alphaPage := setupHelpDo(t, mux, http.MethodGet, "/help/setup", alpha, nil, false)
+	if alphaPage.Code != http.StatusOK || !strings.Contains(alphaPage.Body.String(), "ALPHA PRIVATE ANSWER") {
+		t.Fatalf("alpha's own page does not show alpha's conversation: status %d body %s", alphaPage.Code, alphaPage.Body.String())
+	}
+
+	for name, cookie := range map[string]*http.Cookie{"other user": bravo, "admin": admin} {
+		t.Run(name+" cannot list or read", func(t *testing.T) {
+			for _, target := range []string{
+				"/help/setup?user_id=1&leaf_lab_user_id=1&oidc_sub=setup-owner-alpha",
+				"/help/setup/turn?user_id=1&sub=setup-owner-alpha",
+			} {
+					rec := setupHelpDo(t, mux, http.MethodGet, target, cookie, nil, strings.Contains(target, "/turn"))
+					if rec.Code != http.StatusOK {
+						t.Fatalf("GET %s status = %d, want 200; body: %s", target, rec.Code, rec.Body.String())
+					}
+					twoOwnerNoLeak(t, rec, "ALPHA PRIVATE ANSWER", "ALPHA QUESTION")
+				}
+		})
+
+		t.Run(name+" cannot send to it", func(t *testing.T) {
+			rec := setupHelpDo(t, mux, http.MethodPost, "/help/setup/messages?user_id=1&sub=setup-owner-alpha", cookie,
+				url.Values{
+					"message":             {"MESSAGE FROM " + name},
+					"user_id":             {"1"},
+					"leaf_lab_user_id":    {"1"},
+					"oidc_sub":            {"setup-owner-alpha"},
+				}, true)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("POST status = %d, want 200; body: %s", rec.Code, rec.Body.String())
+			}
+			twoOwnerNoLeak(t, rec, "ALPHA PRIVATE ANSWER", "ALPHA QUESTION")
+		})
+	}
+
+	sends := fake.sent()
+	if len(sends) != 2 {
+		t.Fatalf("Send calls = %+v, want one for bravo and one for admin", sends)
+	}
+	if sends[0].sub != "setup-owner-bravo" || sends[1].sub != "setup-owner-admin" {
+		t.Fatalf("Send acted for %q and %q, want setup-owner-bravo and setup-owner-admin", sends[0].sub, sends[1].sub)
+	}
+	for _, send := range sends {
+		if strings.Contains(send.text, "ALPHA") {
+			t.Errorf("Send used another user's conversation text: %+v", send)
+		}
+	}
+
+	alphaAgain := setupHelpDo(t, mux, http.MethodGet, "/help/setup", alpha, nil, false)
+	if alphaAgain.Code != http.StatusOK || !strings.Contains(alphaAgain.Body.String(), "ALPHA PRIVATE ANSWER") {
+		t.Fatalf("alpha's conversation changed after other users' requests: status %d body %s", alphaAgain.Code, alphaAgain.Body.String())
+	}
+	twoOwnerNoLeak(t, alphaAgain, "MESSAGE FROM other user", "MESSAGE FROM admin")
+}

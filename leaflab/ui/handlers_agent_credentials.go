@@ -85,7 +85,7 @@ func (app *App) renderAgentCredentials(w http.ResponseWriter, r *http.Request, d
 		}
 	}
 	d.Unavailable = app.grantsUnavailable
-	layout := components.LayoutData{Title: "Agent credentials", User: user}
+	layout := components.LayoutData{Title: "Agent credentials", User: user, SetupHelp: app.setupHelpOffered()}
 	if err := RenderTempl(w, r, "Agent credentials", pages.AgentCredentials(layout, d)); err != nil {
 		app.log().Error("failed to render agent credentials page", "err", err)
 		http.Error(w, "Internal server error", http.StatusInternalServerError)

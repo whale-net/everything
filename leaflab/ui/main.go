@@ -26,6 +26,7 @@ import (
 	"google.golang.org/grpc"
 
 	"github.com/whale-net/everything/leaflab/apitoken"
+	"github.com/whale-net/everything/leaflab/ui/setuphelp"
 	"github.com/whale-net/everything/libs/go/auth"
 	"github.com/whale-net/everything/libs/go/db"
 	"github.com/whale-net/everything/libs/go/grpcauth"
@@ -86,6 +87,9 @@ type Config struct {
 	// RabbitMQURL is the broker board events arrive on (optional). Unset,
 	// open board pages update on the heartbeat only.
 	RabbitMQURL string
+
+	// SetupHelp is the setup help backend configuration (off by default).
+	SetupHelp setuphelp.Config
 }
 
 // LoadConfig loads configuration from environment variables.
@@ -112,6 +116,7 @@ func LoadConfig() *Config {
 		MCPPublicURL:       strings.TrimRight(getEnv("MCP_PUBLIC_URL", ""), "/"),
 		UIPublicURL:        strings.TrimRight(getEnv("UI_PUBLIC_URL", ""), "/"),
 		RabbitMQURL:        getEnv("RABBITMQ_URL", ""),
+		SetupHelp:          setuphelp.ConfigFromEnv(),
 	}
 }
 
@@ -161,6 +166,12 @@ type App struct {
 	// grantsUnavailable is set under OIDC when there is no separate login
 	// client for agent and export grants.
 	grantsUnavailable bool
+	// setupHelp backs the setup help page (handlers_setup_help.go). Nil only
+	// when a test injects no backend; NewApp always wires a service.
+	setupHelp setupHelpBackend
+	// setupHelpClient is the whagent-net gRPC client owned by the setup help
+	// backend, closed with the app.
+	setupHelpClient *setuphelp.WhagentClient
 	// liveHub fans board events out to open board pages.
 	liveHub *htmxsse.Hub
 	// streamsDone ends open event streams so shutdown does not wait on them.
@@ -325,6 +336,19 @@ func NewApp(ctx context.Context, config *Config) (*App, error) {
 
 	liveHub, liveClose := newBoardEventsHub(config.RabbitMQURL, logger)
 
+	// Setup help is off by default, and an unavailable whagent-net or missing
+	// credentials must not stop the rest of the UI from serving.
+	var setupHelpClient *setuphelp.WhagentClient
+	if config.SetupHelp.Enabled {
+		client, clientErr := setuphelp.NewWhagentClient(ctx, config.SetupHelp)
+		if clientErr != nil {
+			logger.Warn("setup help whagent client unavailable", "err", clientErr)
+		} else {
+			setupHelpClient = client
+		}
+	}
+	setupHelpService := setuphelp.NewService(config.SetupHelp, pool, setupHelpClient, logger)
+
 	return &App{
 		liveHub:           liveHub,
 		liveClose:         liveClose,
@@ -342,6 +366,8 @@ func NewApp(ctx context.Context, config *Config) (*App, error) {
 		mcpProvider:       mcpProvider,
 		exportExchanger:   exportExchanger,
 		exportAudit:       pgExportAuditRecorder{pool: pool},
+		setupHelp:         setupHelpService,
+		setupHelpClient:   setupHelpClient,
 	}, nil
 }
 
@@ -362,6 +388,11 @@ func (app *App) Close() error {
 	if app.liveClose != nil {
 		if err := app.liveClose(); err != nil {
 			app.log().Warn("closing board events broker connection", "err", err)
+		}
+	}
+	if app.setupHelpClient != nil {
+		if err := app.setupHelpClient.Close(); err != nil {
+			app.log().Warn("closing setup help whagent client", "err", err)
 		}
 	}
 	if app.pool != nil {
@@ -554,6 +585,10 @@ func (app *App) setupRoutes(mux routeRegistrar) {
 	mux.HandleFunc("GET /flash/board", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleBrowserFlashBoard)))
 	mux.HandleFunc("GET /flash/checkin", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleBrowserFlashCheckIn)))
 	mux.HandleFunc("POST /flash/enrolment-code", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleBrowserFlashEnrolmentCode)))
+	// Setup help page (handlers_setup_help.go).
+	mux.HandleFunc("GET /help/setup", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleSetupHelpPage)))
+	mux.HandleFunc("POST /help/setup/messages", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleSetupHelpSend)))
+	mux.HandleFunc("GET /help/setup/turn", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleSetupHelpTurn)))
 }
 
 func handleAgentAccessUnavailable(w http.ResponseWriter, _ *http.Request) {

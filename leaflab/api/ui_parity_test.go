@@ -47,6 +47,7 @@ var uiExcludedRoutes = map[string]string{
 	"POST /notebooks":                          "credential management",
 	"POST /notebooks/{id}/revoke":              "credential management",
 	"POST /settings/time-zone":                 "a user preference",
+	"POST /help/setup/messages":                "setup help conversation message",
 }
 
 // uiExcludedRPCs are the changing RPCs the UI calls that no credential may

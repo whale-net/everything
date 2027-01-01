@@ -179,7 +179,7 @@ func (app *App) renderAPITokens(w http.ResponseWriter, r *http.Request, d pages.
 			d.Rows = append(d.Rows, apiTokenRow(c, ""))
 		}
 	}
-	layout := components.LayoutData{Title: "API tokens", User: user}
+	layout := components.LayoutData{Title: "API tokens", User: user, SetupHelp: app.setupHelpOffered()}
 	if err := RenderTempl(w, r, "API tokens", pages.APITokens(layout, d)); err != nil {
 		app.log().Error("failed to render api tokens page", "err", err)
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
