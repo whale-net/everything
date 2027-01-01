@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -593,6 +594,60 @@ type whagentTwoOwnerRepo struct {
 	sensorChangesByBoard map[int64][]sensorchange.Record
 	wiringBySensor       map[int64][]sensorchange.WiringPeriod
 	sensorHistoryByBoard map[int64]map[int64]SensorHistory
+	setupProposals       map[int64]setupProposal
+}
+
+func (r *whagentTwoOwnerRepo) CreateSetupChangeProposal(_ context.Context, p setupProposal) (int64, error) {
+	if r.setupProposals == nil {
+		r.setupProposals = map[int64]setupProposal{}
+	}
+	id := int64(len(r.setupProposals) + 1)
+	p.ProposalID = id
+	r.setupProposals[id] = p
+	return id, nil
+}
+
+func (r *whagentTwoOwnerRepo) GetSetupChangeProposal(_ context.Context, id int64) (setupProposal, bool, error) {
+	p, ok := r.setupProposals[id]
+	return p, ok, nil
+}
+
+func (r *whagentTwoOwnerRepo) ListSetupChangeProposals(_ context.Context, userID, boardID int64) ([]setupProposal, error) {
+	var out []setupProposal
+	for id := int64(1); id <= int64(len(r.setupProposals)); id++ {
+		p, ok := r.setupProposals[id]
+		if !ok || p.UserID != userID || (boardID != 0 && p.BoardID != boardID) {
+			continue
+		}
+		out = append(out, p)
+	}
+	slices.SortFunc(out, func(a, b setupProposal) int {
+		if a.CreatedAt.Before(b.CreatedAt) {
+			return 1
+		}
+		if a.CreatedAt.After(b.CreatedAt) {
+			return -1
+		}
+		return int(b.ProposalID - a.ProposalID)
+	})
+	return out, nil
+}
+
+func (r *whagentTwoOwnerRepo) TransitionSetupChangeProposal(_ context.Context, id int64, to pb.SetupChangeProposalState, result string, changeID *int64) (bool, error) {
+	p, ok := r.setupProposals[id]
+	if !ok || p.State != pb.SetupChangeProposalState_SETUP_CHANGE_PROPOSAL_STATE_PENDING {
+		return false, nil
+	}
+	p.State = to
+	p.Result = result
+	p.ResultingChangeID = changeID
+	now := time.Now()
+	p.DecidedAt = &now
+	if to == pb.SetupChangeProposalState_SETUP_CHANGE_PROPOSAL_STATE_APPROVED {
+		p.AppliedAt = &now
+	}
+	r.setupProposals[id] = p
+	return true, nil
 }
 
 func (r *whagentTwoOwnerRepo) ListSensors(_ context.Context, filter SensorFilter) ([]SensorSummaryRow, error) {
@@ -681,6 +736,14 @@ func newWhagentTwoOwnerRepo(t *testing.T) (*whagentTwoOwnerRepo, time.Time, time
 		10: {1: {RegisteredAt: from}},
 		20: {2: {RegisteredAt: from}},
 	}
+	renameA, err := protojson.Marshal(&pb.RenameBoardRequest{BoardId: 10, Name: "A Board"})
+	require.NoError(t, err)
+	renameB, err := protojson.Marshal(&pb.RenameBoardRequest{BoardId: 20, Name: "B Board"})
+	require.NoError(t, err)
+	repo.setupProposals = map[int64]setupProposal{
+		1: {ProposalID: 1, UserID: 1, BoardID: 10, Kind: pb.SetupChangeProposalKind_SETUP_CHANGE_PROPOSAL_KIND_RENAME_BOARD, ChangePayload: renameA, State: pb.SetupChangeProposalState_SETUP_CHANGE_PROPOSAL_STATE_PENDING, CreatedAt: now},
+		2: {ProposalID: 2, UserID: 2, BoardID: 20, Kind: pb.SetupChangeProposalKind_SETUP_CHANGE_PROPOSAL_KIND_RENAME_BOARD, ChangePayload: renameB, State: pb.SetupChangeProposalState_SETUP_CHANGE_PROPOSAL_STATE_PENDING, CreatedAt: now},
+	}
 	return repo, from, to
 }
 
@@ -740,6 +803,12 @@ func whagentTwoOwnerReadCalls(srv *LeafLabAPIServer, from, to time.Time) map[str
 		},
 		"GetBoardSensorTimeline": func(ctx context.Context) (interface{}, error) {
 			return srv.GetBoardSensorTimeline(ctx, &pb.GetBoardSensorTimelineRequest{BoardId: 10})
+		},
+		"GetSetupChangeProposal": func(ctx context.Context) (interface{}, error) {
+			return srv.GetSetupChangeProposal(ctx, &pb.GetSetupChangeProposalRequest{ProposalId: 1})
+		},
+		"ListSetupChangeProposals": func(ctx context.Context) (interface{}, error) {
+			return srv.ListSetupChangeProposals(ctx, &pb.ListSetupChangeProposalsRequest{})
 		},
 	}
 }
@@ -834,6 +903,15 @@ func TestWhagentClaim_TwoOwnerReadAllowlist(t *testing.T) {
 				assert.Equal(t, "device-a", out.DeviceId)
 				require.Len(t, out.Sensors, 1)
 				assert.EqualValues(t, 1, out.Sensors[0].SensorId)
+			case "GetSetupChangeProposal":
+				out := resp.(*pb.GetSetupChangeProposalResponse)
+				require.NotNil(t, out.Proposal)
+				assert.EqualValues(t, 1, out.Proposal.ProposalId)
+				assert.EqualValues(t, 10, out.Proposal.BoardId)
+			case "ListSetupChangeProposals":
+				out := resp.(*pb.ListSetupChangeProposalsResponse)
+				require.Len(t, out.Proposals, 1)
+				assert.EqualValues(t, 1, out.Proposals[0].ProposalId)
 			}
 
 			unlinkedResp, err := call(unlinkedCtx)
@@ -877,6 +955,9 @@ func TestWhagentClaim_TwoOwnerReadAllowlist(t *testing.T) {
 		},
 		"GetBoardSensorTimeline": func(ctx context.Context) (interface{}, error) {
 			return srv.GetBoardSensorTimeline(ctx, &pb.GetBoardSensorTimelineRequest{BoardId: 20})
+		},
+		"GetSetupChangeProposal": func(ctx context.Context) (interface{}, error) {
+			return srv.GetSetupChangeProposal(ctx, &pb.GetSetupChangeProposalRequest{ProposalId: 2})
 		},
 	}
 	for method, call := range foreignCalls {
