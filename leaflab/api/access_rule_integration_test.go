@@ -178,10 +178,10 @@ func TestAccessRule_OwnerAnswerBoardSensorRegion(t *testing.T) {
 	assert.Equal(t, AccessNone, unknownSensor.Level)
 }
 
-// TestAccessRule_FriendGrantDefinedButNotHonoured checks that an open
-// board_share row is a friend grant kind that exists in the rule but grants
-// no access yet.
-func TestAccessRule_FriendGrantDefinedButNotHonoured(t *testing.T) {
+// TestAccessRule_FriendGrantHonoured checks that an open board_share row on the
+// still-open ownership period grants view-only board and sensor access with the
+// friend disclosure set, and no location access.
+func TestAccessRule_FriendGrantHonoured(t *testing.T) {
 	repo, pool := newTestRepository(t)
 	ctx := context.Background()
 	alice := seedLeafLabUser(t, pool, "access-friend-alice")
@@ -199,14 +199,25 @@ func TestAccessRule_FriendGrantDefinedButNotHonoured(t *testing.T) {
 
 	bobBoard, err := repo.Access(ctx, bob, Thing{Kind: ThingBoard, ID: board})
 	require.NoError(t, err)
-	assert.False(t, bobBoard.MaySee, "an open friend share is not honoured yet")
+	assert.True(t, bobBoard.MaySee)
 	assert.False(t, bobBoard.MayChange)
-	assert.Equal(t, AccessNone, bobBoard.Level)
-	assert.Nil(t, bobBoard.Grant)
+	assert.Equal(t, AccessView, bobBoard.Level)
+	require.NotNil(t, bobBoard.Grant)
+	assert.Equal(t, GrantRef{Kind: GrantFriend, ID: shareID}, *bobBoard.Grant)
+	for class := range friendFieldClasses() {
+		assert.True(t, bobBoard.Discloses(class), class)
+	}
+	for class := range allFieldClasses() {
+		if !friendFieldClasses()[class] {
+			assert.False(t, bobBoard.Discloses(class), class)
+		}
+	}
 
 	bobSensor, err := repo.Access(ctx, bob, Thing{Kind: ThingSensor, ID: sensorID})
 	require.NoError(t, err)
-	assert.False(t, bobSensor.MaySee)
+	assert.True(t, bobSensor.MaySee)
+	assert.False(t, bobSensor.MayChange)
+	assert.Equal(t, AccessView, bobSensor.Level)
 
 	bobRegion, err := repo.Access(ctx, bob, Thing{Kind: ThingRegion, ID: regionID})
 	require.NoError(t, err)
@@ -214,7 +225,9 @@ func TestAccessRule_FriendGrantDefinedButNotHonoured(t *testing.T) {
 
 	boards, err := repo.ListVisibleBoards(ctx, bob)
 	require.NoError(t, err)
-	assert.Empty(t, boards)
+	require.Contains(t, boards, board)
+	assert.True(t, boards[board].Shared)
+	assert.Equal(t, AccessView, boards[board].AccessLevel)
 	regions, err := repo.ListVisibleRegions(ctx, bob)
 	require.NoError(t, err)
 	assert.Empty(t, regions)
@@ -320,4 +333,117 @@ func TestAccessRule_OwnershipChangeEndsShares(t *testing.T) {
 		require.NoError(t, err)
 		assert.False(t, ans.MaySee, "caller %d", caller)
 	}
+}
+
+// TestAccessRule_FriendShareEndsAndOwnershipChangeRevokesAccess checks that an
+// ended share and an ended ownership period both stop granting friend access.
+func TestAccessRule_FriendShareEndsAndOwnershipChangeRevokesAccess(t *testing.T) {
+	repo, pool := newTestRepository(t)
+	ctx := context.Background()
+	alice := seedLeafLabUser(t, pool, "friend-end-alice")
+	bob := seedLeafLabUser(t, pool, "friend-end-bob")
+	carol := seedLeafLabUser(t, pool, "friend-end-carol")
+	t0 := time.Date(2026, 4, 1, 9, 0, 0, 0, time.UTC)
+
+	board := seedBoard(t, pool, "friend-end-board")
+	historyID := accessRuleSeedHistory(t, pool, board, alice, t0, true)
+	shareID := accessRuleSeedShare(t, pool, board, bob, historyID, alice)
+
+	ans, err := repo.Access(ctx, bob, Thing{Kind: ThingBoard, ID: board})
+	require.NoError(t, err)
+	assert.True(t, ans.MaySee)
+
+	_, err = pool.Exec(ctx, `UPDATE board_share SET valid_to = NOW() WHERE board_share_id = $1`, shareID)
+	require.NoError(t, err)
+	ans, err = repo.Access(ctx, bob, Thing{Kind: ThingBoard, ID: board})
+	require.NoError(t, err)
+	assert.False(t, ans.MaySee, "an ended share grants nothing")
+	visible, err := repo.ListVisibleBoards(ctx, bob)
+	require.NoError(t, err)
+	assert.Empty(t, visible)
+
+	// A second open share under an ownership period that then closes must also
+	// stop granting access, even though the share row itself is still open.
+	second := seedBoard(t, pool, "friend-end-ownership")
+	secondHistory := accessRuleSeedHistory(t, pool, second, alice, t0, true)
+	accessRuleSeedShare(t, pool, second, bob, secondHistory, alice)
+	ans, err = repo.Access(ctx, bob, Thing{Kind: ThingBoard, ID: second})
+	require.NoError(t, err)
+	assert.True(t, ans.MaySee)
+
+	_, err = pool.Exec(ctx, `UPDATE board_owner_history SET valid_to = NOW() WHERE board_owner_history_id = $1`, secondHistory)
+	require.NoError(t, err)
+	accessRuleSeedHistory(t, pool, second, carol, time.Now(), true)
+	ans, err = repo.Access(ctx, bob, Thing{Kind: ThingBoard, ID: second})
+	require.NoError(t, err)
+	assert.False(t, ans.MaySee, "a share under a closed ownership period is not honoured")
+	ans, err = repo.Access(ctx, carol, Thing{Kind: ThingBoard, ID: second})
+	require.NoError(t, err)
+	assert.True(t, ans.MaySee)
+	assert.Equal(t, AccessChange, ans.Level)
+}
+
+// TestAccessRule_FriendShareHistoryWindowAndRetiredSensors checks the friend
+// answer uses the owner's history window (full_history respected) and hides
+// only sensors retired before that window.
+func TestAccessRule_FriendShareHistoryWindowAndRetiredSensors(t *testing.T) {
+	repo, pool := newTestRepository(t)
+	ctx := context.Background()
+	alice := seedLeafLabUser(t, pool, "friend-window-alice")
+	bob := seedLeafLabUser(t, pool, "friend-window-bob")
+	_, err := pool.Exec(ctx, `UPDATE leaflab_user SET display_name = 'Alice Display' WHERE leaflab_user_id = $1`, alice)
+	require.NoError(t, err)
+	t0 := time.Date(2026, 4, 1, 9, 0, 0, 0, time.UTC)
+
+	board := seedBoard(t, pool, "friend-window-board")
+	historyID := accessRuleSeedHistory(t, pool, board, alice, t0, false)
+	accessRuleSeedShare(t, pool, board, bob, historyID, alice)
+
+	oldSensor := accessRuleSeedSensor(t, pool, board, "friend-window-old")
+	accessRuleRetire(t, pool, oldSensor, t0.Add(-time.Hour))
+	duringSensor := accessRuleSeedSensor(t, pool, board, "friend-window-during")
+	accessRuleRetire(t, pool, duringSensor, t0.Add(time.Hour))
+
+	boardAns, err := repo.Access(ctx, bob, Thing{Kind: ThingBoard, ID: board})
+	require.NoError(t, err)
+	assert.True(t, boardAns.MaySee)
+	assert.False(t, boardAns.MayChange)
+	assert.Equal(t, AccessView, boardAns.Level)
+	assert.Equal(t, "Alice Display", boardAns.OwnerDisplayName)
+	assert.True(t, boardAns.Earliest.Equal(t0))
+	require.NotNil(t, boardAns.ReadingLimit)
+	assert.True(t, boardAns.ReadingLimit.From.Equal(t0))
+
+	oldAns, err := repo.Access(ctx, bob, Thing{Kind: ThingSensor, ID: oldSensor})
+	require.NoError(t, err)
+	assert.False(t, oldAns.MaySee, "a sensor retired before the window is hidden")
+	duringAns, err := repo.Access(ctx, bob, Thing{Kind: ThingSensor, ID: duringSensor})
+	require.NoError(t, err)
+	assert.True(t, duringAns.MaySee, "a sensor retired inside the window is visible")
+	assert.Equal(t, AccessView, duringAns.Level)
+
+	visible, err := repo.ListVisibleBoards(ctx, bob)
+	require.NoError(t, err)
+	require.Contains(t, visible, board)
+	assert.True(t, visible[board].Shared)
+	assert.Equal(t, "Alice Display", visible[board].OwnerDisplayName)
+	assert.True(t, visible[board].HistoryFrom.Equal(t0))
+
+	hidden, err := repo.HiddenSensorIDs(ctx, bob)
+	require.NoError(t, err)
+	assert.True(t, hidden[oldSensor])
+	assert.False(t, hidden[duringSensor])
+
+	// full_history keeps the owner's whole history visible to the friend too.
+	fullBoard := seedBoard(t, pool, "friend-window-full")
+	fullHistory := accessRuleSeedHistory(t, pool, fullBoard, alice, t0, true)
+	accessRuleSeedShare(t, pool, fullBoard, bob, fullHistory, alice)
+	fullAns, err := repo.Access(ctx, bob, Thing{Kind: ThingBoard, ID: fullBoard})
+	require.NoError(t, err)
+	assert.True(t, fullAns.MaySee)
+	assert.True(t, fullAns.Earliest.IsZero())
+	assert.Nil(t, fullAns.ReadingLimit)
+	fullVisible, err := repo.ListVisibleBoards(ctx, bob)
+	require.NoError(t, err)
+	assert.True(t, fullVisible[fullBoard].HistoryFrom.IsZero())
 }

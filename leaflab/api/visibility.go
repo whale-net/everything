@@ -3,22 +3,31 @@ package main
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
 	configpb "github.com/whale-net/everything/firmware/proto/config"
+	pb "github.com/whale-net/everything/leaflab/api/proto"
 	"github.com/whale-net/everything/leaflab/configcompose"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 )
 
-// VisibleBoard is a board the caller currently owns and the history window
-// they may read. A zero HistoryFrom means the full history is visible.
+// VisibleBoard is a board the caller may see (owned, or shared view-only) and
+// the history window they may read. A zero HistoryFrom means the full history
+// is visible.
 type VisibleBoard struct {
 	BoardID     int64
 	DeviceID    string
 	HistoryFrom time.Time
+	// OwnerDisplayName and AccessLevel name the board's owner and the
+	// caller's level, carried onto read responses that include shared boards.
+	OwnerDisplayName string
+	AccessLevel      AccessLevel
+	// Shared is true when access comes from a friend grant, not ownership.
+	Shared bool
 }
 
 // Sees reports whether t falls inside the caller's history window.
@@ -107,8 +116,9 @@ func buildVisibleRegions(rows []ownedRegionRow) map[int64]VisibleRegion {
 	return out
 }
 
-// ListVisibleBoards returns the boards userID may see, keyed by board_id.
-// userID 0 (no leaflab_user row) returns an empty map.
+// ListVisibleBoards returns the boards userID may see (owned or shared
+// view-only), keyed by board_id. userID 0 (no leaflab_user row) returns an
+// empty map.
 func (r *Repository) ListVisibleBoards(ctx context.Context, userID int64) (map[int64]VisibleBoard, error) {
 	out := map[int64]VisibleBoard{}
 	if userID == 0 {
@@ -118,18 +128,84 @@ func (r *Repository) ListVisibleBoards(ctx context.Context, userID int64) (map[i
 	if err != nil {
 		return nil, fmt.Errorf("list visible boards for user %d: %w", userID, err)
 	}
-	for boardID, g := range res.boards {
+	add := func(boardID int64, shared bool, deviceID string) {
 		ans := res.boardAnswer(Thing{Kind: ThingBoard, ID: boardID})
 		if !ans.MaySee {
-			continue
+			return
 		}
-		v := VisibleBoard{BoardID: boardID, DeviceID: g.deviceID}
-		if !ans.Earliest.IsZero() {
-			v.HistoryFrom = ans.Earliest
+		v := VisibleBoard{
+			BoardID:          boardID,
+			DeviceID:         deviceID,
+			HistoryFrom:      ans.Earliest,
+			OwnerDisplayName: ans.OwnerDisplayName,
+			AccessLevel:      ans.Level,
+			Shared:           shared,
 		}
 		out[boardID] = v
 	}
+	for boardID, g := range res.boards {
+		add(boardID, false, g.deviceID)
+	}
+	for boardID, g := range res.friends {
+		if _, owned := res.boards[boardID]; owned {
+			continue
+		}
+		add(boardID, true, g.deviceID)
+	}
 	return out, nil
+}
+
+// boardAccessLevelString renders a visible board's access level, treating an
+// unset level as ownership (the historical default).
+func boardAccessLevelString(v VisibleBoard) string {
+	if v.AccessLevel != "" {
+		return string(v.AccessLevel)
+	}
+	if v.Shared {
+		return string(AccessView)
+	}
+	return string(AccessChange)
+}
+
+// scopedVisibleBoards applies the own-only default: owned boards, plus any
+// shared board named explicitly by a board or sensor id, or every visible
+// board when includeShared is set.
+func scopedVisibleBoards(visible map[int64]VisibleBoard, includeShared bool, namedBoards, namedSensorBoards map[int64]bool) map[int64]VisibleBoard {
+	if includeShared {
+		return visible
+	}
+	out := make(map[int64]VisibleBoard, len(visible))
+	for id, b := range visible {
+		if !b.Shared || namedBoards[id] || namedSensorBoards[id] {
+			out[id] = b
+		}
+	}
+	return out
+}
+
+// contentOwnersForBoards names every distinct owner covered by boards.
+func contentOwnersForBoards(boards map[int64]VisibleBoard) []*pb.ContentOwner {
+	type ownerKey struct {
+		name  string
+		level string
+	}
+	seen := map[ownerKey]struct{}{}
+	var out []*pb.ContentOwner
+	for _, b := range boards {
+		key := ownerKey{name: b.OwnerDisplayName, level: boardAccessLevelString(b)}
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		out = append(out, &pb.ContentOwner{OwnerDisplayName: key.name, AccessLevel: key.level})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].GetOwnerDisplayName() != out[j].GetOwnerDisplayName() {
+			return out[i].GetOwnerDisplayName() < out[j].GetOwnerDisplayName()
+		}
+		return out[i].GetAccessLevel() < out[j].GetAccessLevel()
+	})
+	return out
 }
 
 // ListVisibleRegions returns the regions userID may see, keyed by region_id,
@@ -170,12 +246,21 @@ func (r *Repository) HiddenSensorIDs(ctx context.Context, userID int64) (map[int
 	}
 	answers := map[int64]AccessAnswer{}
 	var boardIDs []int64
-	for boardID := range res.boards {
+	add := func(boardID int64) {
 		ans := res.boardAnswer(Thing{Kind: ThingBoard, ID: boardID})
 		if ans.MaySee {
 			answers[boardID] = ans
 			boardIDs = append(boardIDs, boardID)
 		}
+	}
+	for boardID := range res.boards {
+		add(boardID)
+	}
+	for boardID := range res.friends {
+		if _, owned := res.boards[boardID]; owned {
+			continue
+		}
+		add(boardID)
 	}
 	if len(boardIDs) == 0 {
 		return out, nil

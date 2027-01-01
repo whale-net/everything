@@ -2,11 +2,11 @@ package main
 
 import (
 	"context"
-	"errors"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"sync"
@@ -278,6 +278,31 @@ func isValidBucketWidth(d time.Duration) bool {
 	return false
 }
 
+// hasExcludedSharedQueryContent reports whether shared content matching a
+// broad filter exists but was left out by the own-only default.
+func (s *LeafLabAPIServer) hasExcludedSharedQueryContent(ctx context.Context, visibleBoards map[int64]VisibleBoard, hidden map[int64]bool, sensorTypes []string, regions []regionInterval, from, to time.Time) (bool, error) {
+	var sharedBoardIDs []int64
+	for id, b := range visibleBoards {
+		if b.Shared {
+			sharedBoardIDs = append(sharedBoardIDs, id)
+		}
+	}
+	if len(sharedBoardIDs) == 0 {
+		return false, nil
+	}
+	sort.Slice(sharedBoardIDs, func(i, j int) bool { return sharedBoardIDs[i] < sharedBoardIDs[j] })
+	ids, err := s.repo.QueryMatchingSensorIDs(ctx, nil, sharedBoardIDs, sensorTypes, regions, from, to)
+	if err != nil {
+		return false, err
+	}
+	for _, id := range ids {
+		if !hidden[id] {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func dedupeSortedIDs(ids []int64) []int64 {
 	if len(ids) == 0 {
 		return nil
@@ -348,18 +373,20 @@ type avgGroup struct {
 }
 
 type avgBucketAcc struct {
-	index          int
-	sumOfMeans     float64
-	sensorCount    uint32
-	totalCount     uint32
-	min            float64
-	minTime        time.Time
-	minSensorID    int64
-	minSensorLabel string
-	max            float64
-	maxTime        time.Time
-	maxSensorID    int64
-	maxSensorLabel string
+	index               int
+	sumOfMeans          float64
+	sensorCount         uint32
+	totalCount          uint32
+	min                 float64
+	minTime             time.Time
+	minSensorID         int64
+	minSensorLabel      string
+	minOwnerDisplayName string
+	max                 float64
+	maxTime             time.Time
+	maxSensorID         int64
+	maxSensorLabel      string
+	maxOwnerDisplayName string
 }
 
 func groupPlansForAverage(planned []seriesPlan) []avgGroup {
@@ -658,20 +685,21 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "list hidden sensors: %v", err)
 	}
-	canSeeSensor := func(sensorID, boardID int64) bool {
+	canSeeAnySensor := func(sensorID, boardID int64) bool {
 		_, ok := visibleBoards[boardID]
 		return ok && !hidden[sensorID]
 	}
 
 	// Named ids the caller cannot see share the NotFound answer of ids that do not exist.
+	var explicitSensors []querySensor
 	if len(sensorIDs) > 0 {
-		explicitSensors, err := s.repo.QuerySensors(ctx, sensorIDs)
+		explicitSensors, err = s.repo.QuerySensors(ctx, sensorIDs)
 		if err != nil {
 			return nil, status.Errorf(codes.Internal, "query sensors: %v", err)
 		}
 		found := make(map[int64]struct{}, len(explicitSensors))
 		for _, sensor := range explicitSensors {
-			if canSeeSensor(sensor.SensorID, sensor.BoardID) {
+			if canSeeAnySensor(sensor.SensorID, sensor.BoardID) {
 				found[sensor.SensorID] = struct{}{}
 			}
 		}
@@ -681,17 +709,33 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 			}
 		}
 	}
-	// Without board_ids the board filter is every board the caller owns.
-	boardFilter := boardIDs
-	if len(boardIDs) > 0 {
-		for _, id := range boardIDs {
-			if _, ok := visibleBoards[id]; !ok {
-				return nil, status.Errorf(codes.NotFound, "board %d not found", id)
-			}
+	namedSharedBoards := map[int64]bool{}
+	for _, id := range boardIDs {
+		v, ok := visibleBoards[id]
+		if !ok {
+			return nil, status.Errorf(codes.NotFound, "board %d not found", id)
 		}
-	} else {
-		boardFilter = make([]int64, 0, len(visibleBoards))
-		for id := range visibleBoards {
+		if v.Shared {
+			namedSharedBoards[id] = true
+		}
+	}
+	namedSharedSensorBoards := map[int64]bool{}
+	for _, sensor := range explicitSensors {
+		if canSeeAnySensor(sensor.SensorID, sensor.BoardID) && visibleBoards[sensor.BoardID].Shared {
+			namedSharedSensorBoards[sensor.BoardID] = true
+		}
+	}
+	includeShared := req.GetIncludeShared()
+	scopedBoards := scopedVisibleBoards(visibleBoards, includeShared, namedSharedBoards, namedSharedSensorBoards)
+	canSeeSensor := func(sensorID, boardID int64) bool {
+		_, ok := scopedBoards[boardID]
+		return ok && !hidden[sensorID]
+	}
+	// Without board_ids the board filter is every board in the caller's scope.
+	boardFilter := boardIDs
+	if len(boardIDs) == 0 {
+		boardFilter = make([]int64, 0, len(scopedBoards))
+		for id := range scopedBoards {
 			boardFilter = append(boardFilter, id)
 		}
 		sort.Slice(boardFilter, func(i, j int) bool { return boardFilter[i] < boardFilter[j] })
@@ -724,16 +768,6 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 		}
 	}
 
-	// A caller who owns no boards has nothing to read.
-	if len(boardFilter) == 0 {
-		return &pb.QueryReadingsResponse{
-			Series:   []*pb.ReadingSeries{},
-			From:     timestamppb.New(from),
-			To:       timestamppb.New(to),
-			TimeZone: tzName,
-		}, nil
-	}
-
 	var regions []regionInterval
 	if len(regionIDs) > 0 {
 		regions, err = s.repo.QueryRegionIntervals(ctx, regionIDs, ownedRegionIDs, from, to)
@@ -741,10 +775,28 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 			return nil, status.Errorf(codes.Internal, "query region intervals: %v", err)
 		}
 	}
+	sharedLeftOut := false
+	if !includeShared && len(boardIDs) == 0 && len(sensorIDs) == 0 {
+		sharedLeftOut, err = s.hasExcludedSharedQueryContent(ctx, visibleBoards, hidden, sensorTypes, regions, from, to)
+		if err != nil {
+			return nil, status.Errorf(codes.Internal, "check shared content: %v", err)
+		}
+	}
+
+	// A caller with no boards in scope has nothing to read.
+	if len(boardFilter) == 0 {
+		return &pb.QueryReadingsResponse{
+			Series:        []*pb.ReadingSeries{},
+			From:          timestamppb.New(from),
+			To:            timestamppb.New(to),
+			TimeZone:      tzName,
+			SharedLeftOut: sharedLeftOut,
+		}, nil
+	}
 
 	var selectedIDs []int64
 	if len(regionIDs) > 0 || len(sensorIDs) == 0 {
-		selectedIDs, err = s.matchingSensorIDsByStart(ctx, sensorIDs, boardFilter, sensorTypes, regions, visibleBoards, from, to)
+		selectedIDs, err = s.matchingSensorIDsByStart(ctx, sensorIDs, boardFilter, sensorTypes, regions, scopedBoards, from, to)
 		if err != nil {
 			return nil, status.Errorf(codes.Internal, "query matching sensors: %v", err)
 		}
@@ -935,7 +987,9 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 		To:                timestamppb.New(to),
 		TimeZone:          tzName,
 		PlacementInferred: placementInferred,
+		SharedLeftOut:     sharedLeftOut,
 	}
+	responseOwners := map[int64]VisibleBoard{}
 	if width > 0 {
 		resp.BucketWidth = durationpb.New(width)
 	}
@@ -946,8 +1000,11 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 		resp.Series = make([]*pb.ReadingSeries, 0, len(groups))
 		for _, g := range groups {
 			var groupExcluded uint32
+			groupOwners := map[int64]VisibleBoard{}
 			byBucket := make(map[int]*avgBucketAcc)
 			for _, p := range g.plans {
+				board := scopedBoards[p.sensor.BoardID]
+				groupOwners[p.sensor.BoardID] = board
 				excluded := p.excluded
 				if !p.hasExcluded && len(p.slices) > 0 {
 					var err error
@@ -969,18 +1026,20 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 					acc, ok := byBucket[b.Index]
 					if !ok {
 						byBucket[b.Index] = &avgBucketAcc{
-							index:          b.Index,
-							sumOfMeans:     b.Avg,
-							sensorCount:    1,
-							totalCount:     b.Count,
-							min:            b.Min,
-							minTime:        b.MinTime,
-							minSensorID:    p.sensor.SensorID,
-							minSensorLabel: p.sensor.Name,
-							max:            b.Max,
-							maxTime:        b.MaxTime,
-							maxSensorID:    p.sensor.SensorID,
-							maxSensorLabel: p.sensor.Name,
+							index:               b.Index,
+							sumOfMeans:          b.Avg,
+							sensorCount:         1,
+							totalCount:          b.Count,
+							min:                 b.Min,
+							minTime:             b.MinTime,
+							minSensorID:         p.sensor.SensorID,
+							minSensorLabel:      p.sensor.Name,
+							minOwnerDisplayName: board.OwnerDisplayName,
+							max:                 b.Max,
+							maxTime:             b.MaxTime,
+							maxSensorID:         p.sensor.SensorID,
+							maxSensorLabel:      p.sensor.Name,
+							maxOwnerDisplayName: board.OwnerDisplayName,
 						}
 						continue
 					}
@@ -992,12 +1051,14 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 						acc.minTime = b.MinTime
 						acc.minSensorID = p.sensor.SensorID
 						acc.minSensorLabel = p.sensor.Name
+						acc.minOwnerDisplayName = board.OwnerDisplayName
 					}
 					if b.Max > acc.max || (b.Max == acc.max && isEarlierExtreme(b.MaxTime, acc.maxTime, p.sensor.SensorID, acc.maxSensorID)) {
 						acc.max = b.Max
 						acc.maxTime = b.MaxTime
 						acc.maxSensorID = p.sensor.SensorID
 						acc.maxSensorLabel = p.sensor.Name
+						acc.maxOwnerDisplayName = board.OwnerDisplayName
 					}
 				}
 			}
@@ -1005,6 +1066,9 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 
 			if len(byBucket) == 0 {
 				continue
+			}
+			for id, b := range groupOwners {
+				responseOwners[id] = b
 			}
 
 			accs := make([]*avgBucketAcc, 0, len(byBucket))
@@ -1023,6 +1087,12 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 				ExcludedInvalidCount: groupExcluded,
 				Points:               make([]*pb.SeriesPoint, 0, len(accs)),
 			}
+			if len(groupOwners) == 1 {
+				for _, b := range groupOwners {
+					series.OwnerDisplayName = b.OwnerDisplayName
+					series.AccessLevel = boardAccessLevelString(b)
+				}
+			}
 			var prevTime time.Time
 			var prevBucketLen time.Duration
 			for i, acc := range accs {
@@ -1035,17 +1105,19 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 				prevTime = ptTime
 				prevBucketLen = actualLen
 				sp := &pb.SeriesPoint{
-					Time:           timestamppb.New(ptTime),
-					Average:        acc.sumOfMeans / float64(acc.sensorCount),
-					Min:            acc.min,
-					Max:            acc.max,
-					Count:          acc.totalCount,
-					GapBefore:      gap,
-					SensorCount:    acc.sensorCount,
-					MinSensorId:    acc.minSensorID,
-					MinSensorLabel: acc.minSensorLabel,
-					MaxSensorId:    acc.maxSensorID,
-					MaxSensorLabel: acc.maxSensorLabel,
+					Time:                timestamppb.New(ptTime),
+					Average:             acc.sumOfMeans / float64(acc.sensorCount),
+					Min:                 acc.min,
+					Max:                 acc.max,
+					Count:               acc.totalCount,
+					GapBefore:           gap,
+					SensorCount:         acc.sensorCount,
+					MinSensorId:         acc.minSensorID,
+					MinSensorLabel:      acc.minSensorLabel,
+					MinOwnerDisplayName: acc.minOwnerDisplayName,
+					MaxSensorId:         acc.maxSensorID,
+					MaxSensorLabel:      acc.maxSensorLabel,
+					MaxOwnerDisplayName: acc.maxOwnerDisplayName,
 				}
 				if !acc.minTime.IsZero() {
 					sp.MinTime = timestamppb.New(acc.minTime)
@@ -1129,6 +1201,8 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 			}
 			totalExcluded += excluded
 
+			board := scopedBoards[p.sensor.BoardID]
+			responseOwners[p.sensor.BoardID] = board
 			series := &pb.ReadingSeries{
 				Label:                p.sensor.Name,
 				SensorId:             p.sensor.SensorID,
@@ -1140,6 +1214,8 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 				SensorName:           p.sensor.Name,
 				BoardName:            p.sensor.BoardName,
 				LocationPaths:        locPathsByIdx[i],
+				OwnerDisplayName:     board.OwnerDisplayName,
+				AccessLevel:          boardAccessLevelString(board),
 			}
 
 			if len(p.slices) == 0 {
@@ -1158,13 +1234,15 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 					gap := i > 0 && gapBefore(prevTime, pt.RecordedAt, 0)
 					prevTime = pt.RecordedAt
 					series.Points = append(series.Points, &pb.SeriesPoint{
-						Time:        timestamppb.New(pt.RecordedAt),
-						Average:     pt.Value,
-						Min:         pt.Value,
-						Max:         pt.Value,
-						Count:       1,
-						GapBefore:   gap,
-						SensorCount: 1,
+						Time:                timestamppb.New(pt.RecordedAt),
+						Average:             pt.Value,
+						Min:                 pt.Value,
+						Max:                 pt.Value,
+						Count:               1,
+						GapBefore:           gap,
+						SensorCount:         1,
+						MinOwnerDisplayName: board.OwnerDisplayName,
+						MaxOwnerDisplayName: board.OwnerDisplayName,
 					})
 				}
 			} else {
@@ -1182,17 +1260,19 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 					prevTime = ptTime
 					prevBucketLen = actualLen
 					sp := &pb.SeriesPoint{
-						Time:           timestamppb.New(ptTime),
-						Average:        b.Avg,
-						Min:            b.Min,
-						Max:            b.Max,
-						Count:          b.Count,
-						GapBefore:      gap,
-						SensorCount:    1,
-						MinSensorId:    p.sensor.SensorID,
-						MinSensorLabel: p.sensor.Name,
-						MaxSensorId:    p.sensor.SensorID,
-						MaxSensorLabel: p.sensor.Name,
+						Time:                timestamppb.New(ptTime),
+						Average:             b.Avg,
+						Min:                 b.Min,
+						Max:                 b.Max,
+						Count:               b.Count,
+						GapBefore:           gap,
+						SensorCount:         1,
+						MinSensorId:         p.sensor.SensorID,
+						MinSensorLabel:      p.sensor.Name,
+						MinOwnerDisplayName: board.OwnerDisplayName,
+						MaxSensorId:         p.sensor.SensorID,
+						MaxSensorLabel:      p.sensor.Name,
+						MaxOwnerDisplayName: board.OwnerDisplayName,
 					}
 					if !b.MinTime.IsZero() {
 						sp.MinTime = timestamppb.New(b.MinTime)
@@ -1208,6 +1288,7 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 		}
 	}
 	resp.ExcludedInvalidCount = totalExcluded
+	resp.Owners = contentOwnersForBoards(responseOwners)
 
 	s.logger.Info("readings queried",
 		"sensor_count", len(sensors),

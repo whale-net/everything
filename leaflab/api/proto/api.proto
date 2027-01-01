@@ -302,18 +302,40 @@ message GetDeviceConfigResponse {
   bool found = 2;
 }
 
+// ContentOwner names one board owner whose content a response covers, with
+// the caller's access level to that content.
+message ContentOwner {
+  string owner_display_name = 1;
+  // "change" for owned content, "view" for shared content.
+  string access_level = 2;
+}
+
 message BoardInfo {
   string device_id = 1;
   int64  board_id  = 2;
+  // Owner of the board and the caller's access level to it.
+  string owner_display_name = 3;
+  string access_level = 4;
 }
 
-message ListBoardsRequest {}
+message ListBoardsRequest {
+  // Also return boards shared view-only with the caller. False covers owned
+  // boards only.
+  bool include_shared = 1;
+}
 
 message ListBoardsResponse {
   repeated BoardInfo boards = 1;
+  // True when shared boards exist but were left out because include_shared
+  // was not set.
+  bool shared_left_out = 2;
 }
 
-message ListBoardsWithStateRequest {}
+message ListBoardsWithStateRequest {
+  // Also return boards shared view-only with the caller. False covers owned
+  // boards only.
+  bool include_shared = 1;
+}
 
 message ListBoardsWithStateResponse {
   repeated BoardWithState boards = 1;
@@ -324,6 +346,9 @@ message ListBoardsWithStateResponse {
   // server-side; hiding a nav link based on this field is never the
   // enforcement point (NFR1).
   bool caller_is_admin = 2;
+  // True when shared boards exist but were left out because include_shared
+  // was not set.
+  bool shared_left_out = 3;
 }
 
 // BoardWithState is a board's identity plus its reporting state. Boards have
@@ -356,6 +381,9 @@ message BoardWithState {
   bool needs_firmware_approval = 10;
   // The board is currently connected or recently heard from.
   bool online = 11;
+  // Owner of the board and the caller's access level to it.
+  string owner_display_name = 12;
+  string access_level = 13;
 }
 
 message GetBoardDetailRequest {
@@ -381,6 +409,11 @@ message GetBoardDetailResponse {
   string recorded_region_name = 8;
   // As BoardWithState.online.
   bool online = 9;
+  // Owner of the board and the caller's access level to it. For a shared
+  // board owner is unset; these fields carry the display name only and never
+  // the owner's contact details.
+  string owner_display_name = 10;
+  string access_level = 11;
 }
 
 // SensorState tells whether a sensor is one the board has now. Listings include
@@ -478,6 +511,9 @@ message GetSensorReadingHistoryResponse {
   // excluded_invalid_count > 0 is the all-invalid case; zero `points` with
   // excluded_invalid_count == 0 is the no-readings-at-all case.
   uint32 excluded_invalid_count = 6;
+  // Owner of the sensor's board and the caller's access level to it.
+  string owner_display_name = 7;
+  string access_level = 8;
 }
 
 // ReadingFilter selects the sensors a QueryReadings call covers.
@@ -538,6 +574,9 @@ message QueryReadingsRequest {
   // Leave ReadingSeries.location_paths empty. Finding them scans every reading
   // in the range, so callers that do not show them should set this.
   bool omit_location_paths = 12;
+  // Also cover sensors on boards shared view-only with the caller. False
+  // covers owned boards only unless the filter names a shared board or sensor.
+  bool include_shared = 13;
 }
 
 // SeriesPoint is one plotted point. A raw reading has average = min = max =
@@ -563,6 +602,10 @@ message SeriesPoint {
   // Labels of the sensors that produced min and max.
   string min_sensor_label = 12;
   string max_sensor_label = 13;
+  // Display names of the owners of the min and max sensors, so an extreme
+  // spanning shared content names each owner it covers.
+  string min_owner_display_name = 14;
+  string max_owner_display_name = 15;
 }
 
 // ReadingSeries is one labelled series of points for a single sensor.
@@ -583,6 +626,9 @@ message ReadingSeries {
   string board_name = 10;
   // Distinct reading-time location paths where plotted readings were taken; empty if unplaced.
   repeated string location_paths = 11;
+  // Owner of the series' board and the caller's access level to it.
+  string owner_display_name = 12;
+  string access_level = 13;
 }
 
 // QueryReadingsResponse echoes the coverage actually used for the series.
@@ -606,12 +652,23 @@ message QueryReadingsResponse {
   string next_page_token = 9;
   // Total series matching the filter before paging.
   uint32 total_series_count = 10;
+  // True when shared content exists but was left out because include_shared
+  // was not set.
+  bool shared_left_out = 11;
+  // Each owner whose content the response covers.
+  repeated ContentOwner owners = 12;
 }
 
-message ListSensorTypesRequest {}
+message ListSensorTypesRequest {
+  // Also include types used by boards shared view-only with the caller.
+  bool include_shared = 1;
+}
 
 message ListSensorTypesResponse {
   repeated string sensor_types = 1;
+  // True when shared content exists but was left out because include_shared
+  // was not set.
+  bool shared_left_out = 2;
 }
 
 message ListSensorsRequest {
@@ -620,10 +677,16 @@ message ListSensorsRequest {
   optional string sensor_type = 3;
   // Optional case-insensitive substring filter on sensor name.
   optional string name_query = 4;
+  // Also list sensors on boards shared view-only with the caller. False
+  // covers owned boards only unless the filter names a shared board or sensor.
+  bool include_shared = 5;
 }
 
 message ListSensorsResponse {
   repeated SensorSummary sensors = 1;
+  // True when shared sensors exist but were left out because include_shared
+  // was not set.
+  bool shared_left_out = 2;
 }
 
 message SensorSummary {
@@ -639,6 +702,9 @@ message SensorSummary {
   SensorState state = 9;
   // When the sensor's most recent reading arrived; unset if never read.
   google.protobuf.Timestamp last_heard = 10;
+  // Owner of the sensor's board and the caller's access level to it.
+  string owner_display_name = 11;
+  string access_level = 12;
 }
 
 message GetUserSettingsRequest {}
@@ -1180,6 +1246,9 @@ message ExportReadingsRequest {
   CalendarPeriod period = 5;
   // Output format (CSV or Parquet).
   ExportFormat format = 6;
+  // Also cover sensors on boards shared view-only with the caller. False
+  // covers owned boards only unless the filter names a shared board or sensor.
+  bool include_shared = 7;
 }
 
 // ExportReadingsChunk carries resolved window metadata and a slice of the
@@ -1195,6 +1264,11 @@ message ExportReadingsChunk {
   bytes payload = 4;
   // Number of data rows represented in this chunk (0 for header/footer/empty).
   int64 row_count = 5;
+  // True when shared content exists but was left out because include_shared
+  // was not set. Set on the first chunk.
+  bool shared_left_out = 6;
+  // Each owner whose content the export covers. Set on the first chunk.
+  repeated ContentOwner owners = 7;
 }
 
 // -- Sensor changes -----------------------------------------------------------
@@ -1377,6 +1451,9 @@ message GetBoardSensorTimelineResponse {
   string device_id = 1;
   string board_name = 2;
   repeated SensorTimelineRow sensors = 3;
+  // Owner of the board and the caller's access level to it.
+  string owner_display_name = 4;
+  string access_level = 5;
 }
 
 enum EnrolmentCodeState {

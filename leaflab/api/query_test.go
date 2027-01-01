@@ -116,6 +116,11 @@ type queryFakeRepo struct {
 	regionRows     map[int64]ownedRegionRow
 	regionOwners   map[int64]int64
 	regionChildren map[int64][]int64
+	// friendBoards maps user_id to the boards shared view-only with them,
+	// keyed by board_id. Owner answers take precedence over these.
+	friendBoards map[int64]map[int64]VisibleBoard
+	// sensorRows backs ListSensors/ListSensorTypes in the API tests.
+	sensorRows []SensorSummaryRow
 }
 
 // queryDefaultOwner owns every board and region a test fixture does not place elsewhere.
@@ -174,6 +179,9 @@ func (q *queryFakeRepo) Access(_ context.Context, userID int64, thing Thing) (Ac
 		if owner := q.boardOwner(thing.ID); candidate && owner != 0 && owner == userID {
 			return ownerAnswer(thing, q.boardHistoryFrom[thing.ID]), nil
 		}
+		if b, ok := q.friendBoards[userID][thing.ID]; ok {
+			return friendAnswer(userID, thing, b), nil
+		}
 	case ThingSensor:
 		sensor, ok := q.sensors[thing.ID]
 		if !ok || q.hiddenSensors[thing.ID] {
@@ -181,6 +189,9 @@ func (q *queryFakeRepo) Access(_ context.Context, userID int64, thing Thing) (Ac
 		}
 		if owner := q.boardOwner(sensor.BoardID); owner != 0 && owner == userID {
 			return ownerAnswer(thing, q.boardHistoryFrom[sensor.BoardID]), nil
+		}
+		if b, ok := q.friendBoards[userID][sensor.BoardID]; ok {
+			return friendAnswer(userID, thing, b), nil
 		}
 	case ThingRegion:
 		if _, ok := q.regionRows[thing.ID]; ok {
@@ -209,8 +220,27 @@ func (q *queryFakeRepo) ListVisibleBoards(_ context.Context, userID int64) (map[
 	}
 	for id := range boards {
 		if q.boardOwner(id) == userID {
-			out[id] = VisibleBoard{BoardID: id, HistoryFrom: q.boardHistoryFrom[id]}
+			v := VisibleBoard{BoardID: id, HistoryFrom: q.boardHistoryFrom[id]}
+			for deviceID, boardID := range q.devices {
+				if boardID == id {
+					v.DeviceID = deviceID
+				}
+			}
+			if identity, ok := q.boardIdentity[id]; ok && identity.Owner != nil {
+				v.OwnerDisplayName = identity.Owner.DisplayName
+			}
+			out[id] = v
 		}
+	}
+	for id, b := range q.friendBoards[userID] {
+		if _, owned := out[id]; owned {
+			continue
+		}
+		if b.AccessLevel == "" {
+			b.AccessLevel = AccessView
+		}
+		b.Shared = true
+		out[id] = b
 	}
 	return out, nil
 }
@@ -234,7 +264,12 @@ func (q *queryFakeRepo) HiddenSensorIDs(_ context.Context, userID int64) (map[in
 		return out, nil
 	}
 	for id, hidden := range q.hiddenSensors {
-		if sensor, ok := q.sensors[id]; hidden && ok && q.boardOwner(sensor.BoardID) == userID {
+		sensor, ok := q.sensors[id]
+		if !hidden || !ok {
+			continue
+		}
+		_, shared := q.friendBoards[userID][sensor.BoardID]
+		if q.boardOwner(sensor.BoardID) == userID || shared {
 			out[id] = true
 		}
 	}
@@ -246,7 +281,8 @@ func (q *queryFakeRepo) VisibleSensorTypeNames(_ context.Context, userID int64, 
 	hidden, _ := q.HiddenSensorIDs(context.Background(), userID)
 	seen := map[string]bool{}
 	for id, sensor := range q.sensors {
-		if q.boardOwner(sensor.BoardID) != userID || hidden[id] {
+		_, shared := q.friendBoards[userID][sensor.BoardID]
+		if (q.boardOwner(sensor.BoardID) != userID && !shared) || hidden[id] {
 			continue
 		}
 		seen[sensor.SensorType] = true
@@ -299,6 +335,7 @@ func newQueryFakeRepo() *queryFakeRepo {
 		bucketsByFrom:   map[int64]map[time.Time][]bucketAgg{},
 		userTimeZones:   map[int64]string{},
 		locationRegions: map[int64][]int64{},
+		friendBoards:    map[int64]map[int64]VisibleBoard{},
 	}
 }
 

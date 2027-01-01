@@ -218,8 +218,8 @@ func (s *LeafLabAPIServer) visibleSensorRows(ctx context.Context, scope sensorRe
 }
 
 // ListSensorTypes returns the alphabetically ordered distinct sensor types of
-// the caller's visible sensors.
-func (s *LeafLabAPIServer) ListSensorTypes(ctx context.Context, _ *pb.ListSensorTypesRequest) (*pb.ListSensorTypesResponse, error) {
+// the caller's visible sensors: owned only unless include_shared is set.
+func (s *LeafLabAPIServer) ListSensorTypes(ctx context.Context, req *pb.ListSensorTypesRequest) (*pb.ListSensorTypesResponse, error) {
 	scope, err := s.sensorScopeFor(ctx)
 	if err != nil {
 		return nil, err
@@ -229,21 +229,28 @@ func (s *LeafLabAPIServer) ListSensorTypes(ctx context.Context, _ *pb.ListSensor
 		return nil, err
 	}
 
+	includeShared := req.GetIncludeShared()
 	seen := make(map[string]bool, len(rows))
 	types := make([]string, 0)
+	sharedLeftOut := false
 	for _, row := range rows {
+		if scope.boards[row.BoardID].Shared && !includeShared {
+			sharedLeftOut = true
+			continue
+		}
 		if !seen[row.SensorType] {
 			seen[row.SensorType] = true
 			types = append(types, row.SensorType)
 		}
 	}
 	sort.Strings(types)
-	return &pb.ListSensorTypesResponse{SensorTypes: types}, nil
+	return &pb.ListSensorTypesResponse{SensorTypes: types, SharedLeftOut: sharedLeftOut}, nil
 }
 
 // ListSensors returns the caller's visible sensors matching the optional
-// region, board, sensor-type and name filters. Every caller sees only sensors
-// on boards it owns, admins included.
+// region, board, sensor-type and name filters. By default it covers owned
+// boards only, unless include_shared is set or the board filter names a shared
+// board.
 func (s *LeafLabAPIServer) ListSensors(ctx context.Context, req *pb.ListSensorsRequest) (*pb.ListSensorsResponse, error) {
 	scope, err := s.sensorScopeFor(ctx)
 	if err != nil {
@@ -254,8 +261,20 @@ func (s *LeafLabAPIServer) ListSensors(ctx context.Context, req *pb.ListSensorsR
 		return nil, err
 	}
 
+	includeShared := req.GetIncludeShared()
+	if req != nil && req.BoardId != nil {
+		if b, ok := scope.boards[*req.BoardId]; ok && b.Shared {
+			includeShared = true
+		}
+	}
 	sensors := make([]*pb.SensorSummary, 0, len(rows))
+	sharedLeftOut := false
 	for _, row := range rows {
+		board := scope.boards[row.BoardID]
+		if board.Shared && !includeShared {
+			sharedLeftOut = true
+			continue
+		}
 		sensors = append(sensors, &pb.SensorSummary{
 			SensorId:            row.SensorID,
 			SensorName:          row.SensorName,
@@ -267,7 +286,9 @@ func (s *LeafLabAPIServer) ListSensors(ctx context.Context, req *pb.ListSensorsR
 			RegionId:            row.RegionID,
 			State:               SensorStateOf(row.Retired, row.MissingFromReport),
 			LastHeard:           lastHeardProto(row.LastHeardAt),
+			OwnerDisplayName:    board.OwnerDisplayName,
+			AccessLevel:         boardAccessLevelString(board),
 		})
 	}
-	return &pb.ListSensorsResponse{Sensors: sensors}, nil
+	return &pb.ListSensorsResponse{Sensors: sensors, SharedLeftOut: sharedLeftOut}, nil
 }
