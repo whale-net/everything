@@ -314,6 +314,35 @@ func TestHandleWithdrawShare_Success_SwapsSharedByMe(t *testing.T) {
 	}
 }
 
+// TestHandleWithdrawShare_NonOwnerRefusedShowsErrorAndKeepsRows covers a
+// caller trying to withdraw a share they did not grant: the API's
+// PermissionDenied keeps the fresh rows and shows an inline refusal.
+func TestHandleWithdrawShare_NonOwnerRefusedShowsErrorAndKeepsRows(t *testing.T) {
+	fake := &sharingHandlerFake{
+		sharedByMe: []*leaflabapipb.SharedByMeShare{{
+			BoardShareId: 22, BoardId: 7, BoardName: "Garden Shed", RecipientDisplayName: "Bob", ViewOnly: true, Since: shareSince(),
+		}},
+		endShareErr: status.Error(codes.PermissionDenied, "caller does not own this share"),
+	}
+	app := newSharingApp(fake)
+
+	rec := httptest.NewRecorder()
+	app.handleWithdrawShare(rec, newEndShareRequest("withdraw", "22", true))
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{`id="shared-by-me"`, `alert-error`, "You cannot end this share.", "Garden Shed"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("fragment missing %q, got %q", want, body)
+		}
+	}
+	if strings.Contains(body, "caller does not own") {
+		t.Errorf("raw API refusal must not leak, got %q", body)
+	}
+}
+
 // TestHandleRemoveShare_Success_SwapsSharedWithMe covers the recipient ending
 // a share granted to them: the row is gone and the empty state appears.
 func TestHandleRemoveShare_Success_SwapsSharedWithMe(t *testing.T) {
