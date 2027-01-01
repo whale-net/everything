@@ -316,6 +316,7 @@ func TestCheckBrowserFlashBoard_OwnershipAndNoOtherOwnerLeak(t *testing.T) {
 	assert.Empty(t, resp.GetDisplayName(), "an unowned board's name must not leak")
 	assert.False(t, resp.GetHasCurrentOwnerAndValidCredential())
 
+	store.owners[10] = callerID
 	store.board = BrowserFlashBoardRow{
 		BoardID: 10, DisplayName: "Fern",
 		OwnerUserID: &callerID, HasCurrentOwnerAndValidCredential: true,
@@ -326,6 +327,7 @@ func TestCheckBrowserFlashBoard_OwnershipAndNoOtherOwnerLeak(t *testing.T) {
 	assert.Equal(t, "Fern", resp.GetDisplayName())
 	assert.True(t, resp.GetHasCurrentOwnerAndValidCredential())
 
+	store.owners[11] = otherID
 	store.board = BrowserFlashBoardRow{
 		BoardID: 11, DisplayName: "Secret Fern",
 		OwnerUserID: &otherID, HasCurrentOwnerAndValidCredential: true,

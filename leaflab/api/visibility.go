@@ -107,97 +107,101 @@ func buildVisibleRegions(rows []ownedRegionRow) map[int64]VisibleRegion {
 	return out
 }
 
-// ListVisibleBoards returns the boards userID currently owns, keyed by board_id.
+// ListVisibleBoards returns the boards userID may see, keyed by board_id.
 // userID 0 (no leaflab_user row) returns an empty map.
 func (r *Repository) ListVisibleBoards(ctx context.Context, userID int64) (map[int64]VisibleBoard, error) {
 	out := map[int64]VisibleBoard{}
 	if userID == 0 {
 		return out, nil
 	}
-	rows, err := r.db.Query(ctx, `
-		SELECT b.board_id, b.device_id, boh.valid_from, boh.full_history
-		FROM board b
-		JOIN board_owner_history boh ON boh.board_id = b.board_id AND boh.valid_to IS NULL
-		WHERE boh.leaflab_user_id = $1
-	`, userID)
+	res, err := r.loadAccessResolver(ctx, userID)
 	if err != nil {
 		return nil, fmt.Errorf("list visible boards for user %d: %w", userID, err)
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var (
-			v    VisibleBoard
-			from time.Time
-			full bool
-		)
-		if err := rows.Scan(&v.BoardID, &v.DeviceID, &from, &full); err != nil {
-			return nil, fmt.Errorf("scan visible board row: %w", err)
+	for boardID, g := range res.boards {
+		ans := res.boardAnswer(Thing{Kind: ThingBoard, ID: boardID})
+		if !ans.MaySee {
+			continue
 		}
-		if !full {
-			v.HistoryFrom = from
+		v := VisibleBoard{BoardID: boardID, DeviceID: g.deviceID}
+		if !ans.Earliest.IsZero() {
+			v.HistoryFrom = ans.Earliest
 		}
-		out[v.BoardID] = v
+		out[boardID] = v
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
-// ListVisibleRegions returns the regions userID owns, keyed by region_id, with
-// paths resolved through owned ancestors only. userID 0 returns an empty map.
+// ListVisibleRegions returns the regions userID may see, keyed by region_id,
+// with paths resolved through visible ancestors only. userID 0 returns an empty map.
 func (r *Repository) ListVisibleRegions(ctx context.Context, userID int64) (map[int64]VisibleRegion, error) {
 	if userID == 0 {
 		return map[int64]VisibleRegion{}, nil
 	}
-	rows, err := r.db.Query(ctx, `
-		SELECT rg.region_id, rg.name, rg.parent_region_id, COALESCE(u.display_name, '')
-		FROM region rg
-		JOIN leaflab_user u ON u.leaflab_user_id = rg.owner_leaflab_user_id
-		WHERE rg.owner_leaflab_user_id = $1
-	`, userID)
+	res, err := r.loadAccessResolver(ctx, userID)
 	if err != nil {
 		return nil, fmt.Errorf("list visible regions for user %d: %w", userID, err)
 	}
-	defer rows.Close()
-	var owned []ownedRegionRow
-	for rows.Next() {
-		var row ownedRegionRow
-		if err := rows.Scan(&row.RegionID, &row.Name, &row.ParentID, &row.OwnerDisplayName); err != nil {
-			return nil, fmt.Errorf("scan visible region row: %w", err)
+	owned := make([]ownedRegionRow, 0, len(res.regions))
+	for regionID, g := range res.regions {
+		if !res.regionAnswer(Thing{Kind: ThingRegion, ID: regionID}).MaySee {
+			continue
 		}
-		owned = append(owned, row)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
+		owned = append(owned, ownedRegionRow{
+			RegionID:         regionID,
+			Name:             g.name,
+			ParentID:         g.parentID,
+			OwnerDisplayName: g.ownerDisplayName,
+		})
 	}
 	return buildVisibleRegions(owned), nil
 }
 
-// HiddenSensorIDs returns the sensors on userID's boards that were retired
-// before that ownership began and are still retired. Full-history owners see
-// none hidden. userID 0 returns an empty map.
+// HiddenSensorIDs returns the sensors on userID's visible boards that are
+// hidden by the board's access answer. userID 0 returns an empty map.
 func (r *Repository) HiddenSensorIDs(ctx context.Context, userID int64) (map[int64]bool, error) {
 	out := map[int64]bool{}
 	if userID == 0 {
 		return out, nil
 	}
+	res, err := r.loadAccessResolver(ctx, userID)
+	if err != nil {
+		return nil, fmt.Errorf("list hidden sensors for user %d: %w", userID, err)
+	}
+	answers := map[int64]AccessAnswer{}
+	var boardIDs []int64
+	for boardID := range res.boards {
+		ans := res.boardAnswer(Thing{Kind: ThingBoard, ID: boardID})
+		if ans.MaySee {
+			answers[boardID] = ans
+			boardIDs = append(boardIDs, boardID)
+		}
+	}
+	if len(boardIDs) == 0 {
+		return out, nil
+	}
 	rows, err := r.db.Query(ctx, `
-		SELECT s.sensor_id
+		SELECT s.sensor_id, s.board_id, srh.valid_from
 		FROM sensor s
-		JOIN board_owner_history boh ON boh.board_id = s.board_id AND boh.valid_to IS NULL
 		JOIN sensor_retirement_history srh ON srh.sensor_id = s.sensor_id AND srh.valid_to IS NULL
-		WHERE boh.leaflab_user_id = $1
-		  AND NOT boh.full_history
-		  AND srh.valid_from < boh.valid_from
-	`, userID)
+		WHERE s.board_id = ANY($1)
+	`, boardIDs)
 	if err != nil {
 		return nil, fmt.Errorf("list hidden sensors for user %d: %w", userID, err)
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var sensorID int64
-		if err := rows.Scan(&sensorID); err != nil {
+		var (
+			sensorID    int64
+			boardID     int64
+			retiredFrom time.Time
+		)
+		if err := rows.Scan(&sensorID, &boardID, &retiredFrom); err != nil {
 			return nil, fmt.Errorf("scan hidden sensor row: %w", err)
 		}
-		out[sensorID] = true
+		if ans, ok := answers[boardID]; ok && sensorHiddenBy(ans, retiredFrom) {
+			out[sensorID] = true
+		}
 	}
 	return out, rows.Err()
 }

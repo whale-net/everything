@@ -4,22 +4,14 @@
 // side. The main bus enters the mux bay through the -X wall; two wire tunnels
 // through the divider carry the channel leads on to the SHT31-D and BH1750
 // pods, so no jumper is visible outside the enclosure.
-include <../breakout_box/box_lib.scad>
+include <../breakout_box/mux_dims.scad>
 
 /* [Quality] */
 $fn = 64;
 
 /* [Mux bay] */
-mux_ix = 36;
-mux_iy = 26;
-mux_ih = 16;
-
-mux_board_w = 31.5;     // TCA9548A (HW-617) PCB
-mux_board_l = 21.4;
-mux_hole_inset = 4.5;
-mux_boss_h = 3.0;
-mux_boss_d = 6.5;
-mux_pilot_d = 2.8;
+// mux_board_l, mux_board_w, mux_hole_inset, mux_ix, mux_iy, mux_ih and the
+// boss sizes come from breakout_box/mux_dims.scad so the box and lid agree.
 
 /* [Sensor pods] */
 pod_ix = 22;            // humidity pod depth, SHT31-D plus header clearance
@@ -32,7 +24,7 @@ pod_plug_h = 1.5;       // shallow lid plug so the posts clear it
 /* [Wiring] */
 wire_tunnel_w = 6;      // open slot width between the bay and each pod
 bus_d = 6;
-bus_y = -8.5;           // lines up with the mux main-bus pin row
+bus_y = -mux_board_w/2 + 2.2;  // lines up with the mux main-bus pin row
 
 /* [Bus terminal block] */
 tb_pitch = 5.08;        // KF301-style 4-way screw block
@@ -85,6 +77,7 @@ tb_x0 = tb_inner_x0 - wall;                 // -33.1
 tb_half_y = tb_len/2 + tb_clr;              // 10.6
 tb_chase_half_y = tb_half_y - 1.6;          // 9.0
 tb_tower_half_y = tb_half_y + wall;         // 13.0
+tb_chase_x1 = -mux_ix/2 + 0.4;              // opens through the bay's -X wall
 
 // Both sensor boards are turned -90 deg so the header row faces the internal
 // tunnel and the sensing element sits toward the +X end of its pod.
@@ -137,8 +130,8 @@ module hub_body(bus = "hole") {
             }
             // Mux board bosses.
             for (sx = [-1, 1], sy = [-1, 1])
-                translate([sx * (mux_board_w/2 - mux_hole_inset),
-                           sy * (mux_board_l/2 - mux_hole_inset), floor_t])
+                translate([sx * (mux_board_l/2 - mux_hole_inset),
+                           sy * (mux_board_w/2 - mux_hole_inset), floor_t])
                     cylinder(d = mux_boss_d, h = mux_boss_h);
         }
         // Mux cavity.
@@ -155,7 +148,7 @@ module hub_body(bus = "hole") {
                 cube([mux_x0 - tb_inner_x0, 2*tb_half_y, mux_h - tb_seat + 2*eps]);
             // Wire chase under the seat, through the wall into the mux bay.
             translate([tb_inner_x0 + 1.2, -tb_chase_half_y, floor_t])
-                cube([-17.6 - (tb_inner_x0 + 1.2), 2*tb_chase_half_y, tb_chase_h + eps]);
+                cube([tb_chase_x1 - (tb_inner_x0 + 1.2), 2*tb_chase_half_y, tb_chase_h + eps]);
             // Four wire entries through the tower's outer wall.
             for (i = [0 : tb_poles - 1])
                 translate([tb_x0 - eps, (i - (tb_poles - 1)/2) * tb_pitch,
@@ -172,8 +165,8 @@ module hub_body(bus = "hole") {
         wire_tunnel(light_cy);
         // M3 pilot holes in the mux bosses.
         for (sx = [-1, 1], sy = [-1, 1])
-            translate([sx * (mux_board_w/2 - mux_hole_inset),
-                       sy * (mux_board_l/2 - mux_hole_inset), floor_t - 1])
+            translate([sx * (mux_board_l/2 - mux_hole_inset),
+                       sy * (mux_board_w/2 - mux_hole_inset), floor_t - 1])
                 cylinder(d = mux_pilot_d, h = mux_boss_h + 2);
     }
 }

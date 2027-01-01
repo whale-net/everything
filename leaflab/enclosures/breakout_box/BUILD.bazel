@@ -1,9 +1,24 @@
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("//tools/openscad:openscad.bzl", "scad_library", "scad_object")
+load("//tools/openscad:sim.bzl", "scad_sim_test")
 
 scad_library(
     name = "box_lib",
     srcs = ["box_lib.scad"],
+    visibility = ["//leaflab/enclosures:__subpackages__"],
+)
+
+scad_library(
+    name = "mux_dims",
+    srcs = ["mux_dims.scad"],
+    deps = [":box_lib"],
+    visibility = ["//leaflab/enclosures:__subpackages__"],
+)
+
+scad_library(
+    name = "sensor_dims",
+    srcs = ["sensor_dims.scad"],
+    deps = [":box_lib"],
     visibility = ["//leaflab/enclosures:__subpackages__"],
 )
 
@@ -14,7 +29,7 @@ scad_object(
         "//leaflab/models:__pkg__",
     ],
     srcs = ["mux_box.scad"],
-    deps = [":box_lib"],
+    deps = [":mux_dims"],
 )
 
 scad_object(
@@ -24,7 +39,7 @@ scad_object(
         "//leaflab/models:__pkg__",
     ],
     srcs = ["mux_lid.scad"],
-    deps = [":box_lib"],
+    deps = [":mux_dims"],
 )
 
 scad_object(
@@ -34,7 +49,7 @@ scad_object(
         "//leaflab/models:__pkg__",
     ],
     srcs = ["sensor_box.scad"],
-    deps = [":box_lib"],
+    deps = [":sensor_dims"],
 )
 
 scad_object(
@@ -44,7 +59,35 @@ scad_object(
         "//leaflab/models:__pkg__",
     ],
     srcs = ["sensor_lid.scad"],
-    deps = [":box_lib"],
+    deps = [":sensor_dims"],
+)
+
+scad_sim_test(
+    name = "mux_fit_test",
+    srcs = ["mux_fit.scad"],
+    deps = [
+        ":box_lib",
+        ":mux_dims",
+    ],
+    params = {
+        "mux_board_l": ["24", "31.5", "40"],
+        "mux_board_w": ["20.5", "21.4", "30"],
+        "mux_hole_inset": ["3", "4.5", "6"],
+    },
+)
+
+scad_sim_test(
+    name = "sensor_fit_test",
+    srcs = ["sensor_fit.scad"],
+    deps = [
+        ":box_lib",
+        ":sensor_dims",
+    ],
+    params = {
+        "sensor_ix": ["18", "22", "30"],
+        "sensor_iy": ["12", "16", "24"],
+        "sensor_ih": ["12", "14", "24"],
+    },
 )
 
 build_test(

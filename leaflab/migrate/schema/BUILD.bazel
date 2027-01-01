@@ -32,6 +32,7 @@ go_test(
         "migration_037_integration_test.go",
         "migration_039_integration_test.go",
         "migration_040_integration_test.go",
+        "migration_044_integration_test.go",
     ],
     gotags = ["integration"],
     tags = [

@@ -67,6 +67,7 @@ const adminRole = "admin"
 type repositoryStore interface {
 	GetLeafLabUserIDBySub(ctx context.Context, oidcSub string) (int64, bool, error)
 	GetCurrentBoardOwner(ctx context.Context, boardID int64) (int64, bool, error)
+	Access(ctx context.Context, userID int64, thing Thing) (AccessAnswer, error)
 	HasRole(ctx context.Context, leaflabUserID int64, role string) (bool, error)
 	GetBoardIDForDeviceID(ctx context.Context, deviceID string) (int64, bool, error)
 	InsertDeviceConfigNextVersion(ctx context.Context, boardID int64, configJSON []byte, resetSensorIDs []int64, changes []configcompose.DesiredChange, retireSensorIDs []int64) (int64, error)
@@ -312,17 +313,22 @@ func (s *LeafLabAPIServer) authorizeBoardWrite(ctx context.Context, boardID int6
 		return 0, err
 	}
 
-	ownerID, owned, err := s.repo.GetCurrentBoardOwner(ctx, boardID)
+	ans, err := s.repo.Access(ctx, callerUserID, Thing{Kind: ThingBoard, ID: boardID})
+	if err != nil {
+		return 0, status.Errorf(codes.Internal, "check board access: %v", err)
+	}
+	if ans.MayChange {
+		return callerUserID, nil
+	}
+	// Only the refusal wording distinguishes an unowned board from another owner's.
+	_, owned, err := s.repo.GetCurrentBoardOwner(ctx, boardID)
 	if err != nil {
 		return 0, status.Errorf(codes.Internal, "get board owner: %v", err)
 	}
 	if !owned {
 		return 0, status.Errorf(codes.PermissionDenied, "board %d is unowned -- claim it before writing to it", boardID)
 	}
-	if ownerID != callerUserID {
-		return 0, status.Error(codes.PermissionDenied, "caller does not own this board")
-	}
-	return callerUserID, nil
+	return 0, status.Error(codes.PermissionDenied, "caller does not own this board")
 }
 
 // requireAdmin resolves the caller and returns codes.PermissionDenied unless
@@ -368,7 +374,11 @@ func (s *LeafLabAPIServer) authorizeRegionWrite(ctx context.Context, region Regi
 		return err
 	}
 
-	if region.OwnerLeaflabUserID != nil && *region.OwnerLeaflabUserID == callerUserID {
+	ans, err := s.repo.Access(ctx, callerUserID, Thing{Kind: ThingRegion, ID: region.RegionID})
+	if err != nil {
+		return status.Errorf(codes.Internal, "check region access: %v", err)
+	}
+	if ans.MayChange {
 		return nil
 	}
 	return status.Errorf(codes.NotFound, "region %d not found", region.RegionID)
