@@ -46,9 +46,10 @@ func (app *App) handleAdminBoards(w http.ResponseWriter, r *http.Request) {
 		}
 		if st, ok := status.FromError(err); ok && st.Code() == codes.PermissionDenied {
 			layoutData := components.LayoutData{
-				Title:   "Board Ownership",
-				User:    user,
-				IsAdmin: false,
+				Title:     "Board Ownership",
+				User:      user,
+				IsAdmin:   false,
+				SetupHelp: app.setupHelpOffered(),
 			}
 			w.WriteHeader(http.StatusForbidden)
 			if renderErr := RenderTempl(w, r, "Board Ownership", pages.AdminForbidden(layoutData)); renderErr != nil {
@@ -67,9 +68,10 @@ func (app *App) handleAdminBoards(w http.ResponseWriter, r *http.Request) {
 	}
 
 	layoutData := components.LayoutData{
-		Title:   "Board Ownership",
-		User:    user,
-		IsAdmin: err == nil,
+		Title:     "Board Ownership",
+		User:      user,
+		IsAdmin:   err == nil,
+		SetupHelp: app.setupHelpOffered(),
 	}
 
 	if renderErr := RenderTempl(w, r, "Board Ownership", pages.AdminBoards(layoutData, boardsResp.GetBoards(), usersResp.GetUsers(), err)); renderErr != nil {

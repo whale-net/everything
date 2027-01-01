@@ -70,6 +70,30 @@ The page's Go flow (`leaflab/browserflash`, compiled to wasm) talks to the board
 
 **Secrets stay local.** The Wi-Fi password, sticker password and device credential stay between the browser and the board: the page sends them to no LeafLab request and LeafLab neither stores nor logs them. An enrolment code is stored only as a hash and never logged. `browser_flash_secrets_test.go` runs the whole flow (new-board, routine and re-enrol) against the real handlers with a fake serial flasher and in-process API, capturing every page request and server log.
 
+## Setup help (/help/setup)
+
+Setup help is the signed-in user's conversation with the setup agent, backed
+by `leaflab/ui/setuphelp` and whagent-net. `LEAFLAB_SETUP_HELP_ENABLED`
+defaults to `false`; while off, the menu and flash-page links are not shown
+and the page states that help is switched off. No whagent-net call or new
+turn happens when help is off or the shared daily limit is reached.
+
+| Endpoint | Purpose |
+|----------|---------|
+| `GET /help/setup` | The page and the user's own persisted conversation. |
+| `POST /help/setup/messages` | Send a message or retry a failed turn; swaps the conversation panel. |
+| `GET /help/setup/turn` | htmx poll while a turn is running; returns the conversation fragment until the turn ends. |
+
+After a send the page shows a working indicator and polls `/help/setup/turn`
+until the turn ends, then renders the reply. Leaving and returning reloads the
+same server-side conversation from the user's own `leaflab_user_id`, never
+from a request parameter; another user (including an admin) cannot list, read
+or send to it. Off, over the daily limit (with the UTC retry time),
+unreachable and failed turns each render a plain notice; failures offer Retry.
+The page warns that typed text is stored and never asks for secrets. Model
+text is escaped, and only `http://`/`https://` URLs become links. An
+unconfigured or unreachable whagent-net leaves every other page working.
+
 ## Auth (FR1, FR3, NFR3)
 
 Uses `libs/go/htmxauth`'s **DB-backed** session manager exclusively — like
@@ -101,7 +125,8 @@ board, region, or plant ownership is created or implied).
 All board/sensor domain data comes from `leaflab-api` over gRPC, forwarding
 the logged-in user's own access token via `libs/go/grpcauth`
 (`grpc_client.go`). This UI's only direct database use is `htmxauth`
-session storage plus the `leaflab_user` upsert above — it never issues SQL
+session storage, the `leaflab_user` upsert above, and setup help's own
+conversation/usage tables via `leaflab/ui/setuphelp` — it never issues SQL
 against `board`, `sensor`, `sensor_reading`, or any `v_*` view.
 
 ## Local development

@@ -180,8 +180,9 @@ func (app *App) handleBoardDashboard(w http.ResponseWriter, r *http.Request) {
 	title := boardDashboardTitle(boardID, readingsResp.GetSeries(), sensors)
 	model := pages.DashboardPageModel{
 		Layout: components.LayoutData{
-			Title: title,
-			User:  user,
+			Title:     title,
+			User:      user,
+			SetupHelp: app.setupHelpOffered(),
 		},
 		Title:         title,
 		BackHref:      fmt.Sprintf("/boards/%d", boardID),

@@ -52,6 +52,7 @@ func (app *App) handleBrowserFlashPage(w http.ResponseWriter, r *http.Request) {
 		CannotTellMessage:     browserflash.CannotTellMessage,
 		StickerPasswordPrompt: browserflash.StickerPasswordPrompt,
 		FailureMessage:        browserflash.FailureMessage,
+		ShowSetupHelp:         app.setupHelpOffered(),
 		RoutineKept:           browserflash.RoutineKeptItems(),
 		RoutineReplaced:       browserflash.RoutineReplacedItems(),
 		ReenrolDestroyed:      browserflash.ReenrolDestroyedItems(),
