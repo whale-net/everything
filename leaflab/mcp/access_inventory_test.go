@@ -67,50 +67,62 @@ const (
 	toolSharedLocal toolSharedRule = "built-in knowledge only; no user data and no API call"
 )
 
+// toolSupportRule declares how one agent tool treats support access. Agent
+// tools never send or honour support metadata, so every tool answers as if no
+// support access existed.
+type toolSupportRule string
+
+const (
+	// toolSupportUnchanged: support access is available in the web UI only;
+	// the tool forwards no support metadata and answers as with none.
+	toolSupportUnchanged toolSupportRule = "support access is web UI only: the tool sends no support metadata and answers as if no support access existed"
+)
+
 // toolAccessRule is the declared access rule for one agent tool. target is the
 // NFR 54209eca (reads) or 7b8eb3b6 (writes) target, OWN meaning the caller's own items.
 type toolAccessRule struct {
-	kind   accessInventoryKind
-	target string
-	shared toolSharedRule
+	kind    accessInventoryKind
+	target  string
+	shared  toolSharedRule
+	support toolSupportRule
 }
 
 // toolAccessRules is the access inventory for agent tools. Every registered
 // tool needs a rule and every rule a tool (TestAccessInventory_EveryToolHasOneRule).
 var toolAccessRules = map[string]toolAccessRule{
-	"find_locations":  {kind: accessInventoryRead, target: "OWN", shared: toolSharedCallerOwn},
-	"find_sensors":    {kind: accessInventoryRead, target: "own by default; include_shared adds view-only shared with owner names", shared: toolSharedOptInRead},
-	"reading_summary": {kind: accessInventoryRead, target: "own by default; include_shared adds view-only shared with owner names and owners", shared: toolSharedOptInRead},
-	"reading_series":  {kind: accessInventoryRead, target: "own by default; include_shared adds view-only shared with owner names and owners", shared: toolSharedOptInRead},
+	"find_locations":  {kind: accessInventoryRead, target: "OWN", shared: toolSharedCallerOwn, support: toolSupportUnchanged},
+	"find_sensors":    {kind: accessInventoryRead, target: "own by default; include_shared adds view-only shared with owner names", shared: toolSharedOptInRead, support: toolSupportUnchanged},
+	"reading_summary": {kind: accessInventoryRead, target: "own by default; include_shared adds view-only shared with owner names and owners", shared: toolSharedOptInRead, support: toolSupportUnchanged},
+	"reading_series":  {kind: accessInventoryRead, target: "own by default; include_shared adds view-only shared with owner names and owners", shared: toolSharedOptInRead, support: toolSupportUnchanged},
 
-	"list_boards":               {kind: accessInventoryRead, target: "own by default; include_shared adds view-only shared with owner names", shared: toolSharedOptInRead},
-	"list_shares":               {kind: accessInventoryRead, target: "own board shares, both directions", shared: toolSharedShares},
-	"get_board":                 {kind: accessInventoryRead, target: "unchanged, own boards, history window", shared: toolSharedNamedRead},
-	"list_sensor_changes":       {kind: accessInventoryRead, target: "unchanged, own boards, history window", shared: toolSharedOwnerOnly},
-	"get_sensor_change":         {kind: accessInventoryRead, target: "unchanged, own boards, history window", shared: toolSharedOwnerOnly},
-	"get_sensor_wiring_history": {kind: accessInventoryRead, target: "unchanged, own boards, history window", shared: toolSharedOwnerOnly},
-	"get_enrolment_code_status": {kind: accessInventoryRead, target: "issuer, board only while owned", shared: toolSharedOwnerOnly},
-	"diagnose_board":            {kind: accessInventoryRead, target: "unchanged, own boards, history window", shared: toolSharedOwnerOnly},
-	"plan_mux_wiring":           {kind: accessInventoryRead, target: "unchanged, own boards, history window", shared: toolSharedNamedRead},
-	"list_chip_types":           {kind: accessInventoryShared, target: "unchanged, shared catalog", shared: toolSharedPublic},
-	"list_board_types":          {kind: accessInventoryLocal, target: "built-in board knowledge, no user data", shared: toolSharedLocal},
-	"get_board_description":     {kind: accessInventoryLocal, target: "built-in board knowledge, no user data", shared: toolSharedLocal},
-	"get_wiring":                {kind: accessInventoryLocal, target: "built-in board knowledge, no user data", shared: toolSharedLocal},
-	"troubleshoot_board":        {kind: accessInventoryLocal, target: "built-in board knowledge, no user data", shared: toolSharedLocal},
+	"list_boards":               {kind: accessInventoryRead, target: "own by default; include_shared adds view-only shared with owner names", shared: toolSharedOptInRead, support: toolSupportUnchanged},
+	"list_shares":               {kind: accessInventoryRead, target: "own board shares, both directions", shared: toolSharedShares, support: toolSupportUnchanged},
+	"get_board":                 {kind: accessInventoryRead, target: "unchanged, own boards, history window", shared: toolSharedNamedRead, support: toolSupportUnchanged},
+	"list_sensor_changes":       {kind: accessInventoryRead, target: "unchanged, own boards, history window", shared: toolSharedOwnerOnly, support: toolSupportUnchanged},
+	"get_sensor_change":         {kind: accessInventoryRead, target: "unchanged, own boards, history window", shared: toolSharedOwnerOnly, support: toolSupportUnchanged},
+	"get_sensor_wiring_history": {kind: accessInventoryRead, target: "unchanged, own boards, history window", shared: toolSharedOwnerOnly, support: toolSupportUnchanged},
+	"get_enrolment_code_status": {kind: accessInventoryRead, target: "issuer, board only while owned", shared: toolSharedOwnerOnly, support: toolSupportUnchanged},
+	"diagnose_board":            {kind: accessInventoryRead, target: "unchanged, own boards, history window", shared: toolSharedOwnerOnly, support: toolSupportUnchanged},
+	"plan_mux_wiring":           {kind: accessInventoryRead, target: "unchanged, own boards, history window", shared: toolSharedNamedRead, support: toolSupportUnchanged},
+	"list_chip_types":           {kind: accessInventoryShared, target: "unchanged, shared catalog", shared: toolSharedPublic, support: toolSupportUnchanged},
+	"list_board_types":          {kind: accessInventoryLocal, target: "built-in board knowledge, no user data", shared: toolSharedLocal, support: toolSupportUnchanged},
+	"get_board_description":     {kind: accessInventoryLocal, target: "built-in board knowledge, no user data", shared: toolSharedLocal, support: toolSupportUnchanged},
+	"get_wiring":                {kind: accessInventoryLocal, target: "built-in board knowledge, no user data", shared: toolSharedLocal, support: toolSupportUnchanged},
+	"troubleshoot_board":        {kind: accessInventoryLocal, target: "built-in board knowledge, no user data", shared: toolSharedLocal, support: toolSupportUnchanged},
 
-	"push_device_config":    {kind: accessInventoryWrite, target: "board owner, incl. CRED", shared: toolSharedOwnerWrite},
-	"add_sensor_chip":       {kind: accessInventoryWrite, target: "board owner, incl. CRED", shared: toolSharedOwnerWrite},
-	"rewire_chip":           {kind: accessInventoryWrite, target: "board owner, incl. CRED", shared: toolSharedOwnerWrite},
-	"rename_board":          {kind: accessInventoryWrite, target: "board owner, incl. CRED", shared: toolSharedOwnerWrite},
-	"rename_sensor":         {kind: accessInventoryWrite, target: "board owner, incl. CRED", shared: toolSharedOwnerWrite},
-	"retire_sensor":         {kind: accessInventoryWrite, target: "board owner, incl. CRED", shared: toolSharedOwnerWrite},
-	"place_sensor":          {kind: accessInventoryWrite, target: "board owner, into own location only", shared: toolSharedOwnerWrite},
-	"set_board_region":      {kind: accessInventoryWrite, target: "owner only, own location", shared: toolSharedOwnerWrite},
-	"create_location":       {kind: accessInventoryWrite, target: "any user, under own location only", shared: toolSharedCallerOwn},
-	"rename_location":       {kind: accessInventoryWrite, target: "owner only, own location", shared: toolSharedOwnerWrite},
-	"move_location":         {kind: accessInventoryWrite, target: "owner only, own parent", shared: toolSharedOwnerWrite},
-	"create_enrolment_code": {kind: accessInventoryWrite, target: "any user, incl. CRED", shared: toolSharedCallerOwn},
-	"create_repair_code":    {kind: accessInventoryWrite, target: "board owner, incl. CRED", shared: toolSharedOwnerWrite},
+	"push_device_config":    {kind: accessInventoryWrite, target: "board owner, incl. CRED", shared: toolSharedOwnerWrite, support: toolSupportUnchanged},
+	"add_sensor_chip":       {kind: accessInventoryWrite, target: "board owner, incl. CRED", shared: toolSharedOwnerWrite, support: toolSupportUnchanged},
+	"rewire_chip":           {kind: accessInventoryWrite, target: "board owner, incl. CRED", shared: toolSharedOwnerWrite, support: toolSupportUnchanged},
+	"rename_board":          {kind: accessInventoryWrite, target: "board owner, incl. CRED", shared: toolSharedOwnerWrite, support: toolSupportUnchanged},
+	"rename_sensor":         {kind: accessInventoryWrite, target: "board owner, incl. CRED", shared: toolSharedOwnerWrite, support: toolSupportUnchanged},
+	"retire_sensor":         {kind: accessInventoryWrite, target: "board owner, incl. CRED", shared: toolSharedOwnerWrite, support: toolSupportUnchanged},
+	"place_sensor":          {kind: accessInventoryWrite, target: "board owner, into own location only", shared: toolSharedOwnerWrite, support: toolSupportUnchanged},
+	"set_board_region":      {kind: accessInventoryWrite, target: "owner only, own location", shared: toolSharedOwnerWrite, support: toolSupportUnchanged},
+	"create_location":       {kind: accessInventoryWrite, target: "any user, under own location only", shared: toolSharedCallerOwn, support: toolSupportUnchanged},
+	"rename_location":       {kind: accessInventoryWrite, target: "owner only, own location", shared: toolSharedOwnerWrite, support: toolSupportUnchanged},
+	"move_location":         {kind: accessInventoryWrite, target: "owner only, own parent", shared: toolSharedOwnerWrite, support: toolSupportUnchanged},
+	"create_enrolment_code": {kind: accessInventoryWrite, target: "any user, incl. CRED", shared: toolSharedCallerOwn, support: toolSupportUnchanged},
+	"create_repair_code":    {kind: accessInventoryWrite, target: "board owner, incl. CRED", shared: toolSharedOwnerWrite, support: toolSupportUnchanged},
 }
 
 // accessInventoryAliceIDs are the item ids in the owner fixtures; alice owns them all.
@@ -279,7 +291,18 @@ func TestAccessInventory_EveryToolHasOneRule(t *testing.T) {
 			toolSharedOwnerOnly: true, toolSharedOwnerWrite: true, toolSharedCallerOwn: true,
 			toolSharedPublic: true, toolSharedLocal: true,
 		}, rule.shared, "tool %s has no declared shared-content rule", tool.Name)
+		assert.Contains(t, map[toolSupportRule]bool{
+			toolSupportUnchanged: true,
+		}, rule.support, "tool %s has no declared support-access rule", tool.Name)
 		assert.NotContains(t, tool.Name, "release", "no agent tool may release a board")
+		assert.NotContains(t, strings.ToLower(tool.Name), "support", "no agent tool may offer support access")
+		desc := strings.ToLower(tool.Description)
+		assert.NotContains(t, desc, "start support", "no agent tool may offer support access")
+		assert.NotContains(t, desc, "end support", "no agent tool may offer support access")
+		assert.NotContains(t, desc, "support_access", "no agent tool may offer support access")
+		if strings.Contains(desc, "support access") && !strings.Contains(tool.Description, supportAccessScopeNote) {
+			t.Errorf("tool %s description offers support access: %q", tool.Name, tool.Description)
+		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(toolAccessRules)) {
 		if !registered[name] {
@@ -370,4 +393,16 @@ func TestAccessInventory_DiscoveryDocumentIsPublic(t *testing.T) {
 	for _, word := range []string{"board", "sensor", "reading", "location", "owner"} {
 		assert.NotContains(t, lower, word)
 	}
+}
+
+// Server instructions tell an agent that support access is web UI only.
+func TestAccessInventory_ServerInstructionsSaySupportAccessIsWebUIOnly(t *testing.T) {
+	handler, err := NewMCPHandler(Config{}, &fakeLeafLabClient{},
+		&fakeTokenVerifier{caller: CallerIdentity{Identity: "owner-sub", Origin: apitoken.OriginSignIn, HasChangeAccess: true}})
+	require.NoError(t, err)
+	session := connectWriteGate(t, handler, "ll_opaque")
+	res := session.InitializeResult()
+	require.NotNil(t, res)
+	assert.Contains(t, res.Instructions, "Support access is available in the web UI only")
+	assert.Contains(t, ServerInstructions, "Support access is available in the web UI only")
 }

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -142,6 +144,149 @@ var webAccessRules = map[string]webAccessRule{
 	"/.well-known/oauth-authorization-server":  {"unchanged", "public discovery document => unchanged", webSharedPublic},
 }
 
+// webSupportRule declares what support access does on one web UI route.
+type webSupportRule string
+
+const (
+	// webSupportUnchanged: support access changes nothing on the route; only
+	// the /support/{access_id} view routes use a support access.
+	webSupportUnchanged webSupportRule = "support access changes nothing: an active, ended, other-user or no support access all answer identically; admin actions exist before support access and are unaffected"
+	// webSupportView: the route is the admin's view-only support view of the
+	// target's current content; only an active access for this admin and this
+	// access id serves it, otherwise it answers not found.
+	webSupportView webSupportRule = "served only by the /support/{access_id} support view: an active access serves the target's current content view-only and recorded; ended, expired, other-user, mismatched-id or no access answers not-found"
+)
+
+// webSupportRules declares what support access does on every web UI route.
+// A route with no entry fails TestAccessInventory_EveryRouteDeclared, so a new
+// route cannot be added without a declared support-access rule.
+var webSupportRules = map[string]webSupportRule{
+	"/health":                                                   webSupportUnchanged,
+	"GET /api/v1/export":                                        webSupportUnchanged,
+	"/auth/login":                                               webSupportUnchanged,
+	"/auth/callback":                                            webSupportUnchanged,
+	"/auth/logout":                                              webSupportUnchanged,
+	"/":                                                         webSupportUnchanged,
+	"/boards":                                                   webSupportUnchanged,
+	"/boards/{board_id}":                                        webSupportUnchanged,
+	"GET /sharing":                                              webSupportUnchanged,
+	"POST /boards/{board_id}/share":                             webSupportUnchanged,
+	"POST /shares/{share_id}/withdraw":                          webSupportUnchanged,
+	"POST /shares/{share_id}/remove":                            webSupportUnchanged,
+	"GET /boards/{board_id}/events":                             webSupportUnchanged,
+	"GET /boards/{board_id}/dashboard":                          webSupportUnchanged,
+	"GET /boards/{board_id}/timeline":                           webSupportUnchanged,
+	"POST /enrolment-codes":                                     webSupportUnchanged,
+	"POST /boards/{board_id}/repair-code":                       webSupportUnchanged,
+	"POST /boards/{board_id}/rename":                            webSupportUnchanged,
+	"POST /boards/{board_id}/release":                           webSupportUnchanged,
+	"POST /boards/{board_id}/firmware/approve":                  webSupportUnchanged,
+	"POST /boards/{board_id}/region":                            webSupportUnchanged,
+	"POST /boards/{board_id}/chips":                             webSupportUnchanged,
+	"POST /sensors/{sensor_id}/rewire":                          webSupportUnchanged,
+	"POST /sensors/{sensor_id}/rename":                          webSupportUnchanged,
+	"POST /sensors/{sensor_id}/retire":                          webSupportUnchanged,
+	"POST /sensors/{sensor_id}/place":                           webSupportUnchanged,
+	"/sensors/{sensor_id}/history":                              webSupportUnchanged,
+	"/sensors/{sensor_id}/history/data":                         webSupportUnchanged,
+	"/admin/boards":                                             webSupportUnchanged,
+	"POST /admin/boards/{board_id}/reassign":                    webSupportUnchanged,
+	"POST /admin/boards/{board_id}/clear":                       webSupportUnchanged,
+	"GET /admin/support":                                        webSupportUnchanged,
+	"POST /admin/support":                                       webSupportUnchanged,
+	"POST /admin/support/{id}/end":                              webSupportUnchanged,
+	"GET /support/{access_id}":                                  webSupportView,
+	"GET /support/{access_id}/boards":                           webSupportView,
+	"GET /support/{access_id}/boards/{board_id}":                webSupportView,
+	"GET /support/{access_id}/boards/{board_id}/events":         webSupportView,
+	"GET /support/{access_id}/boards/{board_id}/dashboard":      webSupportView,
+	"GET /support/{access_id}/boards/{board_id}/timeline":       webSupportView,
+	"GET /support/{access_id}/sensors/{sensor_id}/history":      webSupportView,
+	"GET /support/{access_id}/sensors/{sensor_id}/history/data": webSupportView,
+	"GET /support/{access_id}/regions":                          webSupportView,
+	"GET /support/{access_id}/regions/{region_id}":              webSupportView,
+	"GET /support/{access_id}/regions/{region_id}/dashboard":    webSupportView,
+	"GET /support/{access_id}/dashboards/types":                 webSupportView,
+	"GET /support/{access_id}/dashboards/types/{sensor_type}":   webSupportView,
+	"/tokens":                  webSupportUnchanged,
+	"POST /tokens":             webSupportUnchanged,
+	"POST /tokens/{id}/revoke": webSupportUnchanged,
+	"POST /tokens/{id}/change-access/withdraw": webSupportUnchanged,
+	"GET /agents":                              webSupportUnchanged,
+	"POST /agents/{id}/revoke":                 webSupportUnchanged,
+	"POST /agents/{id}/change-access/grant":    webSupportUnchanged,
+	"POST /agents/{id}/change-access/withdraw": webSupportUnchanged,
+	"GET /notebooks":                           webSupportUnchanged,
+	"POST /notebooks":                          webSupportUnchanged,
+	"POST /notebooks/{id}/revoke":              webSupportUnchanged,
+	"GET /agents/consent/callback":             webSupportUnchanged,
+	"GET /support-trail":                       webSupportUnchanged,
+	"/settings":                                webSupportUnchanged,
+	"POST /settings/time-zone":                 webSupportUnchanged,
+	"POST /settings/setup-agent-changes":       webSupportUnchanged,
+	"/regions":                                 webSupportUnchanged,
+	"/regions/{region_id}":                     webSupportUnchanged,
+	"GET /regions/{region_id}/dashboard":       webSupportUnchanged,
+	"POST /regions/create":                     webSupportUnchanged,
+	"POST /regions/{region_id}/rename":         webSupportUnchanged,
+	"POST /regions/{region_id}/reparent":       webSupportUnchanged,
+	"GET /dashboards/types":                    webSupportUnchanged,
+	"GET /dashboards/types/{sensor_type}":      webSupportUnchanged,
+	"GET /flash":                               webSupportUnchanged,
+	"GET /flash/assets/{name}":                 webSupportUnchanged,
+	"GET /models/assets/{version}/{name}":      webSupportUnchanged,
+	"GET /models":                              webSupportUnchanged,
+	"GET /models/{id}":                         webSupportUnchanged,
+	"GET /models/licences":                     webSupportUnchanged,
+	"GET /flash/release":                       webSupportUnchanged,
+	"GET /flash/part":                          webSupportUnchanged,
+	"GET /flash/board":                         webSupportUnchanged,
+	"GET /flash/checkin":                       webSupportUnchanged,
+	"POST /flash/enrolment-code":               webSupportUnchanged,
+	"GET /help/setup":                          webSupportUnchanged,
+	"POST /help/setup/messages":                webSupportUnchanged,
+	"GET /help/setup/turn":                     webSupportUnchanged,
+	"GET /help/setup/changes/{id}":             webSupportUnchanged,
+	"POST /help/setup/changes/{id}/approve":    webSupportUnchanged,
+	"POST /help/setup/changes/{id}/decline":    webSupportUnchanged,
+	"/authorize":                               webSupportUnchanged,
+	"/token":                                   webSupportUnchanged,
+	"/register":                                webSupportUnchanged,
+	"GET /authorize":                           webSupportUnchanged,
+	"POST /authorize":                          webSupportUnchanged,
+	"POST /token":                              webSupportUnchanged,
+	"POST /register":                           webSupportUnchanged,
+	"/.well-known/oauth-protected-resource":    webSupportUnchanged,
+	"/.well-known/oauth-authorization-server":  webSupportUnchanged,
+}
+
+// assertCommonSupportMetadataSources checks that only the support-view handlers
+// attach support-access metadata or gate a route on it.
+func assertCommonSupportMetadataSources(t *testing.T) {
+	t.Helper()
+	files, err := filepath.Glob("*.go")
+	require.NoError(t, err)
+	require.NotEmpty(t, files, "ui Go sources not found in runfiles")
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		b, err := os.ReadFile(f)
+		require.NoError(t, err)
+		src := string(b)
+		if f != "handlers_support_view.go" {
+			for _, marker := range []string{supportAccessMetadataKey, "withSupportAccessMetadata("} {
+				if strings.Contains(src, marker) {
+					t.Errorf("%s uses %s outside the support-view handlers", f, marker)
+				}
+			}
+		}
+		if f != "handlers_support_view.go" && f != "handlers_live.go" && strings.Contains(src, "supportViewRequest(") {
+			t.Errorf("%s gates a route with supportViewRequest outside the support-view handlers", f)
+		}
+	}
+}
+
 // routePatternRecorder is a routeRegistrar that records each pattern.
 type routePatternRecorder struct {
 	patterns []string
@@ -244,15 +389,35 @@ func TestAccessInventory_EveryRouteDeclared(t *testing.T) {
 			t.Errorf("route %q has unknown shared-content rule %q", p, rule.Shared)
 		}
 	}
+	supportRules := map[webSupportRule]bool{
+		webSupportUnchanged: true, webSupportView: true,
+	}
+	for p := range registered {
+		if _, ok := webSupportRules[p]; !ok {
+			t.Errorf("route %q has no declared support-access rule in webSupportRules", p)
+		}
+	}
+	for p, sr := range webSupportRules {
+		if !registered[p] {
+			t.Errorf("support-access rule %q matches no registered route", p)
+		}
+		if !supportRules[sr] {
+			t.Errorf("route %q has unknown support-access rule %q", p, sr)
+		}
+		if (sr == webSupportView) != strings.HasPrefix(p, "GET /support/{access_id}") {
+			t.Errorf("route %q support rule %q disagrees with whether it is a support-view route", p, sr)
+		}
+	}
 }
 
 // exportAccessRule declares who one export path serves and how it treats
-// shared content. Every export path/format pair must name one.
+// shared content and support access. Every export path/format pair must name one.
 type exportAccessRule struct {
 	Path       string
 	Format     string
 	Credential string
 	Shared     webSharedRule
+	Support    webSupportRule
 }
 
 // exportAccessRules is the export access registry. A new export format or
@@ -262,11 +427,13 @@ var exportAccessRules = map[string]exportAccessRule{
 		Path: "GET /api/v1/export", Format: "csv",
 		Credential: "named, tokens-page or self-serve credential; agent sign_in refused",
 		Shared:     webSharedExportOptIn,
+		Support:    webSupportUnchanged,
 	},
 	"GET /api/v1/export?format=parquet": {
 		Path: "GET /api/v1/export", Format: "parquet",
 		Credential: "named, tokens-page or self-serve credential; agent sign_in refused",
 		Shared:     webSharedExportOptIn,
+		Support:    webSupportUnchanged,
 	},
 }
 
@@ -291,6 +458,11 @@ func TestAccessInventory_EveryExportPathDeclared(t *testing.T) {
 			t.Errorf("export path %q has no declared shared-content rule", name)
 		} else if er.Shared != rule.Shared {
 			t.Errorf("export path %q shared rule %q disagrees with route rule %q", name, er.Shared, rule.Shared)
+		}
+		if er.Support == "" {
+			t.Errorf("export path %q has no declared support-access rule", name)
+		} else if er.Support != webSupportRules[er.Path] {
+			t.Errorf("export path %q support rule %q disagrees with route rule %q", name, er.Support, webSupportRules[er.Path])
 		}
 	}
 	for _, format := range []string{"csv", "parquet"} {
