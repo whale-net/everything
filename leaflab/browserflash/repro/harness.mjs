@@ -7,7 +7,8 @@
 //                      connects; the late response must issue no board call.
 //   reenrol-swap       re-enrol on board A, board A unplugged, board B plugged for
 //                      Try again; the late response must not erase or write B.
-//   normal             no stall: a plain flash must write, verify and restart.
+//   normal             no stall: a plain flash must write, verify and restart, with the
+//                      withheld notice hidden under the shown password and no Try again.
 //   stall-then-flash   stall, Try again, then flash; only the first enrolment
 //                      response is late, and the late one must issue no board call.
 //   release-502        release lookup returns 502 on connect; a failed outcome names
@@ -221,6 +222,8 @@ async function connectChrome(port, userDir) {
 // ---- page helpers ----------------------------------------------------------------
 const id = (s) => JSON.stringify(s);
 const shown = (s) => `(()=>{const e=document.getElementById(${id(s)}); return !!e && !e.hidden;})()`;
+// visible uses layout, not the hidden attribute, so a .btn that overrides hidden still counts as shown.
+const visible = (s) => `(()=>{const e=document.getElementById(${id(s)}); return !!e && e.offsetParent !== null;})()`;
 const enabled = (s) => `(()=>{const e=document.getElementById(${id(s)}); return !!e && !e.disabled;})()`;
 const badge = `((document.getElementById('browser-flash-badge')||{}).textContent||'')`;
 
@@ -291,7 +294,7 @@ async function connectBoard() {
 
 // waitForStall returns once the page shows the stalled outcome with Try again enabled.
 async function waitForStall() {
-  await waitFor(`${shown("browser-flash-outcome-retry")} && !document.getElementById('browser-flash-outcome-retry').disabled`, LATE_MS, "the stalled outcome");
+  await waitFor(`${visible("browser-flash-outcome-retry")} && !document.getElementById('browser-flash-outcome-retry').disabled`, LATE_MS, "the stalled outcome");
   await waitFor(`window.__fake.log.some(e=>e.op==='ABANDON')`, 5000, "the abandon marker");
 }
 
@@ -419,6 +422,9 @@ async function runNormal() {
   await enterFormAndWrite("new-board");
   await waitFor(`${badge} === 'Written and verified'`, 90000, "the Written and verified badge");
   await sleep(1000);
+  await waitFor(visible("browser-flash-sticker-password"), 10000, "the new sticker password panel");
+  check("a shown sticker password hides the withheld notice", !(await cdp.eval(visible("browser-flash-sticker-withheld"))));
+  check("a succeeded flash shows no Try again", !(await cdp.eval(visible("browser-flash-outcome-retry"))));
   const log = await fullLog();
   const writes = log.filter((e) => e.op === "writeFlash" && e.board === "A").length;
   const reads = log.filter((e) => e.op === "readFlash" && e.board === "A").length;
@@ -460,7 +466,7 @@ async function runStallThenFlash() {
 // named, retryable failed outcome with no board write. Clearing the fault and
 // pressing Try again must then reach a working state.
 async function run502(kind) {
-  const retryEnabled = `${shown("browser-flash-outcome-retry")} && !document.getElementById('browser-flash-outcome-retry').disabled`;
+  const retryEnabled = `${visible("browser-flash-outcome-retry")} && !document.getElementById('browser-flash-outcome-retry').disabled`;
   const headline = `(document.getElementById('browser-flash-outcome-headline')||{}).textContent||''`;
   const reason = `(document.getElementById('browser-flash-outcome-reason')||{}).textContent||''`;
   const stepWant = kind === "enrol" ? /enrolment code/i : /downloading the firmware/i;
@@ -507,7 +513,7 @@ async function run502(kind) {
 // must show the port remedies and a failed outcome with an enabled Try again and
 // write nothing; Try again with the fault cleared must reach the mode panel.
 async function runConnectError(errName, errMessage) {
-  const retryEnabled = `${shown("browser-flash-outcome-retry")} && !document.getElementById('browser-flash-outcome-retry').disabled`;
+  const retryEnabled = `${visible("browser-flash-outcome-retry")} && !document.getElementById('browser-flash-outcome-retry').disabled`;
   const headline = `(document.getElementById('browser-flash-outcome-headline')||{}).textContent||''`;
   const detail = `(document.getElementById('browser-flash-port-error-detail')||{}).textContent||''`;
   await cdp.eval(`window.__fake.connectError = ${JSON.stringify({ name: errName, message: errMessage })}`);
