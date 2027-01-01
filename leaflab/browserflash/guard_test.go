@@ -430,8 +430,11 @@ func TestFlashFailureAtEachSegmentThenRetrySucceeds(t *testing.T) {
 			if !first.BoardMayNotRun {
 				t.Fatalf("failed flash did not warn the board may not run: %+v", first)
 			}
-			if first.Message != FailureMessage {
-				t.Fatalf("failure message = %q, want %q", first.Message, FailureMessage)
+			if first.FailedStep != StepWrite {
+				t.Fatalf("failed write named step %q, want %q", first.FailedStep, StepWrite)
+			}
+			if first.Message != WriteFailureReason(StepWrite) {
+				t.Fatalf("failure message = %q, want %q", first.Message, WriteFailureReason(StepWrite))
 			}
 			if first.FailedSegment == "" {
 				t.Fatalf("failed flash did not name the failed segment: %+v", first)
@@ -500,6 +503,61 @@ func TestStickerPasswordKeptAcrossFailureAndRetry(t *testing.T) {
 	}
 	if retry.StickerPassword != first.StickerPassword {
 		t.Fatalf("retry sticker password %q != first %q", retry.StickerPassword, first.StickerPassword)
+	}
+}
+
+// TestWriteFailureNamesStepAndReason checks each write-plan failure names its step and a plain reason.
+func TestWriteFailureNamesStepAndReason(t *testing.T) {
+	nvs := boardWithIdentity(t)
+	blankIdentity := bytes.Repeat([]byte{0xFF}, IdentityPartitionSize)
+	ctx := context.Background()
+	routineGuard := WriteGuard{Allowed: true, Existing: true, DefaultMode: ModeRoutine, DisplayName: "Board"}
+	newBoardGuard := WriteGuard{Allowed: true, Existing: false, DefaultMode: ModeNewBoard, DisplayName: "Fresh board"}
+	reenrolGuard := WriteGuard{Allowed: true, Existing: true, DefaultMode: ModeRoutine, DisplayName: "Board"}
+
+	cases := []struct {
+		name     string
+		mode     Mode
+		guard    WriteGuard
+		inject   func(f *guardTestFlasher)
+		wantStep FlowStep
+	}{
+		{"erase fails", ModeReenrol, reenrolGuard, func(f *guardTestFlasher) { f.eraseShouldNot = true }, StepErase},
+		{"write fails", ModeNewBoard, newBoardGuard, func(f *guardTestFlasher) { f.failWriteAt = 1 }, StepWrite},
+		{"read-back differs", ModeRoutine, routineGuard, func(f *guardTestFlasher) { f.corruptRead = true }, StepVerify},
+		{"read-back errors", ModeRoutine, routineGuard, func(f *guardTestFlasher) { f.readErr = true }, StepVerify},
+		{"final verify fails", ModeRoutine, routineGuard, func(f *guardTestFlasher) { f.failVerify = true }, StepVerify},
+	}
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			f := guardTestFlasherFor(t, nvs, blankIdentity)
+			tc.inject(f)
+			res, err := RunGuardedFlash(ctx, f, tc.guard, testFlashSet(), PlanOptions{NVS: nvs}, tc.mode, true)
+			if err != nil {
+				t.Fatalf("RunGuardedFlash: %v", err)
+			}
+			if res.Verified || !res.BoardMayNotRun {
+				t.Fatalf("failed write result = %+v, want unverified and board may not run", res)
+			}
+			if res.FailedStep != tc.wantStep {
+				t.Fatalf("FailedStep = %q, want %q", res.FailedStep, tc.wantStep)
+			}
+			if res.Message != WriteFailureReason(tc.wantStep) {
+				t.Fatalf("Message = %q, want %q", res.Message, WriteFailureReason(tc.wantStep))
+			}
+			if res.Detail == "" {
+				t.Fatal("failed write kept no technical detail for the console")
+			}
+			for _, leak := range []string{"browserflash:", "injected", "0x"} {
+				if strings.Contains(res.Message, leak) {
+					t.Fatalf("page message %q leaks technical text %q", res.Message, leak)
+				}
+			}
+			if tc.wantStep == StepErase && (len(f.writes) != 0 || f.erases != 1) {
+				t.Fatalf("erase failure wrote %d segments after %d erases; want no writes", len(f.writes), f.erases)
+			}
+		})
 	}
 }
 

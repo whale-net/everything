@@ -836,7 +836,7 @@ function renderWriteResult(state) {
     if (state.detail) {
       console.error("LeafLab flash: write failed. Technical detail:", state.detail);
     }
-    const outcome = callOutcome("failed", "write", reason);
+    const outcome = callOutcome("failed", state.step || "write", reason);
     setText(
       "browser-flash-write-failure-message",
       [`${outcome.headline}.`, outcome.reason, outcome.safety, WRITE_FAILURE_NEXT].filter(Boolean).join(" "),
