@@ -80,6 +80,7 @@ go_test(
         "retire_gate_test.go",
         "server_test.go",
         "setup_change_tools_test.go",
+        "shared_content_test.go",
         "stateless_test.go",
         "tool_rpc_test.go",
         "tools_test.go",
