@@ -25,14 +25,31 @@ type DashboardSummary struct {
 // date of created_at regardless of the DB session's TimeZone. Every current
 // agent appears, with zeros when idle.
 func (s *Store) GetDashboardSummary(ctx context.Context, utcDate string) (*DashboardSummary, error) {
+	return s.getDashboardSummary(ctx, utcDate, nil)
+}
+
+// GetDashboardSummaryFor is GetDashboardSummary with private sessions the
+// viewer cannot read omitted from both counts and total cost.
+func (s *Store) GetDashboardSummaryFor(ctx context.Context, utcDate string, vis SessionVisibility) (*DashboardSummary, error) {
+	return s.getDashboardSummary(ctx, utcDate, &vis)
+}
+
+func (s *Store) getDashboardSummary(ctx context.Context, utcDate string, vis *SessionVisibility) (*DashboardSummary, error) {
 	out := &DashboardSummary{UTCDate: utcDate}
+
+	args := []any{utcDate}
+	visFilter := ""
+	if vis != nil {
+		visFilter = " AND " + sessionVisibilityPredicate("s", &args, *vis)
+	}
 
 	rows, err := s.pool.Query(ctx, `
 		WITH turns AS (
 			SELECT d.agent_id, COUNT(*) AS n
 			FROM turn_usage tu
+			JOIN sessions s ON s.session_id = tu.session_id
 			JOIN agent_definition d ON d.id = tu.agent_definition_id
-			WHERE (tu.created_at AT TIME ZONE 'UTC')::date = $1::text::date
+			WHERE (tu.created_at AT TIME ZONE 'UTC')::date = $1::text::date`+visFilter+`
 			GROUP BY d.agent_id
 		), first_assignment AS (
 			SELECT DISTINCT ON (session_id) session_id, agent_definition_id
@@ -43,7 +60,7 @@ func (s *Store) GetDashboardSummary(ctx context.Context, utcDate string) (*Dashb
 			FROM sessions s
 			JOIN first_assignment fa ON fa.session_id = s.session_id
 			JOIN agent_definition d ON d.id = fa.agent_definition_id
-			WHERE (s.created_at AT TIME ZONE 'UTC')::date = $1::text::date
+			WHERE (s.created_at AT TIME ZONE 'UTC')::date = $1::text::date`+visFilter+`
 			GROUP BY d.agent_id
 		)
 		SELECT cur.agent_id, COALESCE(sess.n, 0), COALESCE(turns.n, 0)
@@ -52,7 +69,7 @@ func (s *Store) GetDashboardSummary(ctx context.Context, utcDate string) (*Dashb
 		LEFT JOIN turns ON turns.agent_id = cur.agent_id
 		WHERE cur.valid_to IS NULL
 		ORDER BY cur.agent_id
-	`, utcDate)
+	`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("dashboard agent traffic: %w", err)
 	}
@@ -68,11 +85,17 @@ func (s *Store) GetDashboardSummary(ctx context.Context, utcDate string) (*Dashb
 		return nil, fmt.Errorf("dashboard agent traffic: %w", err)
 	}
 
+	costArgs := []any{utcDate}
+	costJoin := ""
+	costVisFilter := ""
+	if vis != nil {
+		costJoin = " JOIN sessions s ON s.session_id = tu.session_id"
+		costVisFilter = " AND " + sessionVisibilityPredicate("s", &costArgs, *vis)
+	}
 	if err := s.pool.QueryRow(ctx, `
-		SELECT COALESCE(SUM(cost_usd), 0)::float8, COALESCE(bool_or(cost_estimated), false)
-		FROM turn_usage
-		WHERE (created_at AT TIME ZONE 'UTC')::date = $1::text::date
-	`, utcDate).Scan(&out.TotalCostUSDToday, &out.CostIncludesEstimate); err != nil {
+		SELECT COALESCE(SUM(tu.cost_usd), 0)::float8, COALESCE(bool_or(tu.cost_estimated), false)
+		FROM turn_usage tu`+costJoin+`
+		WHERE (tu.created_at AT TIME ZONE 'UTC')::date = $1::text::date`+costVisFilter, costArgs...).Scan(&out.TotalCostUSDToday, &out.CostIncludesEstimate); err != nil {
 		return nil, fmt.Errorf("dashboard total cost: %w", err)
 	}
 	return out, nil

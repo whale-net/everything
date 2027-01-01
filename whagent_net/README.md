@@ -270,6 +270,15 @@ searches (1 to 5, default 1). Neither needs a `tool_set`, so they combine with
 `tools: none`. Like every key here, they only take effect when a new
 `agent_id` is registered.
 
+`private_sessions` (migration 031) is an optional boolean, off by default.
+When true, sessions started from the definition are readable only by their
+`on_behalf_of` subject or by the subject that started them from an allowlisted
+client (`WHAGENT_ON_BEHALF_OF_ALLOWED_CLIENT_IDS`); everyone else gets
+`NOT_FOUND`, and sessions are omitted from lists, the dashboard and usage
+reports. The flag is copied onto the `sessions` row at start so later
+definition updates cannot widen its visibility. When updating an agent through
+`UpdateAgent`, omitting `private_sessions` keeps the current value.
+
 `system_prompt` (migration 015) is an optional `TEXT` column for a
 system-role instruction, `NULL` by default. When set, `worker/activities.go`'s
 `CallModel` prepends it to the request as a `RoleSystem` message on every

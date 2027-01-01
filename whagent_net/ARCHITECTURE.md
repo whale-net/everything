@@ -883,12 +883,20 @@ why the allowlist gate above is on the *acting* subject's `client_id` and
 never inferred from the asserted value.
 
 **Read vs. control are two different rules, not one ownership check
-(#2237, FR10/FR13).** `SessionService`'s two read RPCs (`GetSession`,
-`ReadTranscript`) apply no ownership check at all — any authenticated
-caller may read any session, whoever started or controls it (FR2/C14:
-on-call viewers are the point). The two write RPCs that act on a running
-session (`SendTurn`, `StopSession`) are gated by `canControl`, which grants
-control through either of two independent rules:
+(#2237, FR10/FR13).** By default `SessionService`'s read RPCs (`GetSession`,
+`ReadTranscript`, `StreamEvents`, `GetContext`, `GetSessionUsage`) apply no
+ownership check at all — any authenticated caller may read any session,
+whoever started or controls it (FR2/C14: on-call viewers are the point). An
+agent definition can opt a session into private reads with `private_sessions`
+(migration 031): the value is snapshotted on the `sessions` row at start, so
+later definition updates cannot change an existing session's visibility, and a
+derived session inherits the restriction. A private session is readable only
+by its `on_behalf_of` subject, or by the subject that started it while calling
+from a client on `WHAGENT_ON_BEHALF_OF_ALLOWED_CLIENT_IDS`; everyone else,
+including admins, gets `NOT_FOUND`, and `ListSessions`, dashboard and usage
+reports omit it. The two write RPCs that act on a running session (`SendTurn`,
+`StopSession`) are gated by `canControl`, which grants control through either
+of two independent rules:
 
 - **(a) the on-behalf-of subject.** The caller may control a session when it
   *is* (or is acting for) the session's `on_behalf_of` `(iss, sub)` pair

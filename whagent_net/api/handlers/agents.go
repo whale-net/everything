@@ -395,7 +395,16 @@ func (s *SessionServer) RetireAgent(ctx context.Context, req *pb.RetireAgentRequ
 // Any authenticated caller may call it.
 func (s *SessionServer) GetDashboardSummary(ctx context.Context, _ *pb.GetDashboardSummaryRequest) (*pb.GetDashboardSummaryResponse, error) {
 	today := time.Now().UTC().Format("2006-01-02")
-	sum, err := s.store.GetDashboardSummary(ctx, today)
+	vis := s.requestVisibility(ctx)
+	var sum *session.DashboardSummary
+	var err error
+	if filtered, ok := s.store.(interface {
+		GetDashboardSummaryFor(context.Context, string, session.SessionVisibility) (*session.DashboardSummary, error)
+	}); ok {
+		sum, err = filtered.GetDashboardSummaryFor(ctx, today, vis)
+	} else {
+		sum, err = s.store.GetDashboardSummary(ctx, today)
+	}
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "dashboard summary: %v", err)
 	}
