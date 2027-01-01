@@ -1,0 +1,84 @@
+<!doctype html>
+<!-- Hand-mirrored shell of pages/browser_flash.templ. It carries every element id
+     that wasm/browser_flash.js reads or writes; keep it in step with the templ. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Flash a board · LeafLab (repro)</title>
+</head>
+<body>
+  <div id="browser-flash-checking">Checking this browser…</div>
+  <div id="browser-flash-unsupported" hidden>This browser cannot flash a board.</div>
+  <section id="browser-flash-connect-panel" hidden>
+    <button id="browser-flash-connect" type="button"><span id="browser-flash-connect-label">Connect board</span></button>
+  </section>
+  <div id="browser-flash-port-error" hidden><p id="browser-flash-port-error-detail"></p></div>
+  <div id="browser-flash-error" hidden>
+    <div id="browser-flash-error-alert"><p id="browser-flash-error-message"></p></div>
+  </div>
+  <div id="browser-flash-activity" hidden>
+    <span id="browser-flash-activity-spinner" hidden>spin</span>
+    <span id="browser-flash-activity-step"></span>
+    <div id="browser-flash-progress-wrap"><progress id="browser-flash-progress" max="100"></progress></div>
+    <span id="browser-flash-activity-percent"></span>
+    <span id="browser-flash-activity-warning" hidden>Do not close, unplug or sleep.</span>
+  </div>
+  <div id="browser-flash-device"></div>
+  <div id="browser-flash-release" hidden>
+    <div id="browser-flash-release-alert"><span id="browser-flash-badge"></span><span id="browser-flash-build"></span><p id="browser-flash-message"></p></div>
+  </div>
+  <div id="browser-flash-guard-refused" hidden><p id="browser-flash-guard-refusal-message"></p></div>
+  <div id="browser-flash-mode-panel" hidden>
+    <p id="browser-flash-routine-board-name"></p>
+    <input type="radio" name="browser-flash-mode" id="browser-flash-mode-routine" value="routine">
+    <input type="radio" name="browser-flash-mode" id="browser-flash-mode-new-board" value="new-board">
+    <input type="radio" name="browser-flash-mode" id="browser-flash-mode-reenrol" value="reenrol">
+    <div id="browser-flash-routine-confirmation" hidden>
+      <p id="browser-flash-routine-statement"></p>
+      <input type="checkbox" id="browser-flash-routine-confirm">
+    </div>
+    <div id="browser-flash-reenrol-confirmation" hidden>
+      <p id="browser-flash-reenrol-board-name"></p>
+      <p id="browser-flash-reenrol-statement"></p>
+      <input type="checkbox" id="browser-flash-reenrol-confirm">
+    </div>
+    <input id="browser-flash-wifi-ssid" type="text">
+    <input id="browser-flash-wifi-password" type="password">
+    <input id="browser-flash-api-host" type="text"><input type="checkbox" id="browser-flash-clear-api-host">
+    <input id="browser-flash-mqtt-host" type="text"><input type="checkbox" id="browser-flash-clear-mqtt-host">
+    <input id="browser-flash-mqtt-port" type="text"><input type="checkbox" id="browser-flash-clear-mqtt-port">
+    <input id="browser-flash-mqtt-tls" type="text"><input type="checkbox" id="browser-flash-clear-mqtt-tls">
+    <input id="browser-flash-dev-ota" type="text"><input type="checkbox" id="browser-flash-clear-dev-ota">
+    <button id="browser-flash-write" type="button" disabled>Flash the board</button>
+  </div>
+  <div id="browser-flash-write-failure" hidden><p id="browser-flash-write-failure-message"></p></div>
+  <div id="browser-flash-outcome" hidden>
+    <div id="browser-flash-outcome-alert">
+      <p id="browser-flash-outcome-headline"></p>
+      <p id="browser-flash-outcome-reason"></p>
+      <p id="browser-flash-outcome-safety"></p>
+      <p id="browser-flash-outcome-next"></p>
+      <button id="browser-flash-outcome-retry" type="button" hidden>Try again</button>
+    </div>
+  </div>
+  <button id="browser-flash-retry" type="button">Check the board again</button>
+  <div id="browser-flash-return" hidden>
+    <div id="browser-flash-return-alert"><p id="browser-flash-return-message"></p><ul id="browser-flash-return-steps"></ul></div>
+  </div>
+  <div id="browser-flash-sticker-password" hidden>
+    <p id="browser-flash-sticker-password-value"></p>
+    <p id="browser-flash-sticker-board"></p>
+    <button id="browser-flash-sticker-copy" type="button">Copy</button>
+    <button id="browser-flash-sticker-download" type="button">Download</button>
+    <input type="checkbox" id="browser-flash-sticker-recorded">
+    <button id="browser-flash-sticker-done" type="button" disabled>Done</button>
+    <p id="browser-flash-sticker-status"></p>
+  </div>
+  <div id="browser-flash-sticker-withheld" hidden>
+    <p id="browser-flash-sticker-withheld-message"></p>
+    <p id="browser-flash-sticker-withheld-try"></p>
+  </div>
+  <script src="/flash/assets/wasm_exec.js"></script>
+  <script type="module" src="/flash/assets/browser_flash.js"></script>
+</body>
+</html>
