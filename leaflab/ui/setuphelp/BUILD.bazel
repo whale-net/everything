@@ -1,0 +1,22 @@
+load("@rules_go//go:def.bzl", "go_library")
+
+go_library(
+    name = "setuphelp",
+    srcs = [
+        "config.go",
+        "service.go",
+        "whagent_client.go",
+    ],
+    importpath = "github.com/whale-net/everything/leaflab/ui/setuphelp",
+    visibility = [
+        "//leaflab/ui:__pkg__",
+        "//leaflab/ui:__subpackages__",
+    ],
+    deps = [
+        "//libs/go/grpcauth",
+        "//libs/go/grpcclient",
+        "//whagent_net/protos:whagentpb",
+        "@com_github_jackc_pgx_v5//pgxpool",
+        "@org_golang_google_grpc//:grpc",
+    ],
+)
