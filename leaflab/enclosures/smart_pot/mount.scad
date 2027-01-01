@@ -6,9 +6,10 @@
 // All dimensions are millimetres.
 
 /* [Shared pot profile] */
-liner_base_d = 90;
-liner_top_d = 120;
-liner_h = 100;
+// Offered on both smart_pot and sensor_clip; ranges in customizer notation.
+liner_base_d = 90;        // [75:5:95]
+liner_top_d = 120;        // [105:5:145]
+liner_h = 100;            // [80:5:130]
 liner_clearance = 1.5;
 wall = 2.4;
 flutes = 12;

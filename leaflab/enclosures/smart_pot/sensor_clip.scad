@@ -71,5 +71,5 @@ module sensor_clip(angle = clip_angle) {
         }
 }
 
-// Standalone render.
-sensor_clip();
+// Standalone render; scenario files set SMART_CLIP_SCENARIO before including.
+if (is_undef(SMART_CLIP_SCENARIO)) sensor_clip();

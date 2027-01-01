@@ -147,5 +147,5 @@ module smart_pot() {
     }
 }
 
-// Standalone render.
-smart_pot();
+// Standalone render; scenario files set SMART_POT_SCENARIO before including.
+if (is_undef(SMART_POT_SCENARIO)) smart_pot();
