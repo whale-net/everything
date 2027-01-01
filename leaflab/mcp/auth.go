@@ -97,6 +97,9 @@ type AuthOptions struct {
 	// before forwarding to leaflab-api. When nil, the raw bearer token is
 	// forwarded unchanged (for local dev with GRPC_AUTH_MODE=none).
 	Exchanger TokenExchanger
+	// Whagent verifies whagent-net claims before the sign_in path. When nil,
+	// claim-shaped bearers are refused.
+	Whagent *whagentAuth
 }
 
 func writeUnauthorized(w http.ResponseWriter, resourceMetadataURL string) {
@@ -131,6 +134,20 @@ func AuthMiddlewareWithOptions(verifier TokenVerifier, logger *slog.Logger, opts
 				logger.InfoContext(r.Context(), "mcp auth rejected", "reason", apitoken.RedactToken(err.Error()))
 			}
 			writeUnauthorized(w, opts.ResourceMetadataURL)
+			return
+		}
+		if looksLikeWhagentClaim(rawToken) || (opts.Whagent != nil && opts.Whagent.isWhagentClaim(rawToken)) {
+			if opts.Whagent == nil {
+				logClaimSignal(r.Context(), "whagent_auth_not_configured", "")
+				writeUnauthorizedMsg(w, opts.ResourceMetadataURL, "this whagent claim is not accepted here")
+				return
+			}
+			ctx, ok := opts.Whagent.authenticate(r.Context(), rawToken)
+			if !ok {
+				writeUnauthorizedMsg(w, opts.ResourceMetadataURL, "invalid whagent claim")
+				return
+			}
+			next.ServeHTTP(w, r.WithContext(ctx))
 			return
 		}
 		caller, err := verifier.Verify(r.Context(), rawToken)

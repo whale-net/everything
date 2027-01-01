@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -34,6 +35,10 @@ type Config struct {
 	GRPCOIDCClientID   string
 	// UIClientID is the web UI's login client, which grants must never use.
 	UIClientID string
+
+	WhagentJWKSURL  string
+	WhagentIssuer   string
+	WhagentAudience string
 }
 
 // LeafLabMCPClient is the subset of leaflab-api RPCs used by leaflab-mcp.
@@ -96,7 +101,9 @@ func NewMCPHandlerWithOptions(cfg Config, client LeafLabMCPClient, verifier Toke
 	registerConfigTools(srv, client)
 
 	// Trace every tools/call (including unknown/refused tool calls) with
-	// tool name, caller identity, and outcome.
+	// tool name, caller identity, and outcome. The claim tool gate runs inside
+	// it so refused claim calls are traced as well.
+	srv.AddReceivingMiddleware(claimToolGateMiddleware())
 	srv.AddReceivingMiddleware(toolCallObsMiddleware(logger))
 
 	metaCfg := auth.ProtectedResourceMetadataConfig{
@@ -109,10 +116,16 @@ func NewMCPHandlerWithOptions(cfg Config, client LeafLabMCPClient, verifier Toke
 		resourceMetadataURL = auth.ProtectedResourceMetadataURL(metaCfg.Resource)
 	}
 
+	claimAuth, err := newWhagentAuth(context.Background(), whagentAuthConfigFromConfig(cfg), logger)
+	if err != nil {
+		return nil, fmt.Errorf("leaflab-mcp: whagent auth: %w", err)
+	}
+
 	streamable := mcpobs.NewStreamableHandler(srv)
 	authed := AuthMiddlewareWithOptions(verifier, logger, AuthOptions{
 		ResourceMetadataURL: resourceMetadataURL,
 		Exchanger:           exchanger,
+		Whagent:             claimAuth,
 	}, streamable)
 
 	mux := http.NewServeMux()
