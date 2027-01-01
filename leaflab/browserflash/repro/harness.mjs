@@ -10,6 +10,11 @@
 //   normal             no stall: a plain flash must write, verify and restart.
 //   stall-then-flash   stall, Try again, then flash; only the first enrolment
 //                      response is late, and the late one must issue no board call.
+//   release-502        release lookup returns 502 on connect; a failed outcome names
+//                      the download step, no board check runs, Try again recovers.
+//   part-502           part download returns 502 on connect; same ending as release-502.
+//   enrol-502          enrolment code returns 502 on Flash; a failed outcome names the
+//                      enrolment step, nothing is written, Try again then flashes.
 
 import http from "node:http";
 import { spawn } from "node:child_process";
@@ -26,7 +31,7 @@ const WASM_EXEC_PATH = process.env.WASM_EXEC_JS;
 const ADAPTER_PATH = process.env.ADAPTER_JS;
 const CHROME = process.env.CHROME_BIN || "/usr/bin/google-chrome";
 const LATE_MS = Number(process.env.REPRO_LATE_MS || 45000);
-const SCENARIOS = ["stall-retry", "reenrol-swap", "normal", "stall-then-flash"];
+const SCENARIOS = ["stall-retry", "reenrol-swap", "normal", "stall-then-flash", "release-502", "part-502", "enrol-502"];
 
 if (!SCENARIOS.includes(scenario) || !WASM_PATH || !WASM_EXEC_PATH || !ADAPTER_PATH) {
   console.error(`usage: BROWSERFLASH_WASM, WASM_EXEC_JS and ADAPTER_JS must be set; scenario is one of ${SCENARIOS.join(", ")}`);
@@ -72,7 +77,7 @@ const BOARD_CHECKS = {
   unknown: { known: false, ownership: "BROWSER_FLASH_BOARD_OWNERSHIP_UNOWNED", display_name: "", has_current_owner_and_valid_credential: false },
   caller: { known: true, ownership: "BROWSER_FLASH_BOARD_OWNERSHIP_CALLER", display_name: "Harness board", has_current_owner_and_valid_credential: true },
 };
-const cfg = { boardCheck: BOARD_CHECKS.unknown, delayMs: 0, delayOnlyFirst: false, enrolRequests: 0 };
+const cfg = { boardCheck: BOARD_CHECKS.unknown, delayMs: 0, delayOnlyFirst: false, enrolRequests: 0, fail: { release: false, part: false, enrol: false } };
 
 let cdp = null;
 const pageLog = (op) => cdp && cdp.eval(`window.__fake.log.push({op: ${JSON.stringify(op)}, t: performance.now()})`).catch(() => {});
@@ -91,6 +96,11 @@ function sendJSON(res, status, obj) {
   res.end(JSON.stringify(obj));
 }
 
+function badGateway(res) {
+  res.writeHead(502, { "Content-Type": "text/plain; charset=utf-8" });
+  res.end("502 Bad Gateway");
+}
+
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, "http://127.0.0.1");
   const p = url.pathname;
@@ -107,6 +117,7 @@ const server = http.createServer((req, res) => {
     return sendJSON(res, 200, cfg.boardCheck);
   }
   if (req.method === "GET" && p === "/flash/release") {
+    if (cfg.fail.release) return badGateway(res);
     return sendJSON(res, 200, {
       build_number: 42,
       release_id: RELEASE_ID,
@@ -115,6 +126,7 @@ const server = http.createServer((req, res) => {
     });
   }
   if (req.method === "GET" && p === "/flash/part") {
+    if (cfg.fail.part) return badGateway(res);
     const part = RELEASE_PARTS.find((x) => x.name === url.searchParams.get("part_name"));
     if (!part || url.searchParams.get("release_id") !== String(RELEASE_ID)) {
       res.writeHead(404);
@@ -128,6 +140,7 @@ const server = http.createServer((req, res) => {
   }
   if (req.method === "POST" && p === "/flash/enrolment-code") {
     cfg.enrolRequests++;
+    if (cfg.fail.enrol) return badGateway(res);
     const n = cfg.enrolRequests;
     const body = JSON.stringify({ code: "ABC123", expires_at: new Date(Date.now() + 600000).toISOString() });
     const delay = cfg.delayOnlyFirst ? (n === 1 ? cfg.delayMs : 0) : cfg.delayMs;
@@ -203,7 +216,7 @@ async function connectChrome(port, userDir) {
 const id = (s) => JSON.stringify(s);
 const shown = (s) => `(()=>{const e=document.getElementById(${id(s)}); return !!e && !e.hidden;})()`;
 const enabled = (s) => `(()=>{const e=document.getElementById(${id(s)}); return !!e && !e.disabled;})()`;
-const badge = `(document.getElementById('browser-flash-badge')||{}).textContent||''`;
+const badge = `((document.getElementById('browser-flash-badge')||{}).textContent||'')`;
 
 async function waitFor(expr, timeoutMs, label) {
   const end = Date.now() + timeoutMs;
@@ -391,6 +404,53 @@ async function runStallThenFlash() {
   await verifyReleaseOnA();
 }
 
+// run502 breaks one upstream endpoint with a 502 and checks the page ends in a
+// named, retryable failed outcome with no board write. Clearing the fault and
+// pressing Try again must then reach a working state.
+async function run502(kind) {
+  const retryEnabled = `${shown("browser-flash-outcome-retry")} && !document.getElementById('browser-flash-outcome-retry').disabled`;
+  const headline = `(document.getElementById('browser-flash-outcome-headline')||{}).textContent||''`;
+  const reason = `(document.getElementById('browser-flash-outcome-reason')||{}).textContent||''`;
+  const stepWant = kind === "enrol" ? /enrolment code/i : /downloading the firmware/i;
+  cfg.fail[kind] = true;
+  await plug("A", "unknown");
+  if (kind === "enrol") {
+    await connectBoard();
+    await enterFormAndWrite("new-board");
+  } else {
+    await click("browser-flash-connect");
+  }
+  await waitFor(shown("browser-flash-outcome"), 60000, "the failed outcome");
+  await waitFor(retryEnabled, 5000, "the Try again button");
+  const h = await cdp.eval(headline);
+  const r = await cdp.eval(reason);
+  const log = await fullLog();
+  const writes = log.filter((e) => e.op === "writeFlash" && e.board === "A").length;
+  const reads = log.filter((e) => e.op === "readFlash" && e.board === "A").length;
+  check("the failed outcome is shown", /^Failed/.test(h), `headline=${JSON.stringify(h)}`);
+  check("the failed outcome names the step", stepWant.test(h), `headline=${JSON.stringify(h)}`);
+  check("the failed outcome gives a reason", r.trim().length > 0, `reason=${JSON.stringify(r)}`);
+  check("the mode panel stays hidden", !(await cdp.eval(shown("browser-flash-mode-panel"))));
+  check("no board write happened", writes === 0, `writeFlash calls=${writes}`);
+  if (kind !== "enrol") {
+    check("no guard check ran after the failed download; at most the sticker read came before it", reads <= 1, `readFlash calls=${reads}`);
+  }
+
+  cfg.fail[kind] = false;
+  await cdp.eval("window.__fake.log.push({op:'HARNESS retry-pressed'})");
+  await click("browser-flash-outcome-retry");
+  if (kind === "enrol") {
+    await waitFor(shown("browser-flash-mode-panel"), 60000, "the mode panel after Try again");
+    await enterFormAndWrite(null);
+    await waitFor(`${badge} === 'Written and verified'`, 90000, "the Written and verified badge after Try again");
+    const after = await fullLog();
+    check("Try again then Flash writes the board", after.filter((e) => e.op === "writeFlash" && e.board === "A").length >= 4, `adapter calls=${JSON.stringify(ops(after.filter(CALL_OPS)))}`);
+  } else {
+    await waitFor(shown("browser-flash-mode-panel"), 60000, "the mode panel after Try again");
+    check("Try again reaches the mode panel", true);
+  }
+}
+
 // ---- main --------------------------------------------------------------------------
 async function main() {
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
@@ -411,7 +471,15 @@ async function main() {
     await cdp.eval(`(()=>{const api=window.leafLabBrowserFlash; const orig=api.abandon; api.abandon=function(...a){ window.__fake.log.push({op:'ABANDON', t: performance.now()}); return orig.apply(this, a); }; return true;})()`);
     await waitFor(shown("browser-flash-connect-panel"), 30000, "the connect panel");
     console.log(`scenario ${scenario} on port ${port}, Chrome ${devtoolsPort}`);
-    const runners = { "stall-retry": runStallRetry, "reenrol-swap": runReenrolSwap, normal: runNormal, "stall-then-flash": runStallThenFlash };
+    const runners = {
+      "stall-retry": runStallRetry,
+      "reenrol-swap": runReenrolSwap,
+      normal: runNormal,
+      "stall-then-flash": runStallThenFlash,
+      "release-502": () => run502("release"),
+      "part-502": () => run502("part"),
+      "enrol-502": () => run502("enrol"),
+    };
     await runners[scenario]();
     const failed = results.filter((r) => !r.ok);
     console.log(`\n${scenario}: ${results.length - failed.length}/${results.length} checks passed`);
