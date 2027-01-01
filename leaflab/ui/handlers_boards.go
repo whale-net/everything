@@ -97,7 +97,9 @@ func (app *App) handleBoardDetail(w http.ResponseWriter, r *http.Request) {
 			page.ShareSuccess = q.Get("share_success")
 		}
 	}
-	page.SetupHelpControl = app.boardOffersSetupHelpLink(r.Context(), user, page.Detail)
+	if page.Detail.GetAccessLevel() != "view" {
+		page.SetupHelpControl = app.boardOffersSetupHelpLink(r.Context(), user, page.Detail)
+	}
 
 	layoutData := components.LayoutData{Title: "Board Detail", User: user, SetupHelp: app.setupHelpOffered()}
 	if renderErr := RenderTempl(w, r, "Board Detail", pages.BoardDetail(layoutData, page)); renderErr != nil {
@@ -141,12 +143,18 @@ func (app *App) loadBoardPage(w http.ResponseWriter, r *http.Request, boardID in
 	}
 	page.Detail = resp
 	owned := resp.GetOwnedByCaller()
-	switch {
-	case page.Tab == pages.TabEdit:
-	case page.Tab == pages.TabHistory && owned:
-	case page.Tab == pages.TabSensorHistory && owned:
-	default:
+	if resp.GetAccessLevel() == "view" {
+		// Shared recipients only get the overview: edit, history and sensor
+		// changes are owner-only and the API refuses them too.
 		page.Tab = pages.TabOverview
+	} else {
+		switch {
+		case page.Tab == pages.TabEdit:
+		case page.Tab == pages.TabHistory && owned:
+		case page.Tab == pages.TabSensorHistory && owned:
+		default:
+			page.Tab = pages.TabOverview
+		}
 	}
 
 	var wg sync.WaitGroup

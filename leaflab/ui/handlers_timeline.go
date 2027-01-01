@@ -44,6 +44,7 @@ func (app *App) handleSensorTimeline(w http.ResponseWriter, r *http.Request) {
 		Location: loc,
 		TimeZone: tz,
 		Now:      time.Now(),
+		Shared:   resp.GetAccessLevel() == "view",
 	}
 	layoutData := components.LayoutData{Title: "Sensor timeline", User: htmxauth.GetUser(r.Context()), SetupHelp: app.setupHelpOffered()}
 	if renderErr := RenderTempl(w, r, "Sensor timeline", pages.SensorTimeline(layoutData, page)); renderErr != nil {

@@ -46,9 +46,10 @@ func (c *LeafLabClient) Close() error {
 }
 
 // ListBoardsWithState lists every known board with its reporting state
-// (FR4/FR5 of #1502's boards-list screen, handlers_boards.go).
+// (FR4/FR5 of #1502's boards-list screen, handlers_boards.go), including
+// boards shared view-only with the caller.
 func (c *LeafLabClient) ListBoardsWithState(ctx context.Context) (*leaflabapipb.ListBoardsWithStateResponse, error) {
-	resp, err := c.api.ListBoardsWithState(ctx, &leaflabapipb.ListBoardsWithStateRequest{})
+	resp, err := c.api.ListBoardsWithState(ctx, &leaflabapipb.ListBoardsWithStateRequest{IncludeShared: true})
 	if err != nil {
 		return nil, fmt.Errorf("failed to list boards: %w", err)
 	}
@@ -75,6 +76,10 @@ func (c *LeafLabClient) GetBoardDetail(ctx context.Context, boardID int64) (*lea
 // status.FromError(err) still sees the underlying gRPC status (e.g.
 // codes.NotFound, codes.InvalidArgument, codes.Unauthenticated).
 func (c *LeafLabClient) QueryReadings(ctx context.Context, req *leaflabapipb.QueryReadingsRequest) (*leaflabapipb.QueryReadingsResponse, error) {
+	if req == nil {
+		req = &leaflabapipb.QueryReadingsRequest{}
+	}
+	req.IncludeShared = true
 	resp, err := c.api.QueryReadings(ctx, req)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query readings: %w", err)
@@ -399,7 +404,7 @@ func (c *LeafLabClient) DeclineSetupChange(ctx context.Context, proposalID int64
 
 // ListSensorTypes lists distinct sensor type names visible to the calling user.
 func (c *LeafLabClient) ListSensorTypes(ctx context.Context) (*leaflabapipb.ListSensorTypesResponse, error) {
-	resp, err := c.api.ListSensorTypes(ctx, &leaflabapipb.ListSensorTypesRequest{})
+	resp, err := c.api.ListSensorTypes(ctx, &leaflabapipb.ListSensorTypesRequest{IncludeShared: true})
 	if err != nil {
 		return nil, fmt.Errorf("failed to list sensor types: %w", err)
 	}
@@ -412,6 +417,7 @@ func (c *LeafLabClient) ListSensors(ctx context.Context, req *leaflabapipb.ListS
 	if req == nil {
 		req = &leaflabapipb.ListSensorsRequest{}
 	}
+	req.IncludeShared = true
 	resp, err := c.api.ListSensors(ctx, req)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list sensors: %w", err)
