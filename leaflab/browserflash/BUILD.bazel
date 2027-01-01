@@ -13,6 +13,7 @@ go_library(
         "nvs.go",
         "plan.go",
         "provisioning.go",
+        "sticker.go",
     ],
     importpath = "github.com/whale-net/everything/leaflab/browserflash",
     visibility = ["//leaflab:__subpackages__"],

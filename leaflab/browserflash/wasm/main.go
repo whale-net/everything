@@ -657,6 +657,11 @@ func writeFlow(args []js.Value) map[string]any {
 	return out
 }
 
+// stickerFlow is the stored-sticker-password view export. Stub until implementation.
+func stickerFlow(_ []js.Value) map[string]any {
+	return map[string]any{"state": "sticker_stub"}
+}
+
 func errorState(message string) map[string]any {
 	return map[string]any{
 		"state":   "error",
@@ -700,6 +705,7 @@ func main() {
 	api.Set("download", promiseExport(downloadFlow))
 	api.Set("guard", promiseExport(guardFlow))
 	api.Set("write", promiseExport(writeFlow))
+	api.Set("sticker", promiseExport(stickerFlow))
 	js.Global().Set("leafLabBrowserFlash", api)
 	select {}
 }
