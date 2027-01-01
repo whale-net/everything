@@ -6,6 +6,8 @@ load("//tools/firmware/esp32:flash_config.bzl", "ESP32_OTA_4MB_DIO_80M")
 load("@rules_python//python:defs.bzl", "py_test")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
 
+exports_files(["BUILD.bazel"], visibility = ["//leaflab/ui:__pkg__"])
+
 # Single firmware image for any Elegoo ESP32 wiring.
 # Supports direct I2C and any TCA9548A mux topology — no reflash needed to
 # add sensors or change mux channels.  Push a DeviceConfig proto via MQTT.

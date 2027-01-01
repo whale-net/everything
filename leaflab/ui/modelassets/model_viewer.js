@@ -834,6 +834,11 @@ export function mountViewer(element, deps = {}) {
 
 let activeViewer = null;
 
+// mountedViewer returns the viewer booted on the model detail page, if any.
+export function mountedViewer() {
+	return activeViewer;
+}
+
 function bootModelViewer() {
 	if (typeof document === "undefined") {
 		return null;

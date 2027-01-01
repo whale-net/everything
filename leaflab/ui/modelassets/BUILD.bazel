@@ -1,8 +1,23 @@
 load("@rules_go//go:def.bzl", "go_library", "go_test")
 
 exports_files(
-    ["model_viewer.js"],
+    [
+        "model_customize.js",
+        "model_renderer.js",
+        "model_viewer.js",
+    ],
     visibility = ["//leaflab/ui/modelassets/repro:__pkg__"],
+)
+
+exports_files(
+    [
+        "BUILD.bazel",
+        "engine.go",
+        "licences.go",
+        "modelassets.go",
+        "scad_bundle.go",
+    ],
+    visibility = ["//leaflab/ui:__pkg__"],
 )
 
 genrule(
@@ -121,6 +136,7 @@ go_library(
         "engine_libraries.json",
         "licences/daisyui/LICENSE.txt",
         "licences/three/LICENSE.txt",
+        "model_customize.js",
         "model_renderer.js",
         "model_viewer.js",
         "openscad.js",
@@ -200,6 +216,17 @@ go_test(
     embed = [":modelassets"],
     deps = [
         "@com_github_stretchr_testify//require",
+    ],
+)
+
+sh_test(
+    name = "model_customize_node_test",
+    size = "small",
+    srcs = ["model_customize_node_test.sh"],
+    data = [
+        "model_customize.js",
+        "model_customize_test.mjs",
+        "//tools/openscad:node_bin",
     ],
 )
 
