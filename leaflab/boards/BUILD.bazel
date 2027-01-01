@@ -21,4 +21,5 @@ go_test(
     size = "small",
     srcs = ["boards_test.go"],
     embed = [":boards"],
+    deps = ["//firmware/proto:configpb"],
 )

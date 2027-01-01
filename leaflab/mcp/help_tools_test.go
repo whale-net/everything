@@ -354,6 +354,88 @@ func TestHelpTools_AddingDescriptionFileListsItWithoutToolCodeChange(t *testing.
 	assert.Equal(t, []string{"A blue board"}, out.IdentifyingFeatures)
 }
 
+func TestHelpTools_GetWiringServesAliasFactsAndExplicitFallbacks(t *testing.T) {
+	session := newHelpToolsSession(t, nil)
+
+	res, text := helpToolsCall(t, session, "get_wiring", `{"board_type":"elegoo_esp32","part":"SHT31-D"}`)
+	require.False(t, res.IsError, text)
+	out := helpToolsDecode[GetWiringOutput](t, res)
+	require.NotNil(t, out.Wiring, text)
+	assert.Equal(t, "SHT3x", out.Part)
+	assert.NotEmpty(t, out.Wiring.UnplugFirst)
+	assert.Contains(t, strings.ToLower(out.Wiring.UnplugFirst), "unplug")
+	assert.NotEmpty(t, out.Wiring.SupplyVoltage)
+	require.NotEmpty(t, out.Wiring.Pins)
+	pins := map[string]string{}
+	for _, pin := range out.Wiring.Pins {
+		pins[pin.SensorPin] = pin.BoardPin
+	}
+	assert.NotEmpty(t, pins["SDA"])
+	assert.NotEmpty(t, pins["SCL"])
+	assert.NotEmpty(t, out.Wiring.I2CAddress)
+	assert.NotEmpty(t, out.Wiring.AddressSelect)
+	assert.NotEmpty(t, out.Wiring.PullUps)
+	assert.Empty(t, out.WiringAnswer)
+	assert.Empty(t, out.MuxPlanningAnswer)
+
+	ccsRes, ccsText := helpToolsCall(t, session, "get_wiring", `{"board_type":"elegoo_esp32","part":"CCS811"}`)
+	require.False(t, ccsRes.IsError, ccsText)
+	ccs := helpToolsDecode[GetWiringOutput](t, ccsRes)
+	require.NotNil(t, ccs.Wiring)
+	assert.NotEmpty(t, ccs.Wiring.ChipSpecificPins, "CCS811 wiring must carry its WAKE pin")
+
+	// A part with no wiring entry says LeafLab has no wiring and assigns no pins.
+	unknownRes, unknownText := helpToolsCall(t, session, "get_wiring", `{"board_type":"elegoo_esp32","part":"Unknown Sensor"}`)
+	require.False(t, unknownRes.IsError, unknownText)
+	unknown := helpToolsDecode[GetWiringOutput](t, unknownRes)
+	assert.Nil(t, unknown.Wiring)
+	assert.Equal(t, boards.NoWiringAnswer, unknown.WiringAnswer)
+	assert.Contains(t, strings.ToLower(unknownText), "no wiring")
+	assert.NotContains(t, strings.ToLower(unknownText), "gpio", "no-wiring answer must not assign pins")
+
+	// A multiplexer layout request is answered as not yet offered with no layout proposed.
+	muxRes, muxText := helpToolsCall(t, session, "get_wiring", `{"board_type":"elegoo_esp32","part":"TCA9548A layout for SHT31-D and BH1750"}`)
+	require.False(t, muxRes.IsError, muxText)
+	mux := helpToolsDecode[GetWiringOutput](t, muxRes)
+	assert.Nil(t, mux.Wiring)
+	assert.Equal(t, boards.MuxPlanningAnswer, mux.MuxPlanningAnswer)
+	assert.Contains(t, strings.ToLower(muxText), "not yet offered")
+	assert.NotContains(t, strings.ToLower(muxText), "channel", "must not propose channels")
+
+	for _, args := range []string{
+		`{"board_type":"elegoo_esp32","part":""}`,
+		`{"board_type":"elegoo_esp32"}`,
+		`{"part":"SHT31-D"}`,
+		`{"board_type":"","part":"SHT31-D"}`,
+	} {
+		badRes, badText := helpToolsCall(t, session, "get_wiring", args)
+		assert.True(t, badRes.IsError, "get_wiring must reject %s", args)
+		assert.NotContains(t, strings.ToLower(badText), "gpio")
+	}
+
+	unsupportedRes, unsupportedText := helpToolsCall(t, session, "get_wiring", `{"board_type":"some_other_board","part":"SHT31-D"}`)
+	require.True(t, unsupportedRes.IsError)
+	assert.Contains(t, strings.ToLower(unsupportedText), "unsupported board type")
+	assert.NotContains(t, strings.ToLower(unsupportedText), "elegoo")
+	assert.NotContains(t, strings.ToLower(unsupportedText), "gpio")
+}
+
+func TestHelpTools_GetWiringServesSecondDescriptionAddedAsData(t *testing.T) {
+	catalog, err := boards.Load(fstest.MapFS{
+		"elegoo_esp32.yaml": &fstest.MapFile{Data: []byte("type: elegoo_esp32\nname: Elegoo ESP32\n")},
+		"second_board.yaml": &fstest.MapFile{Data: []byte("type: second_board\nname: Second Board\nidentifying_features:\n  - A blue board\nwiring:\n  - part: SHT3x\n    aliases:\n      - SHT31-D\n    unplug_first: Unplug the board first.\n    supply_voltage: 5 V from the board's 5 V pin.\n    pins:\n      - sensor_pin: VCC\n        board_pin: 5V\n    i2c_address: 0x44 on the second board\n    address_select: Join ADDR to GND for 0x44.\n    pull_ups: SDA and SCL need a pull-up resistor.\n")},
+	})
+	require.NoError(t, err)
+	session := newHelpToolsSession(t, catalog)
+
+	res, text := helpToolsCall(t, session, "get_wiring", `{"board_type":"second_board","part":"SHT31-D"}`)
+	require.False(t, res.IsError, text)
+	out := helpToolsDecode[GetWiringOutput](t, res)
+	require.NotNil(t, out.Wiring)
+	assert.Equal(t, "0x44 on the second board", out.Wiring.I2CAddress)
+	assert.NotEqual(t, "D21 (GPIO21)", out.Wiring.Pins[0].BoardPin)
+}
+
 func mustJSON(t *testing.T, v any) string {
 	t.Helper()
 	raw, err := json.Marshal(v)
