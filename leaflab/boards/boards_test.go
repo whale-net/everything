@@ -2,10 +2,13 @@ package boards
 
 import (
 	"errors"
+	"fmt"
 	"regexp"
 	"strings"
 	"testing"
 	"testing/fstest"
+
+	configpb "github.com/whale-net/everything/firmware/proto/config"
 )
 
 // boardKnowledgeReturnedContent gathers every string the package can return to
@@ -41,14 +44,23 @@ func boardKnowledgeReturnedContent(desc Description) []string {
 		add(ts.NextStep)
 	}
 	for _, wiring := range desc.Wiring {
-		for _, v := range wiring {
-			if s, ok := v.(string); ok {
-				add(s)
-			}
+		add(wiring.Part)
+		out = append(out, wiring.Aliases...)
+		add(wiring.UnplugFirst)
+		add(wiring.SupplyVoltage)
+		add(wiring.I2CAddress)
+		add(wiring.AddressSelect)
+		add(wiring.PullUps)
+		for _, pin := range append(wiring.Pins, wiring.ChipSpecificPins...) {
+			add(pin.SensorPin)
+			add(pin.BoardPin)
+			add(pin.Note)
 		}
 	}
 	add(NoWiringAnswer)
 	add(MuxPlanningAnswer)
+	add((&NoWiringError{BoardType: "elegoo_esp32", Part: "unknown"}).Error())
+	add((&IncompleteDescriptionError{BoardType: "elegoo_esp32", MissingPart: "pins"}).Error())
 	add((&UnsupportedBoardTypeError{BoardType: "other"}).Error())
 	add((&SymptomNotFoundError{BoardType: "elegoo_esp32", Symptom: "unknown"}).Error())
 	return out
@@ -303,11 +315,8 @@ func TestHotspotStepsAreGroupedBeforeThePhoneChangesNetwork(t *testing.T) {
 }
 
 func TestWiringWithNoEntriesReturnsExplicitNoWiringAnswer(t *testing.T) {
-	desc := requireElegooBoardDescription(t)
-	if len(desc.Wiring) != 0 {
-		t.Fatalf("M14a elegoo description should have no wiring entries, got %d", len(desc.Wiring))
-	}
-	entries, answer := desc.WiringEntries()
+	withoutWiring := Description{Type: "elegoo_esp32", Name: "Elegoo ESP32"}
+	entries, answer := withoutWiring.WiringEntries()
 	if entries != nil {
 		t.Errorf("expected nil wiring entries, got %v", entries)
 	}
@@ -318,7 +327,7 @@ func TestWiringWithNoEntriesReturnsExplicitNoWiringAnswer(t *testing.T) {
 		t.Errorf("NoWiringAnswer does not say LeafLab has no wiring: %q", NoWiringAnswer)
 	}
 
-	withWiring := Description{Wiring: []map[string]any{{"part": "SHT31-D", "sda": "GPIO21"}}}
+	withWiring := Description{Wiring: []WiringEntry{{Part: "SHT31-D"}}}
 	entries, answer = withWiring.WiringEntries()
 	if len(entries) != 1 || answer != "" {
 		t.Errorf("wiring entries not representable: entries=%v answer=%q", entries, answer)
@@ -363,6 +372,238 @@ func TestReturnedContentNeverAsksForSecretsInConversation(t *testing.T) {
 		if m := asking.FindString(text); m != "" {
 			t.Errorf("returned content asks for a secret in conversation (%q): %q", m, text)
 		}
+	}
+}
+
+func TestWiringLookupMatchesPartNamesAndAliases(t *testing.T) {
+	cases := map[string]string{
+		"SHT3x":        "SHT3x",
+		"SHT31-D":      "SHT3x",
+		"sht31_d":      "SHT3x",
+		" GY-SHT31-D ": "SHT3x",
+		"BH1750":       "BH1750",
+		"GY-302":       "BH1750",
+		"CCS811":       "CCS811",
+		"CJMCU-811":    "CCS811",
+		"TCA9548A":     "TCA9548A",
+		"HW-617":       "TCA9548A",
+	}
+	for part, wantPart := range cases {
+		entry, err := Wiring("elegoo_esp32", part)
+		if err != nil {
+			t.Errorf("Wiring(elegoo_esp32, %q): %v", part, err)
+			continue
+		}
+		if entry.Part != wantPart {
+			t.Errorf("Wiring(elegoo_esp32, %q).Part = %q, want %q", part, entry.Part, wantPart)
+		}
+	}
+}
+
+func TestWiringForUnknownPartReturnsTypedNoWiringErrorAndNoPins(t *testing.T) {
+	entry, err := Wiring("elegoo_esp32", "Unknown Sensor")
+	if err == nil {
+		t.Fatal("want an error for a part with no wiring entry")
+	}
+	if !errors.Is(err, ErrNoWiring) {
+		t.Errorf("errors.Is(err, ErrNoWiring) = false, err = %v", err)
+	}
+	var typed *NoWiringError
+	if !errors.As(err, &typed) {
+		t.Errorf("error is not *NoWiringError: %T", err)
+	} else {
+		if typed.BoardType != "elegoo_esp32" || typed.Part != "Unknown Sensor" {
+			t.Errorf("typed error = %+v", typed)
+		}
+	}
+	if !strings.Contains(err.Error(), "LeafLab has no wiring for this") {
+		t.Errorf("error does not say LeafLab has no wiring: %q", err.Error())
+	}
+	if entry.Part != "" || len(entry.Pins) != 0 || len(entry.ChipSpecificPins) != 0 {
+		t.Errorf("no-wiring error returned pin assignments: %+v", entry)
+	}
+}
+
+func TestEveryWiringEntryHasRequiredFactsAndChipSpecificPins(t *testing.T) {
+	desc := requireElegooBoardDescription(t)
+	if err := Validate(desc); err != nil {
+		t.Fatalf("Validate(elegoo_esp32): %v", err)
+	}
+	for _, entry := range desc.Wiring {
+		if strings.TrimSpace(entry.Part) == "" {
+			t.Errorf("wiring entry with empty part: %+v", entry)
+		}
+		if !strings.Contains(strings.ToLower(entry.UnplugFirst), "unplug") {
+			t.Errorf("wiring %q does not tell the user to unplug first: %q", entry.Part, entry.UnplugFirst)
+		}
+		if strings.TrimSpace(entry.SupplyVoltage) == "" {
+			t.Errorf("wiring %q has no supply voltage", entry.Part)
+		}
+		if len(entry.Pins) == 0 {
+			t.Errorf("wiring %q has no pins", entry.Part)
+		}
+		for _, pin := range entry.Pins {
+			if strings.TrimSpace(pin.SensorPin) == "" || strings.TrimSpace(pin.BoardPin) == "" {
+				t.Errorf("wiring %q has a pin without sensor and board pin: %+v", entry.Part, pin)
+			}
+		}
+		if strings.TrimSpace(entry.I2CAddress) == "" {
+			t.Errorf("wiring %q has no I2C address", entry.Part)
+		}
+		if strings.TrimSpace(entry.AddressSelect) == "" {
+			t.Errorf("wiring %q has no address-select guidance", entry.Part)
+		}
+		if !strings.Contains(strings.ToLower(entry.PullUps), "pull-up") {
+			t.Errorf("wiring %q does not explain pull-ups: %q", entry.Part, entry.PullUps)
+		}
+	}
+
+	ccs, err := Wiring("elegoo_esp32", "CCS811")
+	if err != nil {
+		t.Fatalf("Wiring(CCS811): %v", err)
+	}
+	foundWake := false
+	for _, pin := range ccs.ChipSpecificPins {
+		if strings.Contains(strings.ToUpper(pin.SensorPin), "WAKE") || strings.Contains(strings.ToUpper(pin.SensorPin), "WAK") {
+			foundWake = pin.BoardPin != ""
+		}
+	}
+	if !foundWake {
+		t.Errorf("CCS811 wiring has no WAKE chip-specific pin: %+v", ccs.ChipSpecificPins)
+	}
+}
+
+func TestRequiredWiringPartsDerivesFromChipEnumAndIncludesMux(t *testing.T) {
+	got := map[string]bool{}
+	for _, part := range RequiredWiringParts() {
+		got[part] = true
+	}
+	if !got[MuxPart] {
+		t.Errorf("RequiredWiringParts = %v, missing %s", RequiredWiringParts(), MuxPart)
+	}
+	for _, name := range configpb.ChipType_name {
+		if name == "CHIP_TYPE_UNKNOWN" {
+			continue
+		}
+		part := strings.TrimPrefix(name, "CHIP_TYPE_")
+		if !got[part] {
+			t.Errorf("RequiredWiringParts = %v, missing enum chip %q", RequiredWiringParts(), part)
+		}
+	}
+	if len(RequiredWiringParts()) != len(configpb.ChipType_name)-1+1 {
+		t.Errorf("RequiredWiringParts = %v, expected one part per known chip plus the mux", RequiredWiringParts())
+	}
+}
+
+func TestValidateNamesBoardTypeAndEachMissingPart(t *testing.T) {
+	base := requireElegooBoardDescription(t)
+
+	stripped := []struct {
+		missingPart string
+		mutate      func(*Description)
+	}{
+		{"identifying features", func(d *Description) { d.IdentifyingFeatures = nil }},
+		{"pins", func(d *Description) { d.Pins = nil }},
+		{"button and LED behaviour", func(d *Description) { d.ButtonLED = nil }},
+		{"flashing", func(d *Description) { d.Flashing = nil }},
+		{"provisioning", func(d *Description) { d.Provisioning = nil }},
+		{"troubleshooting", func(d *Description) { d.Troubleshooting = nil }},
+	}
+	for _, tc := range stripped {
+		desc := base
+		tc.mutate(&desc)
+		err := Validate(desc)
+		if err == nil {
+			t.Errorf("Validate accepted a description missing %s", tc.missingPart)
+			continue
+		}
+		if !errors.Is(err, ErrIncompleteDescription) {
+			t.Errorf("missing %s error is not ErrIncompleteDescription: %v", tc.missingPart, err)
+		}
+		var typed *IncompleteDescriptionError
+		if !errors.As(err, &typed) {
+			t.Errorf("missing %s error is not *IncompleteDescriptionError: %T", tc.missingPart, err)
+		} else if typed.BoardType != "elegoo_esp32" || typed.MissingPart != tc.missingPart {
+			t.Errorf("typed error = %+v, want board elegoo_esp32 missing %q", typed, tc.missingPart)
+		}
+		if !strings.Contains(err.Error(), "elegoo_esp32") || !strings.Contains(err.Error(), tc.missingPart) {
+			t.Errorf("error does not name board type and missing part: %q", err.Error())
+		}
+	}
+
+	for _, part := range RequiredWiringParts() {
+		wanted, ok := base.findWiring(part)
+		if !ok {
+			t.Fatalf("elegoo description has no wiring for required part %s", part)
+		}
+		desc := base
+		desc.Wiring = nil
+		for _, entry := range base.Wiring {
+			if normalizePart(entry.Part) == normalizePart(wanted.Part) {
+				continue
+			}
+			desc.Wiring = append(desc.Wiring, entry)
+		}
+		err := Validate(desc)
+		if err == nil {
+			t.Errorf("Validate accepted a description missing wiring for %s", part)
+			continue
+		}
+		wantMissing := "wiring for " + part
+		var typed *IncompleteDescriptionError
+		if !errors.As(err, &typed) {
+			t.Errorf("missing wiring %s error is not *IncompleteDescriptionError: %T", part, err)
+		} else if typed.BoardType != "elegoo_esp32" || typed.MissingPart != wantMissing {
+			t.Errorf("typed error = %+v, want board elegoo_esp32 missing %q", typed, wantMissing)
+		}
+		if !strings.Contains(err.Error(), "elegoo_esp32") || !strings.Contains(err.Error(), part) {
+			t.Errorf("error does not name board type and missing part: %q", err.Error())
+		}
+	}
+}
+
+func TestSecondDescriptionFromTestDataServesItsOwnWiring(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("type: second_board\nname: Second Board\n")
+	b.WriteString("identifying_features:\n  - A green board with a round button\n")
+	b.WriteString("pins:\n  - name: VIN\n    gpio: GPIO1\n    function: Power\n")
+	b.WriteString("button_led:\n  - title: Button\n    steps:\n      - do: Press the button\n        check: The light blinks\n")
+	b.WriteString("flashing:\n  - title: Flash\n    steps:\n      - do: Connect the board\n        check: The page shows the port\n")
+	b.WriteString("provisioning:\n  - title: Setup\n    steps:\n      - do: Open the page\n        check: The page shows a code\n")
+	b.WriteString("troubleshooting:\n  - symptom: no light\n    cause: power is off\n    next_step: plug it in\n")
+	b.WriteString("wiring:\n")
+	for i, part := range RequiredWiringParts() {
+		aliases := ""
+		if part == "SHT3X" {
+			aliases = "    aliases:\n      - SHT31-D\n"
+		}
+		fmt.Fprintf(&b, "  - part: %s\n%s    unplug_first: Unplug the board's USB cable first.\n    supply_voltage: 3.3 V from the board's 3.3 V pin.\n    pins:\n      - sensor_pin: VIN\n        board_pin: 3.3V\n      - sensor_pin: SDA\n        board_pin: D21 (GPIO21)\n      - sensor_pin: SCL\n        board_pin: D22 (GPIO22)\n    i2c_address: 0x%02x on the second board\n    address_select: The ADDR pin sets the address.\n    pull_ups: SDA and SCL need a pull-up resistor.\n", part, aliases, 0x40+i)
+	}
+
+	catalog, err := Load(fstest.MapFS{
+		"elegoo_esp32.yaml": &fstest.MapFile{Data: []byte("type: elegoo_esp32\nname: Elegoo ESP32\n")},
+		"second_board.yaml": &fstest.MapFile{Data: []byte(b.String())},
+	})
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	types := catalog.ListBoardTypes()
+	if len(types) != 2 || types[1] != "second_board" {
+		t.Fatalf("ListBoardTypes = %v, want second_board listed", types)
+	}
+	desc, err := catalog.GetBoardDescription("second_board")
+	if err != nil {
+		t.Fatalf("GetBoardDescription(second_board): %v", err)
+	}
+	if err := Validate(desc); err != nil {
+		t.Fatalf("Validate(second_board): %v", err)
+	}
+	entry, err := catalog.Wiring("second_board", "SHT31-D")
+	if err != nil {
+		t.Fatalf("catalog.Wiring(second_board, SHT31-D): %v", err)
+	}
+	if !strings.Contains(entry.I2CAddress, "0x41 on the second board") {
+		t.Errorf("second board wiring did not serve its own facts: %+v", entry)
 	}
 }
 

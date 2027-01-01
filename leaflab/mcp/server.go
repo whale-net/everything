@@ -50,6 +50,7 @@ type LeafLabMCPClient interface {
 
 	ListBoardsWithState(ctx context.Context, in *leaflabapipb.ListBoardsWithStateRequest, opts ...grpc.CallOption) (*leaflabapipb.ListBoardsWithStateResponse, error)
 	GetBoardDetail(ctx context.Context, in *leaflabapipb.GetBoardDetailRequest, opts ...grpc.CallOption) (*leaflabapipb.GetBoardDetailResponse, error)
+	GetBoardFirmwareStatus(ctx context.Context, in *leaflabapipb.GetBoardFirmwareStatusRequest, opts ...grpc.CallOption) (*leaflabapipb.GetBoardFirmwareStatusResponse, error)
 	ListChipTypes(ctx context.Context, in *leaflabapipb.ListChipTypesRequest, opts ...grpc.CallOption) (*leaflabapipb.ListChipTypesResponse, error)
 	ListSensorChanges(ctx context.Context, in *leaflabapipb.ListSensorChangesRequest, opts ...grpc.CallOption) (*leaflabapipb.ListSensorChangesResponse, error)
 	GetSensorChange(ctx context.Context, in *leaflabapipb.GetSensorChangeRequest, opts ...grpc.CallOption) (*leaflabapipb.GetSensorChangeResponse, error)
@@ -99,6 +100,7 @@ func NewMCPHandlerWithOptions(cfg Config, client LeafLabMCPClient, verifier Toke
 	registerTools(srv, client)
 	registerReadBackTools(srv, client)
 	registerConfigTools(srv, client)
+	registerDiagnoseTools(srv, client)
 	registerHelpTools(srv)
 
 	// Trace every tools/call (including unknown/refused tool calls) with

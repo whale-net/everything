@@ -984,3 +984,45 @@ func TestWhagentClaim_AdminUserStillHasNoAdminPower(t *testing.T) {
 	require.Error(t, err)
 	assert.Equal(t, codes.PermissionDenied, status.Code(err))
 }
+
+// A whagent claim caller acting as the board's owner can read its running
+// build and latest update result through leaflab-api; another owner (and an
+// admin claim caller acting as owner A) gets NotFound.
+func TestWhagentClaim_BoardOwnerReadsRunningBuildAndLatestUpdateResult(t *testing.T) {
+	repo, _, _ := newWhagentTwoOwnerRepo(t)
+	build := int64(1234)
+	result := "rolled_back"
+	reason := "image too big"
+	repo.firmwareReports[10] = FirmwareStatusRow{
+		ReportedAt:       time.Now(),
+		RunningBuild:     &build,
+		LastUpdateResult: &result,
+		LastUpdateReason: &reason,
+	}
+	srv := NewLeafLabAPIServer(repo, &fakePublisher{}, slog.Default())
+
+	key := newWhagentTestKey(t)
+	auth := newWhagentTestAuth(t, key, whagentTestIssuer)
+	token := key.mint(t, whagent.MintRequest{})
+	interceptor := selectiveUnaryInterceptorWithClaims(oidcMustNotRun(t), nil, auth)
+	resp, err := interceptor(whagentBearerCtx(token), &pb.GetBoardFirmwareStatusRequest{BoardId: 10},
+		&grpc.UnaryServerInfo{FullMethod: claimMethodPrefix + "GetBoardFirmwareStatus"},
+		func(ctx context.Context, req interface{}) (interface{}, error) {
+			return srv.GetBoardFirmwareStatus(ctx, req.(*pb.GetBoardFirmwareStatusRequest))
+		})
+	require.NoError(t, err)
+	statusResp := resp.(*pb.GetBoardFirmwareStatusResponse)
+	assert.True(t, statusResp.Reported)
+	assert.EqualValues(t, 1234, statusResp.RunningBuild)
+	assert.Equal(t, "rolled_back", statusResp.LastUpdateResult)
+	assert.Equal(t, "image too big", statusResp.LastUpdateReason)
+
+	ownerACtx := whagentClaimCtx("query-user-1")
+
+	_, err = srv.GetBoardFirmwareStatus(ownerACtx, &pb.GetBoardFirmwareStatusRequest{BoardId: 20})
+	assert.Equal(t, codes.NotFound, status.Code(err), "owner A, even as an admin, cannot see owner B's board")
+
+	ownerBCtx := whagentClaimCtx("query-user-2")
+	_, err = srv.GetBoardFirmwareStatus(ownerBCtx, &pb.GetBoardFirmwareStatusRequest{BoardId: 10})
+	assert.Equal(t, codes.NotFound, status.Code(err), "owner B cannot see owner A's board")
+}
