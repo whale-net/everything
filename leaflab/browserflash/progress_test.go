@@ -480,3 +480,36 @@ func TestSilentCheckBoardReadOfSameDurationWouldStall(t *testing.T) {
 		t.Fatalf("silent read gap %v is under the %v limit; the byte-progress path would not be needed", gap, limit)
 	}
 }
+
+func TestFlowErrorNamesStepReasonAndRetry(t *testing.T) {
+	r := OutcomeForFlowState("error", StepDownloadRelease, "502 from the release service")
+	if r.Outcome != OutcomeFailed || r.Headline != "Failed while downloading the firmware" {
+		t.Errorf("download error = %+v", r)
+	}
+	if r.Reason != "502 from the release service" || !r.Retry || !r.SafeToUnplug {
+		t.Errorf("download error reason, retry or safety = %+v", r)
+	}
+}
+
+func TestFlowErrorAtEnrolmentCodeNamesTheStep(t *testing.T) {
+	r := OutcomeForFlowState("error", StepEnrolmentCode, "Could not request an enrolment code: 502")
+	if r.Outcome != OutcomeFailed || r.Headline != "Failed while requesting the enrolment code" || !r.Retry {
+		t.Errorf("enrolment error = %+v", r)
+	}
+}
+
+func TestFlowErrorWithoutStepIsFailedAndNotSafeToUnplug(t *testing.T) {
+	r := OutcomeForFlowState("error", "", "The flash did not finish.")
+	if r.Outcome != OutcomeFailed || r.Headline != "Failed" || !r.Retry || r.SafeToUnplug {
+		t.Errorf("unstepped error = %+v", r)
+	}
+}
+
+func TestFlowRefusalsReadAsRefusedWithoutRetry(t *testing.T) {
+	for _, state := range []string{"refused", "guard_refused"} {
+		r := OutcomeForFlowState(state, StepCheckBoard, "This board cannot be written.")
+		if r.Outcome != OutcomeRefused || r.Headline != "Refused while checking the board" || r.Retry {
+			t.Errorf("%s = %+v", state, r)
+		}
+	}
+}

@@ -287,6 +287,17 @@ func OutcomeFor(outcome Outcome, step FlowStep, reason string) OutcomeReport {
 	return report
 }
 
+// OutcomeForFlowState is the ending for a flow result that did not finish: a
+// "refused" or "guard_refused" result is refused, any other state is failed.
+func OutcomeForFlowState(state string, step FlowStep, message string) OutcomeReport {
+	switch state {
+	case "refused", "guard_refused":
+		return OutcomeFor(OutcomeRefused, step, message)
+	default:
+		return OutcomeFor(OutcomeFailed, step, message)
+	}
+}
+
 func safetyText(safe bool) string {
 	if safe {
 		return "The board is safe to unplug."

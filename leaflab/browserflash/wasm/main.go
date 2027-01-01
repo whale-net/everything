@@ -392,33 +392,33 @@ func previewFlow(call flowCall, args []js.Value) map[string]any {
 		return abandonedState()
 	}
 	if err != nil {
-		return errorState("Could not read the board's chip type: " + err.Error())
+		return errorStateAt(browserflash.StepCheckBoard, "Could not read the board's chip type: " + err.Error())
 	}
 	chip := browserflash.NormalizeChipType(rawChip)
 	if chip == "" {
-		return errorState("Could not read the board's chip type.")
+		return errorStateAt(browserflash.StepCheckBoard, "Could not read the board's chip type.")
 	}
 	rawFlashSize, err := flasher.FlashSize(ctx)
 	if attempt.Check() != nil {
 		return abandonedState()
 	}
 	if err != nil {
-		return errorState("Could not read the board's flash size: " + err.Error())
+		return errorStateAt(browserflash.StepCheckBoard, "Could not read the board's flash size: " + err.Error())
 	}
 	flashSize := browserflash.NormalizeFlashSize(rawFlashSize)
 	if flashSize == "" {
-		return errorState("Could not read the board's flash size.")
+		return errorStateAt(browserflash.StepCheckBoard, "Could not read the board's flash size.")
 	}
 	mac, err := flasher.MAC(ctx)
 	if attempt.Check() != nil {
 		return abandonedState()
 	}
 	if err != nil {
-		return errorState("Could not read the board's MAC address: " + err.Error())
+		return errorStateAt(browserflash.StepCheckBoard, "Could not read the board's MAC address: " + err.Error())
 	}
 	deviceID, err := browserflash.DeviceIDFromMACString(mac)
 	if err != nil {
-		return errorState("Could not read the board's MAC address: " + err.Error())
+		return errorStateAt(browserflash.StepCheckBoard, "Could not read the board's MAC address: " + err.Error())
 	}
 
 	report.Step(browserflash.StepDownloadRelease)
@@ -429,7 +429,7 @@ func previewFlow(call flowCall, args []js.Value) map[string]any {
 		return abandonedState()
 	}
 	if err != nil {
-		return errorState("Looking up the release failed: " + err.Error())
+		return errorStateAt(browserflash.StepDownloadRelease, "Looking up the release failed: " + err.Error())
 	}
 	result := browserflash.PreviewRelease(preview)
 
@@ -480,7 +480,7 @@ func downloadFlow(call flowCall, args []js.Value) map[string]any {
 	current := session
 	sessionMu.Unlock()
 	if !current.previewReady {
-		return errorState("No compatible release has been checked for this board yet.")
+		return errorStateAt(browserflash.StepDownloadRelease, "No compatible release has been checked for this board yet.")
 	}
 	progressArg(args, 0).Step(browserflash.StepDownloadRelease)
 	flashSet, err := browserflash.DownloadFlashSet(context.Background(), current.chip, current.flashSize, current.preview, httpPartFetcher{})
@@ -488,7 +488,7 @@ func downloadFlow(call flowCall, args []js.Value) map[string]any {
 		return abandonedState()
 	}
 	if err != nil {
-		return errorState("Could not download and verify the release parts: " + err.Error())
+		return errorStateAt(browserflash.StepDownloadRelease, "Could not download and verify the release parts: " + err.Error())
 	}
 	sessionMu.Lock()
 	if sessionGen == gen && session.deviceID == current.deviceID {
@@ -584,7 +584,7 @@ func guardFlow(call flowCall, args []js.Value) map[string]any {
 	current := session
 	sessionMu.Unlock()
 	if !current.previewReady {
-		return errorState("No compatible release has been checked for this board yet.")
+		return errorStateAt(browserflash.StepCheckBoard, "No compatible release has been checked for this board yet.")
 	}
 
 	flasher := call.flasher()
@@ -668,7 +668,7 @@ func writeFlow(call flowCall, args []js.Value) map[string]any {
 	current := session
 	sessionMu.Unlock()
 	if !current.previewReady {
-		return errorState("No compatible release has been checked for this board yet.")
+		return errorStateAt(browserflash.StepCheckBoard, "No compatible release has been checked for this board yet.")
 	}
 
 	flasher := call.flasher()
@@ -724,7 +724,7 @@ func writeFlow(call flowCall, args []js.Value) map[string]any {
 			return abandonedState()
 		}
 		if err != nil {
-			return errorState("Could not download and verify the release parts: " + err.Error())
+			return errorStateAt(browserflash.StepDownloadRelease, "Could not download and verify the release parts: " + err.Error())
 		}
 		sessionMu.Lock()
 		if sessionGen == gen {
@@ -744,7 +744,7 @@ func writeFlow(call flowCall, args []js.Value) map[string]any {
 		Overrides:    request.Overrides,
 	})
 	if err != nil {
-		return errorState("Check the Wi-Fi and override settings: " + err.Error())
+		return errorStateAt(browserflash.StepCheckBoard, "Check the Wi-Fi and override settings: " + err.Error())
 	}
 	if browserflash.NeedsEnrolmentCode(guard, mode) {
 		report.Step(browserflash.StepEnrolmentCode)
@@ -753,7 +753,7 @@ func writeFlow(call flowCall, args []js.Value) map[string]any {
 			return abandonedState()
 		}
 		if err != nil {
-			return errorState("Could not request an enrolment code: " + err.Error())
+			return errorStateAt(browserflash.StepEnrolmentCode, "Could not request an enrolment code: " + err.Error())
 		}
 		settings = browserflash.WithEnrolmentCode(settings, issued.Code)
 	}
@@ -766,7 +766,7 @@ func writeFlow(call flowCall, args []js.Value) map[string]any {
 		if len(identityImage) == 0 {
 			img, err := browserflash.NewIdentityImage()
 			if err != nil {
-				return errorState("Could not generate a new board identity: " + err.Error())
+				return errorStateAt(browserflash.StepCheckBoard, "Could not generate a new board identity: " + err.Error())
 			}
 			identityImage = img.Image
 			sessionMu.Lock()
@@ -911,6 +911,13 @@ func stickerFileFlow(_ flowCall, args []js.Value) map[string]any {
 	}
 }
 
+// errorStateAt is an error result that stopped at step, so the page can name the step.
+func errorStateAt(step browserflash.FlowStep, message string) map[string]any {
+	out := errorState(message)
+	out["step"] = string(step)
+	return out
+}
+
 func errorState(message string) map[string]any {
 	return map[string]any{
 		"state":   "error",
@@ -974,6 +981,24 @@ func main() {
 			return float64(0)
 		}
 		return float64(browserflash.StallLimit(browserflash.FlowStep(valueString(args[0]))).Milliseconds())
+	}))
+	// flowOutcome(state, step, message) names the ending for an error or refused flow result.
+	api.Set("flowOutcome", js.FuncOf(func(_ js.Value, args []js.Value) any {
+		var state, step, message string
+		if len(args) > 0 {
+			state = valueString(args[0])
+		}
+		if len(args) > 1 {
+			step = valueString(args[1])
+		}
+		if len(args) > 2 {
+			message = valueString(args[2])
+		}
+		payload, err := json.Marshal(browserflash.OutcomeForFlowState(state, browserflash.FlowStep(step), message))
+		if err != nil {
+			return `{"outcome":"failed","headline":"Failed"}`
+		}
+		return string(payload)
 	}))
 	// outcome(outcome, step, reason) returns the plain-words ending as JSON.
 	api.Set("outcome", js.FuncOf(func(_ js.Value, args []js.Value) any {
