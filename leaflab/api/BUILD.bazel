@@ -41,6 +41,7 @@ go_library(
         "sensor_wiring_history_server.go",
         "sensor_change_validate.go",
         "server.go",
+        "setup_agent_settings.go",
         "units.go",
         "user_settings.go",
         "visibility.go",

@@ -64,6 +64,7 @@ var webAccessRules = map[string]webAccessRule{
 	"GET /agents/consent/callback":             {"account", "agent consent callback, public sign-in protocol => unchanged"},
 	"/settings":                                {"account", "user, own zone => unchanged"},
 	"POST /settings/time-zone":                 {"account", "SetUserTimeZone: self; no CRED => unchanged"},
+	"POST /settings/setup-agent-changes":       {"account", "SetSetupAgentChanges: self; no CRED => unchanged"},
 	"/regions":                                 {"own", "user, every location and its sensors => OWN"},
 	"/regions/{region_id}":                     {"own", "user, every location and its sensors => OWN"},
 	"GET /regions/{region_id}/dashboard":       {"own", "user, every location and its sensors => OWN"},

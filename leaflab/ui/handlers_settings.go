@@ -81,6 +81,11 @@ func isUnauthenticatedErr(err error) bool {
 	return false
 }
 
+// handleSetSetupAgentChanges serves "POST /settings/setup-agent-changes".
+func (app *App) handleSetSetupAgentChanges(w http.ResponseWriter, r *http.Request) {
+	http.Error(w, "not implemented", http.StatusNotImplemented)
+}
+
 // handleSettings serves "GET /settings".
 func (app *App) handleSettings(w http.ResponseWriter, r *http.Request) {
 	saved := r.URL.Query().Get("saved") == "1"

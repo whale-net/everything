@@ -153,6 +153,7 @@ erDiagram
         text        email
         text        display_name
         text        time_zone
+        boolean     setup_agent_changes_enabled
         timestamptz created_at
         timestamptz last_seen_at
     }
@@ -298,6 +299,11 @@ readings snapshot `sensor.region_id`, never the board's.
 `leaflab_user.time_zone` (migration 024) stores an optional IANA time zone
 name per user (`NULL` means unset / UTC). There is no deployment-wide time
 zone setting or environment variable.
+
+`leaflab_user.setup_agent_changes_enabled` (migration 042) is the per-user
+setup-agent change setting, `FALSE` by default for existing and new users.
+Only the signed-in user can set it on `/settings`; `leaflab-api` reads it on
+every check via `setupAgentChangesAllowed`.
 
 `leaflab_user_role` (FR10, migration 016) is leaflab-local role storage --
 it is never read from OIDC `realm_access.roles`. It is SCD2-shaped like

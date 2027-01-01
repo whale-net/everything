@@ -341,6 +341,25 @@ func (c *LeafLabClient) SetUserTimeZone(ctx context.Context, timeZone string) (*
 	return resp, nil
 }
 
+// GetSetupAgentSettings fetches the signed-in user's setup-agent change setting.
+func (c *LeafLabClient) GetSetupAgentSettings(ctx context.Context) (*leaflabapipb.GetSetupAgentSettingsResponse, error) {
+	resp, err := c.api.GetSetupAgentSettings(ctx, &leaflabapipb.GetSetupAgentSettingsRequest{})
+	if err != nil {
+		return nil, fmt.Errorf("failed to get setup-agent settings: %w", err)
+	}
+	return resp, nil
+}
+
+// SetSetupAgentChanges sets whether the setup agent may change the signed-in
+// user's configuration.
+func (c *LeafLabClient) SetSetupAgentChanges(ctx context.Context, enabled bool) (*leaflabapipb.SetSetupAgentChangesResponse, error) {
+	resp, err := c.api.SetSetupAgentChanges(ctx, &leaflabapipb.SetSetupAgentChangesRequest{Enabled: enabled})
+	if err != nil {
+		return nil, fmt.Errorf("failed to set setup-agent changes: %w", err)
+	}
+	return resp, nil
+}
+
 // ListSensorTypes lists distinct sensor type names visible to the calling user.
 func (c *LeafLabClient) ListSensorTypes(ctx context.Context) (*leaflabapipb.ListSensorTypesResponse, error) {
 	resp, err := c.api.ListSensorTypes(ctx, &leaflabapipb.ListSensorTypesRequest{})

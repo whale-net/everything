@@ -38,6 +38,7 @@ var apiAccessRules = map[string]apiAccessRule{
 	"ListOwnedBoards":          {apiRuleCurrent, "unchanged (admin only; CRED refused)"},
 	"ListUsers":                {apiRuleCurrent, "unchanged (admin only; CRED refused)"},
 	"GetUserSettings":          {apiRuleCurrent, "unchanged (own zone; CRED refused)"},
+	"GetSetupAgentSettings":    {apiRuleCurrent, "unchanged (own setup-agent change setting; CRED refused)"},
 	"ListChipTypes":            {apiRuleCurrent, "shared chip catalog"},
 	"GetBrowserFlashRelease":   {apiRuleCurrent, "shared firmware build; CRED refused"},
 	"GetBrowserFlashPart":      {apiRuleCurrent, "shared firmware image bytes; CRED refused"},
@@ -80,6 +81,7 @@ var apiAccessRules = map[string]apiAccessRule{
 	"ReassignBoardOwner":       {apiRuleOwnershipWrite, "admin, no CRED; also clears the board name"},
 	"ClearBoardOwner":          {apiRuleOwnershipWrite, "unchanged (admin, no CRED)"},
 	"SetUserTimeZone":          {apiRuleOwnershipWrite, "unchanged (self, no CRED)"},
+	"SetSetupAgentChanges":     {apiRuleOwnershipWrite, "unchanged (self, no CRED)"},
 	"ImportFirmwareRelease":    {apiRuleOwnershipWrite, "unchanged (release identity, no CRED)"},
 	"WithdrawFirmwareRelease":  {apiRuleOwnershipWrite, "unchanged (release identity or admin, no CRED)"},
 }
