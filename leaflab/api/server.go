@@ -153,6 +153,7 @@ type repositoryStore interface {
 	GetEnrolmentCode(ctx context.Context, codeID, issuerUserID int64) (EnrolmentCodeRow, bool, error)
 	readingQueryStore
 	userSettingsStore
+	setupAgentSettingsStore
 	membershipStore
 	exportStore
 	sensorChangeStore

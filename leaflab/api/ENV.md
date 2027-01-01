@@ -125,7 +125,9 @@ accepted only on the reads `ListBoards`, `ListBoardsWithState`,
 `CreateEnrolmentCode`, `CreateRepairCode`, `CreateRegion`, `RenameRegion`,
 `ReparentRegion`). Board, sensor, sensor-change and wiring-history reads return only the
 owner's boards; another owner's board or sensor is `NotFound`, as an unknown id is. Every other RPC, and every streaming RPC, refuses it with `PermissionDenied` before
-the token is checked. A token never does more than its owner: board and sensor
+the token is checked. The per-user setup-agent change setting (`GetSetupAgentSettings`,
+`SetSetupAgentChanges`) is never accepted from an API token, agent credential or
+whagent claim: only the user's own signed-in web UI OIDC token may read or change it. A token never does more than its owner: board and sensor
 calls need the owner to own the board (no admin bypass), location calls need
 the owner to own the location. `apitoken.CredentialDenied`
 (reassign or clear a board's owner; import, withdraw or approve firmware) is

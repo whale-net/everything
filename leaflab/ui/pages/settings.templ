@@ -4,10 +4,12 @@ import "github.com/whale-net/everything/leaflab/ui/components"
 
 // SettingsData carries the state for the user settings page.
 type SettingsData struct {
-	CurrentTimeZone string
-	TimeZones       []string
-	Saved           bool
-	Error           string
+	CurrentTimeZone          string
+	TimeZones                []string
+	Saved                    bool
+	SetupAgentSaved          bool
+	Error                    string
+	SetupAgentChangesEnabled bool
 }
 
 // Settings renders the user preferences screen routed at "/settings".
@@ -16,6 +18,11 @@ type SettingsData struct {
 templ Settings(data components.LayoutData, d SettingsData) {
 	@components.Layout(data) {
 		<h1 class="text-2xl font-bold mb-4">Settings</h1>
+		if d.Error != "" {
+			<div role="alert" class="alert alert-error mb-4 max-w-lg">
+				<span class="text-sm">{ d.Error }</span>
+			</div>
+		}
 		<div class="card bg-base-100 shadow-md max-w-lg">
 			<div class="card-body">
 				<h2 class="card-title text-lg">Time zone</h2>
@@ -35,11 +42,6 @@ templ Settings(data components.LayoutData, d SettingsData) {
 						<span class="text-sm">Time zone saved.</span>
 					</div>
 				}
-				if d.Error != "" {
-					<div role="alert" class="alert alert-error mb-3">
-						<span class="text-sm">{ d.Error }</span>
-					</div>
-				}
 				<form method="POST" action="/settings/time-zone" class="flex flex-col gap-3">
 					<label class="form-control w-full">
 						<span class="label-text text-sm mb-1">Time zone</span>
@@ -49,6 +51,30 @@ templ Settings(data components.LayoutData, d SettingsData) {
 								<option value={ tz } selected?={ tz == d.CurrentTimeZone }>{ tz }</option>
 							}
 						</select>
+					</label>
+					<div>
+						<button type="submit" class="btn btn-sm btn-primary">Save</button>
+					</div>
+				</form>
+			</div>
+		</div>
+		<div class="card bg-base-100 shadow-md max-w-lg mt-6">
+			<div class="card-body">
+				<h2 class="card-title text-lg">Setup agent changes</h2>
+				<p class="text-sm text-base-content/70 mb-2">
+					Allow the setup agent to change your boards, sensors and locations.
+					Off by default; only you can turn it on or off here.
+				</p>
+				if d.SetupAgentSaved {
+					<div role="alert" class="alert alert-success mb-3">
+						<span class="text-sm">Setup agent setting saved.</span>
+					</div>
+				}
+				<form method="POST" action="/settings/setup-agent-changes" class="flex flex-col gap-3">
+					<input type="hidden" name="enabled" value="0"/>
+					<label class="label cursor-pointer justify-start gap-3">
+						<input type="checkbox" name="enabled" value="1" class="checkbox" checked?={ d.SetupAgentChangesEnabled }/>
+						<span class="label-text">Allow the setup agent to change my configuration</span>
 					</label>
 					<div>
 						<button type="submit" class="btn btn-sm btn-primary">Save</button>

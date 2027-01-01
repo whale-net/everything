@@ -162,6 +162,8 @@ var claimDeniedMethods = map[string]string{
 	claimMethodPrefix + "GetBrowserFlashPart":     "read firmware",
 	claimMethodPrefix + "CheckBrowserFlashBoard":  "check firmware state",
 	claimMethodPrefix + "GetBrowserFlashCheckIn":  "read firmware check-in",
+	claimMethodPrefix + "GetSetupAgentSettings":   "read the setup-agent change setting",
+	claimMethodPrefix + "SetSetupAgentChanges":    "change the setup-agent change setting",
 }
 
 // claimMethodRefusal reports whether fullMethod is refused to claim callers,

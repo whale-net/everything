@@ -162,6 +162,10 @@ service LeafLabAPI {
 
   // Set or clear the calling user's persisted time zone.
   rpc SetUserTimeZone(SetUserTimeZoneRequest) returns (SetUserTimeZoneResponse);
+  // Per-user setup-agent change setting: off by default, only the user's own
+  // signed-in web UI token may read or change it.
+  rpc GetSetupAgentSettings(GetSetupAgentSettingsRequest) returns (GetSetupAgentSettingsResponse);
+  rpc SetSetupAgentChanges(SetSetupAgentChangesRequest) returns (SetSetupAgentChangesResponse);
 
   // List distinct sensor type names known to the system.
   rpc ListSensorTypes(ListSensorTypesRequest) returns (ListSensorTypesResponse);
@@ -624,6 +628,20 @@ message SetUserTimeZoneRequest {
 
 message SetUserTimeZoneResponse {
   string time_zone = 1;
+}
+
+message GetSetupAgentSettingsRequest {}
+
+message GetSetupAgentSettingsResponse {
+  bool setup_agent_changes_enabled = 1;
+}
+
+message SetSetupAgentChangesRequest {
+  bool enabled = 1;
+}
+
+message SetSetupAgentChangesResponse {
+  bool setup_agent_changes_enabled = 1;
 }
 
 // LeafLabUser is the wire-safe projection of a leaflab_user row. Never

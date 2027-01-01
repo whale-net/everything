@@ -22,6 +22,15 @@ func (f *fakeRepository) SetUserTimeZone(context.Context, int64, string) error {
 	return nil
 }
 
+// Satisfy setupAgentSettingsStore on fakeRepository so existing server_test.go tests compile unchanged.
+func (f *fakeRepository) GetSetupAgentChangesEnabled(context.Context, int64) (bool, error) {
+	return false, nil
+}
+
+func (f *fakeRepository) SetSetupAgentChangesEnabled(context.Context, int64, bool) error {
+	return nil
+}
+
 type userSettingsFakeRepo struct {
 	*fakeRepository
 	timeZones map[int64]string

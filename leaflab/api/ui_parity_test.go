@@ -48,16 +48,18 @@ var uiExcludedRoutes = map[string]string{
 	"POST /notebooks/{id}/revoke":              "credential management",
 	"POST /settings/time-zone":                 "a user preference",
 	"POST /help/setup/messages":                "setup help conversation message",
+	"POST /settings/setup-agent-changes":       "a user preference",
 }
 
 // uiExcludedRPCs are the changing RPCs the UI calls that no credential may
 // use, or that configure no board, sensor or location.
 var uiExcludedRPCs = map[string]string{
-	"ReleaseBoard":       "clears the board's owner",
-	"ReassignBoardOwner": "reassigns a board's owner",
-	"ClearBoardOwner":    "clears a board's owner",
-	"ApproveRelease":     "approves firmware",
-	"SetUserTimeZone":    "a user preference",
+	"ReleaseBoard":         "clears the board's owner",
+	"ReassignBoardOwner":   "reassigns a board's owner",
+	"ClearBoardOwner":      "clears a board's owner",
+	"ApproveRelease":       "approves firmware",
+	"SetUserTimeZone":      "a user preference",
+	"SetSetupAgentChanges": "a user preference",
 }
 
 // uiPageRoutes are registered without a method and change no configuration.

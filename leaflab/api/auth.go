@@ -51,6 +51,7 @@ var methodAccess = map[string]accessKind{
 	"/leaflab.api.v1.LeafLabAPI/QueryReadings":           accessRead,
 	"/leaflab.api.v1.LeafLabAPI/ExportReadings":          accessRead,
 	"/leaflab.api.v1.LeafLabAPI/GetUserSettings":         accessRead,
+	"/leaflab.api.v1.LeafLabAPI/GetSetupAgentSettings":   accessRead,
 	"/leaflab.api.v1.LeafLabAPI/ListSensorTypes":         accessRead,
 	"/leaflab.api.v1.LeafLabAPI/ListSensors":             accessRead,
 	"/leaflab.api.v1.LeafLabAPI/GetSensorChange":         accessRead,
@@ -83,6 +84,7 @@ var methodAccess = map[string]accessKind{
 	"/leaflab.api.v1.LeafLabAPI/ReparentRegion":          accessWrite,
 	"/leaflab.api.v1.LeafLabAPI/SetBoardRegion":          accessWrite,
 	"/leaflab.api.v1.LeafLabAPI/SetUserTimeZone":         accessWrite,
+	"/leaflab.api.v1.LeafLabAPI/SetSetupAgentChanges":    accessWrite,
 	"/leaflab.api.v1.LeafLabAPI/ImportFirmwareRelease":   accessWrite,
 	"/leaflab.api.v1.LeafLabAPI/WithdrawFirmwareRelease": accessWrite,
 	"/leaflab.api.v1.LeafLabAPI/ApproveRelease":          accessWrite,
@@ -227,8 +229,10 @@ var authenticatedMethods = map[string]bool{
 	// M10b streaming export: a read, requires a signed-in OIDC user (API tokens rejected on streams).
 	"/leaflab.api.v1.LeafLabAPI/ExportReadings": true,
 	// M8b user settings: requires a signed-in user (NFR2).
-	"/leaflab.api.v1.LeafLabAPI/GetUserSettings": true,
-	"/leaflab.api.v1.LeafLabAPI/SetUserTimeZone": true,
+	"/leaflab.api.v1.LeafLabAPI/GetUserSettings":       true,
+	"/leaflab.api.v1.LeafLabAPI/SetUserTimeZone":       true,
+	"/leaflab.api.v1.LeafLabAPI/GetSetupAgentSettings": true,
+	"/leaflab.api.v1.LeafLabAPI/SetSetupAgentChanges":  true,
 	// M9 dashboard membership reads: require a signed-in user (NFR2).
 	"/leaflab.api.v1.LeafLabAPI/ListSensorTypes": true,
 	"/leaflab.api.v1.LeafLabAPI/ListSensors":     true,

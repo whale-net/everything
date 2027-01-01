@@ -81,10 +81,31 @@ func isUnauthenticatedErr(err error) bool {
 	return false
 }
 
+// handleSetSetupAgentChanges serves "POST /settings/setup-agent-changes".
+func (app *App) handleSetSetupAgentChanges(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "invalid form", http.StatusBadRequest)
+		return
+	}
+	values := r.Form["enabled"]
+	enabled := len(values) > 0 && values[len(values)-1] == "1"
+
+	if _, err := app.api.SetSetupAgentChanges(r.Context(), enabled); err != nil {
+		if app.redirectToLoginOnUnauthenticated(w, r, err) {
+			return
+		}
+		app.log().Info("SetSetupAgentChanges refused or failed", "enabled", enabled, "err", err)
+		app.renderSettings(w, r, false, false, settingsGRPCErrorMessage(err))
+		return
+	}
+
+	http.Redirect(w, r, "/settings?saved=setup-agent", http.StatusSeeOther)
+}
+
 // handleSettings serves "GET /settings".
 func (app *App) handleSettings(w http.ResponseWriter, r *http.Request) {
-	saved := r.URL.Query().Get("saved") == "1"
-	app.renderSettings(w, r, saved, "")
+	savedParam := r.URL.Query().Get("saved")
+	app.renderSettings(w, r, savedParam == "1", savedParam == "setup-agent", "")
 }
 
 // handleSetUserTimeZone serves "POST /settings/time-zone".
@@ -100,14 +121,14 @@ func (app *App) handleSetUserTimeZone(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		app.log().Info("SetUserTimeZone refused or failed", "time_zone", tz, "err", err)
-		app.renderSettings(w, r, false, settingsGRPCErrorMessage(err))
+		app.renderSettings(w, r, false, false, settingsGRPCErrorMessage(err))
 		return
 	}
 
 	http.Redirect(w, r, "/settings?saved=1", http.StatusSeeOther)
 }
 
-func (app *App) renderSettings(w http.ResponseWriter, r *http.Request, saved bool, errMsg string) {
+func (app *App) renderSettings(w http.ResponseWriter, r *http.Request, saved, setupAgentSaved bool, errMsg string) {
 	user := htmxauth.GetUser(r.Context())
 
 	var currentTZ string
@@ -124,16 +145,32 @@ func (app *App) renderSettings(w http.ResponseWriter, r *http.Request, saved boo
 		currentTZ = resp.GetTimeZone()
 	}
 
+	var setupAgentChangesEnabled bool
+	setupResp, err := app.api.GetSetupAgentSettings(r.Context())
+	if err != nil {
+		if app.redirectToLoginOnUnauthenticated(w, r, err) {
+			return
+		}
+		app.log().Warn("GetSetupAgentSettings failed", "err", err)
+		if errMsg == "" {
+			errMsg = "Failed to load setup-agent settings."
+		}
+	} else {
+		setupAgentChangesEnabled = setupResp.GetSetupAgentChangesEnabled()
+	}
+
 	layoutData := components.LayoutData{
 		Title:     "Settings",
 		User:      user,
 		SetupHelp: app.setupHelpOffered(),
 	}
 	d := pages.SettingsData{
-		CurrentTimeZone: currentTZ,
-		TimeZones:       timeZoneOptions(currentTZ),
-		Saved:           saved,
-		Error:           errMsg,
+		CurrentTimeZone:          currentTZ,
+		TimeZones:                timeZoneOptions(currentTZ),
+		Saved:                    saved,
+		SetupAgentSaved:          setupAgentSaved,
+		Error:                    errMsg,
+		SetupAgentChangesEnabled: setupAgentChangesEnabled,
 	}
 	if renderErr := RenderTempl(w, r, "Settings", pages.Settings(layoutData, d)); renderErr != nil {
 		app.log().Error("failed to render settings page", "err", renderErr)

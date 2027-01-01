@@ -274,6 +274,9 @@ func TestCredentialScope_EveryWriteRPC(t *testing.T) {
 		{"SetUserTimeZone", notAccepted, func(ctx context.Context) (any, error) {
 			return srv.SetUserTimeZone(ctx, &pb.SetUserTimeZoneRequest{TimeZone: "Europe/Paris"})
 		}},
+		{"SetSetupAgentChanges", notAccepted, func(ctx context.Context) (any, error) {
+			return srv.SetSetupAgentChanges(ctx, &pb.SetSetupAgentChangesRequest{Enabled: true})
+		}},
 	}
 	for _, r := range refused {
 		covered[r.method] = true
