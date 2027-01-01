@@ -138,18 +138,24 @@ templ ModelDetailPage(data ModelDetailPageData) {
 				</div>
 			</div>
 		</section>
-		<div id="model-viewer" hidden data-stl-url={ data.Model.STLURL } data-model-name={ data.Model.Name } class="card bg-base-100 border border-base-300 shadow-sm">
-			<div class="card-body space-y-3">
-				<p id="model-viewer-status" role="status" class="text-sm text-base-content/70">Loading 3D preview…</p>
-				<div id="model-viewer-canvas" class="h-72 w-full touch-none sm:h-96"></div>
-				<div class="flex flex-wrap items-center justify-between gap-2">
-					<p id="model-viewer-size" class="text-sm" hidden></p>
-					<button id="model-viewer-reset" type="button" class="btn btn-sm" hidden>Reset view</button>
+		<div id="model-viewer" hidden data-stl-url={ data.Model.STLURL } data-model-name={ data.Model.Name }>
+			<div class="card bg-base-100 border border-base-300 shadow-sm">
+				<div class="card-body space-y-3">
+					<p id="model-viewer-status" role="status" class="text-sm text-base-content/70">Loading 3D preview…</p>
+					<div id="model-viewer-canvas" class="h-72 w-full touch-none sm:h-96"></div>
+					<div class="flex flex-wrap items-center justify-between gap-2">
+						<p id="model-viewer-size" class="text-sm" hidden></p>
+						<span id="model-viewer-reset-wrap" hidden>
+							<button id="model-viewer-reset" type="button" class="btn btn-sm" hidden>Reset view</button>
+						</span>
+					</div>
+					<div id="model-viewer-error-wrap" hidden>
+						<div id="model-viewer-error" role="alert" class="alert alert-error" hidden></div>
+					</div>
 				</div>
-				<div id="model-viewer-error" role="alert" class="alert alert-error" hidden></div>
 			</div>
 		</div>
-		<div id="model-viewer-fallback" class="alert alert-info">The interactive 3D preview could not load. The STL download above still works.</div>
+		<div id="model-viewer-fallback"><div class="alert alert-info">The interactive 3D preview could not load. The STL download above still works.</div></div>
 		if data.ViewerScriptURL != "" {
 			<script type="module" src={ templ.URL(data.ViewerScriptURL) }></script>
 		}

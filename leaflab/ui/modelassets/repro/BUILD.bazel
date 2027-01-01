@@ -14,10 +14,12 @@ sh_binary(
         "$(rlocationpath //leaflab/ui/modelassets:three_core_min_js)",
         "$(rlocationpath //leaflab/ui/modelassets:three_stl_loader_js)",
         "$(rlocationpath //leaflab/ui/modelassets:three_orbit_controls_js)",
+        "$(rlocationpath //leaflab/ui/modelassets:daisyui_css)",
     ],
     data = [
         ":harness.mjs",
         ":page.html",
+        "//leaflab/ui/modelassets:daisyui_css",
         "//leaflab/ui/modelassets:model_viewer.js",
         "//leaflab/ui/modelassets:three_core_min_js",
         "//leaflab/ui/modelassets:three_module_min_js",

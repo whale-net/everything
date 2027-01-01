@@ -1,26 +1,40 @@
 <!doctype html>
 <!-- Hand-mirrored shell of pages/models.templ's ModelDetailPage viewer section.
-     It carries every element id the viewer module reads or writes; keep it in
-     step with the templ. -->
+     The harness substitutes the __PLACEHOLDER__ values per model; keep the
+     element ids and nesting in step with the templ. -->
 <html lang="en" data-theme="light">
 <head>
   <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Model preview · LeafLab (repro)</title>
+  <link rel="stylesheet" href="/models/assets/v1/daisyui.css">
 </head>
 <body>
   <main>
     <h1>Model preview</h1>
-    <a id="model-download" href="#" download>Download STL</a>
-    <div id="model-viewer" hidden data-stl-url="#" data-model-name="Repro model">
-      <p id="model-viewer-status" role="status">Loading 3D preview…</p>
-      <div id="model-viewer-canvas"></div>
-      <div>
-        <p id="model-viewer-size" hidden></p>
-        <button id="model-viewer-reset" type="button" hidden>Reset view</button>
+    <a id="model-download" href="__DOWNLOAD_HREF__" download="__DOWNLOAD_NAME__">Download STL</a>
+    <div id="model-viewer" hidden data-stl-url="__STL_URL__" data-model-name="__MODEL_NAME__">
+      <div class="card bg-base-100 border border-base-300 shadow-sm">
+        <div class="card-body space-y-3">
+          <p id="model-viewer-status" role="status" class="text-sm text-base-content/70">Loading 3D preview…</p>
+          <div id="model-viewer-canvas" class="h-72 w-full touch-none sm:h-96"></div>
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <p id="model-viewer-size" class="text-sm" hidden></p>
+            <span id="model-viewer-reset-wrap" hidden>
+              <button id="model-viewer-reset" type="button" class="btn btn-sm" hidden>Reset view</button>
+            </span>
+          </div>
+          <div id="model-viewer-error-wrap" hidden>
+            <div id="model-viewer-error" role="alert" class="alert alert-error" hidden></div>
+          </div>
+        </div>
       </div>
-      <div id="model-viewer-error" role="alert" hidden></div>
     </div>
-    <div id="model-viewer-fallback">The interactive 3D preview could not load. The STL download above still works.</div>
+    <div id="model-viewer-fallback"><div class="alert alert-info">The interactive 3D preview could not load. The STL download above still works.</div></div>
+    <p>Print details sit above the preview on the real page, and sibling parts below it.</p>
+    <div id="repro-filler">__FILLER__</div>
+    <p id="repro-after">After the preview</p>
   </main>
+  <script type="module" src="__VIEWER_URL__"></script>
 </body>
 </html>
