@@ -76,6 +76,10 @@ func run() error {
 		return fmt.Errorf("context cache config: %w", err)
 	}
 	contextStore := session.NewCachingContextStore(store.Context(), session.NewContextCache(contextCacheCfg))
+	speechCostInterval, err := SpeechCostInterval()
+	if err != nil {
+		return fmt.Errorf("speech cost check interval: %w", err)
+	}
 
 	// OpenRouter client (issue #2112) -- CallModel (activities.go) calls
 	// this on every turn. Constructed unconditionally: OPENROUTER_API_KEY
@@ -233,6 +237,16 @@ func run() error {
 		logger.Info("WHAGENT_S3_BUCKET not set; transcript archival schedule disabled")
 	}
 
+	// Speech cost follow-up (speech_cost.go) does not depend on S3, so it is
+	// always registered and scheduled.
+	w.RegisterWorkflow(SpeechCostWorkflow)
+	w.RegisterActivityWithOptions(acts.RunSpeechCostCheck, activity.RegisterOptions{Name: ActivityRunSpeechCostCheck})
+	if err := ensureSpeechCostSchedule(ctx, temporalClient.ScheduleClient(), speechCostInterval); err != nil {
+		logger.Warn("failed to ensure speech cost schedule at startup", "error", err)
+	} else {
+		logger.Info("speech cost schedule ensured", "interval", speechCostInterval)
+	}
+
 	// Pre-deploy idle sweep (idle_sweep.go): signals every awaiting_input
 	// session so runs started before the idle expiry change arm a clock.
 	// Runs on every startup; repeats are no-ops for already-armed clocks.
@@ -342,6 +356,23 @@ func ensureArchiveSchedule(ctx context.Context, schedules client.ScheduleClient,
 		Action: &client.ScheduleWorkflowAction{
 			Workflow:  ArchiveWorkflow,
 			Args:      []interface{}{cfg},
+			TaskQueue: TaskQueue,
+		},
+		Overlap: enumspb.SCHEDULE_OVERLAP_POLICY_SKIP,
+	})
+}
+
+// ensureSpeechCostSchedule idempotently creates-or-updates the speech cost
+// schedule (SpeechCostScheduleID, speech_cost.go), following the archive
+// schedule's shape.
+func ensureSpeechCostSchedule(ctx context.Context, schedules client.ScheduleClient, interval time.Duration) error {
+	return temporallib.UpsertSchedule(ctx, schedules, client.ScheduleOptions{
+		ID: SpeechCostScheduleID,
+		Spec: client.ScheduleSpec{
+			Intervals: []client.ScheduleIntervalSpec{{Every: interval}},
+		},
+		Action: &client.ScheduleWorkflowAction{
+			Workflow:  SpeechCostWorkflow,
 			TaskQueue: TaskQueue,
 		},
 		Overlap: enumspb.SCHEDULE_OVERLAP_POLICY_SKIP,
