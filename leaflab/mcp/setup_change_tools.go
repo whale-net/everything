@@ -128,7 +128,7 @@ func registerSetupChangeTools(srv *mcp.Server, client LeafLabMCPClient) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name: toolProposeBoardChange,
 		Description: "Propose one configuration change to a board you own. Nothing is applied: the owner must approve this specific change on the LeafLab page returned. " +
-			"The owner's setting allowing setup-agent changes is checked by LeafLab, and the refusal says where to allow it. " + ownershipScopeNote,
+			"The owner's setting allowing setup-agent changes is checked by LeafLab, and the refusal says where to allow it. " + ownershipScopeNote + " " + writeScopeNote,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in ProposeBoardChangeInput) (*mcp.CallToolResult, ProposeBoardChangeOutput, error) {
 		var zero ProposeBoardChangeOutput
 		ctx, err := credentialContext(ctx)

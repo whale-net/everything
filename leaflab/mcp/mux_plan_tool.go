@@ -22,9 +22,11 @@ type PlanMuxWiringInput struct {
 
 // PlanMuxWiringOutput is the output schema for plan_mux_wiring.
 type PlanMuxWiringOutput struct {
-	BoardID   int64          `json:"board_id"`
-	BoardType string         `json:"board_type"`
-	Plan      muxplan.Layout `json:"plan"`
+	BoardID          int64          `json:"board_id"`
+	BoardType        string         `json:"board_type"`
+	Plan             muxplan.Layout `json:"plan"`
+	OwnerDisplayName string         `json:"owner_display_name,omitempty"`
+	AccessLevel      string         `json:"access_level,omitempty"`
 }
 
 // registerMuxPlanTools registers the multiplexer wiring planning read tool.
@@ -91,9 +93,11 @@ func registerMuxPlanTools(srv *mcp.Server, client LeafLabMCPClient) {
 				return PlanMuxWiringOutput{}, err
 			}
 			return PlanMuxWiringOutput{
-				BoardID:   in.BoardID,
-				BoardType: string(desc.Type),
-				Plan:      layout,
+				BoardID:          in.BoardID,
+				BoardType:        string(desc.Type),
+				Plan:             layout,
+				OwnerDisplayName: detail.GetOwnerDisplayName(),
+				AccessLevel:      detail.GetAccessLevel(),
 			}, nil
 		})
 }

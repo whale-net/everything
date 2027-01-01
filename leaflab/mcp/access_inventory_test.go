@@ -52,11 +52,12 @@ type toolAccessRule struct {
 // tool needs a rule and every rule a tool (TestAccessInventory_EveryToolHasOneRule).
 var toolAccessRules = map[string]toolAccessRule{
 	"find_locations":  {kind: accessInventoryRead, target: "OWN"},
-	"find_sensors":    {kind: accessInventoryRead, target: "OWN"},
-	"reading_summary": {kind: accessInventoryRead, target: "OWN"},
-	"reading_series":  {kind: accessInventoryRead, target: "OWN"},
+	"find_sensors":    {kind: accessInventoryRead, target: "own by default; include_shared adds view-only shared with owner names"},
+	"reading_summary": {kind: accessInventoryRead, target: "own by default; include_shared adds view-only shared with owner names and owners"},
+	"reading_series":  {kind: accessInventoryRead, target: "own by default; include_shared adds view-only shared with owner names and owners"},
 
-	"list_boards":               {kind: accessInventoryRead, target: "unchanged, own boards, history window"},
+	"list_boards":               {kind: accessInventoryRead, target: "own by default; include_shared adds view-only shared with owner names"},
+	"list_shares":               {kind: accessInventoryRead, target: "own board shares, both directions"},
 	"get_board":                 {kind: accessInventoryRead, target: "unchanged, own boards, history window"},
 	"list_sensor_changes":       {kind: accessInventoryRead, target: "unchanged, own boards, history window"},
 	"get_sensor_change":         {kind: accessInventoryRead, target: "unchanged, own boards, history window"},

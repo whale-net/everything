@@ -164,7 +164,7 @@ type CreateRepairCodeInput struct {
 
 // addConfigTool registers a gated tool that makes one leaflab-api change.
 func addConfigTool[In, Out any](srv *mcp.Server, name, rpc, description string, call func(context.Context, In) (Out, error)) {
-	AddWriteTool(srv, &mcp.Tool{Name: name, Description: description},
+	AddWriteTool(srv, &mcp.Tool{Name: name, Description: description + " " + writeScopeNote},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
 			out, err := call(ctx, in)
 			if err != nil {

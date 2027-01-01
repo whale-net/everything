@@ -60,6 +60,7 @@ type LeafLabMCPClient interface {
 	GetSensorChange(ctx context.Context, in *leaflabapipb.GetSensorChangeRequest, opts ...grpc.CallOption) (*leaflabapipb.GetSensorChangeResponse, error)
 	GetSensorWiringHistory(ctx context.Context, in *leaflabapipb.GetSensorWiringHistoryRequest, opts ...grpc.CallOption) (*leaflabapipb.GetSensorWiringHistoryResponse, error)
 	GetEnrolmentCodeStatus(ctx context.Context, in *leaflabapipb.GetEnrolmentCodeStatusRequest, opts ...grpc.CallOption) (*leaflabapipb.GetEnrolmentCodeStatusResponse, error)
+	ListShares(ctx context.Context, in *leaflabapipb.ListSharesRequest, opts ...grpc.CallOption) (*leaflabapipb.ListSharesResponse, error)
 
 	PushDeviceConfig(ctx context.Context, in *leaflabapipb.PushDeviceConfigRequest, opts ...grpc.CallOption) (*leaflabapipb.PushDeviceConfigResponse, error)
 	AddSensorChip(ctx context.Context, in *leaflabapipb.AddSensorChipRequest, opts ...grpc.CallOption) (*leaflabapipb.AddSensorChipResponse, error)

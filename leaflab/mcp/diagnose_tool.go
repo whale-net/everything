@@ -51,6 +51,8 @@ type DiagnoseBoardOutput struct {
 	LatestUpdateReason string               `json:"latest_update_reason" jsonschema:"reason for the latest update result, or unavailable when none was reported"`
 	Sensors            []DiagnoseSensorItem `json:"sensors"`
 	Changes            []DiagnoseChangeItem `json:"changes" jsonschema:"pending and refused changes with reasons"`
+	OwnerDisplayName   string               `json:"owner_display_name,omitempty"`
+	AccessLevel        string               `json:"access_level,omitempty"`
 }
 
 // diagnoseUnavailable marks a fact LeafLab has not recorded or the caller
@@ -90,6 +92,8 @@ func registerDiagnoseTools(srv *mcp.Server, client LeafLabMCPClient) {
 				LatestUpdateReason: diagnoseUnavailable,
 				Sensors:            make([]DiagnoseSensorItem, 0, len(detail.GetSensors())),
 				Changes:            make([]DiagnoseChangeItem, 0, len(changes.GetChanges())),
+				OwnerDisplayName:   detail.GetOwnerDisplayName(),
+				AccessLevel:        detail.GetAccessLevel(),
 			}
 
 			boardState := diagnoseBoardState(boards.GetBoards(), in.BoardID)

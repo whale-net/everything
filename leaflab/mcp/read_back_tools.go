@@ -11,23 +11,66 @@ import (
 )
 
 // ListBoardsInput is the input schema for list_boards.
-type ListBoardsInput struct{}
+type ListBoardsInput struct {
+	IncludeShared bool `json:"include_shared,omitempty" jsonschema:"also include boards shared view-only with you; default false covers your own only"`
+}
 
-// BoardItem is one of the owner's boards.
+// BoardItem is one of the caller's boards.
 type BoardItem struct {
-	BoardID        int64  `json:"board_id"`
-	DeviceID       string `json:"device_id"`
-	Name           string `json:"name,omitempty"`
-	Online         bool   `json:"online"`
-	ReportingState string `json:"reporting_state"`
-	LastReadingAt  string `json:"last_reading_at,omitempty"`
-	RegionID       *int64 `json:"region_id,omitempty"`
-	RegionName     string `json:"region_name,omitempty"`
+	BoardID          int64  `json:"board_id"`
+	DeviceID         string `json:"device_id"`
+	Name             string `json:"name,omitempty"`
+	Online           bool   `json:"online"`
+	ReportingState   string `json:"reporting_state"`
+	LastReadingAt    string `json:"last_reading_at,omitempty"`
+	RegionID         *int64 `json:"region_id,omitempty"`
+	RegionName       string `json:"region_name,omitempty"`
+	OwnerDisplayName string `json:"owner_display_name,omitempty"`
+	AccessLevel      string `json:"access_level,omitempty"`
 }
 
 // ListBoardsOutput is the output schema for list_boards.
 type ListBoardsOutput struct {
-	Boards []BoardItem `json:"boards"`
+	Boards        []BoardItem `json:"boards"`
+	SharedLeftOut bool        `json:"shared_left_out,omitempty"`
+	Owners        []OwnerItem `json:"owners,omitempty"`
+	Notices       []string    `json:"notices,omitempty"`
+}
+
+// SharedWithMeItem is one open board share granted to the caller.
+type SharedWithMeItem struct {
+	BoardShareID     int64  `json:"board_share_id"`
+	BoardID          int64  `json:"board_id"`
+	BoardName        string `json:"board_name,omitempty"`
+	OwnerDisplayName string `json:"owner_display_name,omitempty"`
+	ViewOnly         bool   `json:"view_only"`
+	Since            string `json:"since,omitempty"`
+}
+
+// SharedByMeItem is one open board share the caller granted.
+type SharedByMeItem struct {
+	BoardShareID         int64  `json:"board_share_id"`
+	BoardID              int64  `json:"board_id"`
+	BoardName            string `json:"board_name,omitempty"`
+	RecipientDisplayName string `json:"recipient_display_name,omitempty"`
+	ViewOnly             bool   `json:"view_only"`
+	Since                string `json:"since,omitempty"`
+}
+
+// ListSharesInput is the input schema for list_shares.
+type ListSharesInput struct{}
+
+// ListSharesOutput is the output schema for list_shares.
+type ListSharesOutput struct {
+	SharedWithMe []SharedWithMeItem `json:"shared_with_me"`
+	SharedByMe   []SharedByMeItem   `json:"shared_by_me"`
+}
+
+func emptyListSharesOutput() ListSharesOutput {
+	return ListSharesOutput{
+		SharedWithMe: make([]SharedWithMeItem, 0),
+		SharedByMe:   make([]SharedByMeItem, 0),
+	}
 }
 
 // BoardIDInput names one board.
@@ -55,13 +98,15 @@ type BoardSensorItem struct {
 
 // GetBoardOutput is the output schema for get_board.
 type GetBoardOutput struct {
-	BoardID    int64             `json:"board_id"`
-	DeviceID   string            `json:"device_id"`
-	Name       string            `json:"name,omitempty"`
-	Online     bool              `json:"online"`
-	RegionID   *int64            `json:"region_id,omitempty"`
-	RegionName string            `json:"region_name,omitempty"`
-	Sensors    []BoardSensorItem `json:"sensors"`
+	BoardID          int64             `json:"board_id"`
+	DeviceID         string            `json:"device_id"`
+	Name             string            `json:"name,omitempty"`
+	Online           bool              `json:"online"`
+	RegionID         *int64            `json:"region_id,omitempty"`
+	RegionName       string            `json:"region_name,omitempty"`
+	Sensors          []BoardSensorItem `json:"sensors"`
+	OwnerDisplayName string            `json:"owner_display_name,omitempty"`
+	AccessLevel      string            `json:"access_level,omitempty"`
 }
 
 // ListChipTypesInput is the input schema for list_chip_types.
@@ -192,19 +237,56 @@ func addOwnerReadTool[In, Out any](srv *mcp.Server, name, description string, ca
 }
 
 func registerReadBackTools(srv *mcp.Server, client LeafLabMCPClient) {
-	addOwnerReadTool(srv, "list_boards", "List your boards, whether each is online, and its location. "+ownershipScopeNote,
-		func(ctx context.Context, _ ListBoardsInput) (ListBoardsOutput, error) {
-			resp, err := client.ListBoardsWithState(ctx, &leaflabapipb.ListBoardsWithStateRequest{})
+	addOwnerReadTool(srv, "list_boards", "List your boards, whether each is online, and its location. Set include_shared to also list boards shared view-only with you. "+ownershipScopeNote,
+		func(ctx context.Context, in ListBoardsInput) (ListBoardsOutput, error) {
+			resp, err := client.ListBoardsWithState(ctx, &leaflabapipb.ListBoardsWithStateRequest{IncludeShared: in.IncludeShared})
 			if err != nil {
 				return ListBoardsOutput{}, err
 			}
-			out := ListBoardsOutput{Boards: make([]BoardItem, 0, len(resp.GetBoards()))}
+			out := ListBoardsOutput{
+				Boards:        make([]BoardItem, 0, len(resp.GetBoards())),
+				SharedLeftOut: resp.GetSharedLeftOut(),
+			}
+			ownerRows := make([]OwnerItem, 0, len(resp.GetBoards()))
 			for _, b := range resp.GetBoards() {
 				out.Boards = append(out.Boards, BoardItem{
 					BoardID: b.GetBoardId(), DeviceID: b.GetDeviceId(), Name: b.GetBoardName(), Online: b.GetOnline(),
 					ReportingState: reportingStateName(b.GetReportingState()),
 					LastReadingAt:  formatPBTime(b.GetLastReadingAt()),
 					RegionID:       b.RecordedRegionId, RegionName: b.GetRecordedRegionName(),
+					OwnerDisplayName: b.GetOwnerDisplayName(), AccessLevel: b.GetAccessLevel(),
+				})
+				ownerRows = append(ownerRows, OwnerItem{OwnerDisplayName: b.GetOwnerDisplayName(), AccessLevel: b.GetAccessLevel()})
+			}
+			out.Owners = ownersFromRows(ownerRows)
+			out.Notices = sharedNotices(out.SharedLeftOut, len(out.Boards) == 0)
+			return out, nil
+		})
+
+	addOwnerReadTool(srv, "list_shares",
+		"List what is shared with you and what you have shared, both directions, with the owner or recipient name, whether view-only, and since when. Changes to shares are made only on LeafLab's pages.",
+		func(ctx context.Context, _ ListSharesInput) (ListSharesOutput, error) {
+			resp, err := client.ListShares(ctx, &leaflabapipb.ListSharesRequest{})
+			if err != nil {
+				return ListSharesOutput{}, err
+			}
+			out := emptyListSharesOutput()
+			for _, s := range resp.GetSharedWithMe() {
+				if s == nil {
+					continue
+				}
+				out.SharedWithMe = append(out.SharedWithMe, SharedWithMeItem{
+					BoardShareID: s.GetBoardShareId(), BoardID: s.GetBoardId(), BoardName: s.GetBoardName(),
+					OwnerDisplayName: s.GetOwnerDisplayName(), ViewOnly: s.GetViewOnly(), Since: formatPBTime(s.GetSince()),
+				})
+			}
+			for _, s := range resp.GetSharedByMe() {
+				if s == nil {
+					continue
+				}
+				out.SharedByMe = append(out.SharedByMe, SharedByMeItem{
+					BoardShareID: s.GetBoardShareId(), BoardID: s.GetBoardId(), BoardName: s.GetBoardName(),
+					RecipientDisplayName: s.GetRecipientDisplayName(), ViewOnly: s.GetViewOnly(), Since: formatPBTime(s.GetSince()),
 				})
 			}
 			return out, nil
@@ -220,7 +302,8 @@ func registerReadBackTools(srv *mcp.Server, client LeafLabMCPClient) {
 			out := GetBoardOutput{
 				BoardID: resp.GetBoardId(), DeviceID: resp.GetDeviceId(), Name: resp.GetBoardName(), Online: resp.GetOnline(),
 				RegionID: resp.RecordedRegionId, RegionName: resp.GetRecordedRegionName(),
-				Sensors: make([]BoardSensorItem, 0, len(resp.GetSensors())),
+				Sensors:          make([]BoardSensorItem, 0, len(resp.GetSensors())),
+				OwnerDisplayName: resp.GetOwnerDisplayName(), AccessLevel: resp.GetAccessLevel(),
 			}
 			for _, s := range resp.GetSensors() {
 				item := BoardSensorItem{
