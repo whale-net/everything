@@ -5,6 +5,17 @@ exports_files(
     visibility = ["//leaflab/ui/modelassets/repro:__pkg__"],
 )
 
+exports_files(
+    [
+        "BUILD.bazel",
+        "engine.go",
+        "licences.go",
+        "modelassets.go",
+        "scad_bundle.go",
+    ],
+    visibility = ["//leaflab/ui:__pkg__"],
+)
+
 genrule(
     name = "daisyui_css",
     srcs = ["@leaflab_browserflash_daisyui_css//file"],
