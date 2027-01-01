@@ -55,16 +55,184 @@ templ ModelsPage(data ModelsPageData) {
 	@ModelsLayout(ModelsLayoutData{Title: data.Title, Username: data.Username, Theme: data.Theme, Themes: data.Themes}) {
 		<header class="space-y-2">
 			<h1 class="text-2xl font-bold">3D models</h1>
+			<p class="text-base-content/70">Printable parts for LeafLab enclosures. Open a model to see its print details and download the default STL.</p>
 		</header>
+		if len(data.Enclosures) == 0 {
+			<div role="alert" class="alert alert-info">
+				<span>No models are available.</span>
+			</div>
+		}
+		for _, enclosure := range data.Enclosures {
+			<section class="space-y-3" data-enclosure={ enclosure.ID }>
+				<header class="space-y-1">
+					<h2 class="text-xl font-semibold">{ enclosure.Name }</h2>
+					<p class="text-sm text-base-content/70">Holds: { enclosure.Holds }</p>
+				</header>
+				<div class="grid gap-4">
+					for _, part := range enclosure.Models {
+						@modelPartCard(part)
+					}
+				</div>
+			</section>
+		}
 	}
 }
 
 // ModelDetailPage shows one model with its download action and viewer mount.
 templ ModelDetailPage(data ModelDetailPageData) {
 	@ModelsLayout(ModelsLayoutData{Title: data.Title, Username: data.Username, Theme: data.Theme, Themes: data.Themes}) {
+		<div class="text-sm">
+			<a class="link link-hover" href={ templ.URL("/models") }>&larr; All models</a>
+		</div>
 		<header class="space-y-2">
-			<h1 class="text-2xl font-bold">{ data.Model.Name }</h1>
+			<div class="flex flex-wrap items-center gap-2">
+				<h1 class="text-2xl font-bold">{ data.Model.Name }</h1>
+				if data.Model.Alternative {
+					<span class="badge badge-warning">Alternative</span>
+				}
+				if data.Model.Reference {
+					<span class="badge badge-info">Fit and reference model, not a part to print</span>
+				}
+			</div>
+			<p class="text-base-content/70">{ data.Model.Description }</p>
 		</header>
+		<section class="card bg-base-100 border border-base-300 shadow-sm">
+			<div class="card-body space-y-4">
+				<h2 class="card-title">Print details</h2>
+				<dl class="grid gap-x-4 gap-y-2 text-sm sm:grid-cols-2">
+					<div>
+						<dt class="font-medium">Quantity</dt>
+						<dd>
+							{ data.Model.Quantity }
+							if data.Model.QuantityNote != "" {
+								<span class="block text-xs text-base-content/70">{ data.Model.QuantityNote }</span>
+							}
+						</dd>
+					</div>
+					if data.EnclosureName != "" {
+						<div>
+							<dt class="font-medium">Enclosure</dt>
+							<dd>{ data.EnclosureName }</dd>
+						</div>
+					}
+					<div>
+						<dt class="font-medium">Print orientation</dt>
+						<dd>{ data.Model.Orientation }</dd>
+					</div>
+					<div>
+						<dt class="font-medium">Supports</dt>
+						<dd>{ data.Model.Supports }</dd>
+					</div>
+					<div>
+						<dt class="font-medium">Material</dt>
+						<dd>{ data.Model.Material }</dd>
+					</div>
+					<div class="sm:col-span-2">
+						<dt class="font-medium">Non-printed hardware</dt>
+						<dd>@modelHardware(data.Model.Hardware)</dd>
+					</div>
+				</dl>
+				<div class="card-actions">
+					<a class="btn btn-primary" href={ templ.URL(data.Model.STLURL) } download={ data.Model.STLFileName }>Download STL</a>
+				</div>
+			</div>
+		</section>
 		<div id="model-viewer" hidden data-stl-url={ data.Model.STLURL } data-model-name={ data.Model.Name }></div>
+		if len(data.Siblings) > 0 {
+			<section class="space-y-3">
+				<header class="space-y-1">
+					if data.EnclosureName != "" {
+						<h2 class="text-xl font-semibold">Other parts in { data.EnclosureName }</h2>
+					} else {
+						<h2 class="text-xl font-semibold">Other parts in this enclosure</h2>
+					}
+					if data.EnclosureHolds != "" {
+						<p class="text-sm text-base-content/70">Holds: { data.EnclosureHolds }</p>
+					}
+				</header>
+				<ul class="menu bg-base-100 border border-base-300 rounded-box w-full">
+					for _, sibling := range data.Siblings {
+						<li><a href={ templ.URL(sibling.Href) }>{ sibling.Name }</a></li>
+					}
+				</ul>
+			</section>
+		}
+		<div>
+			<a class="btn btn-ghost" href={ templ.URL("/models") }>Back to all models</a>
+		</div>
+	}
+}
+
+// ModelNotFoundPage is the real 404 page for an unknown model id.
+templ ModelNotFoundPage(data ModelsPageData) {
+	@ModelsLayout(ModelsLayoutData{Title: data.Title, Username: data.Username, Theme: data.Theme, Themes: data.Themes}) {
+		<header class="space-y-2">
+			<h1 class="text-2xl font-bold">Model not found</h1>
+			<p class="text-base-content/70">There is no model with that id in the LeafLab catalogue.</p>
+		</header>
+		<div>
+			<a class="btn btn-primary" href={ templ.URL("/models") }>Back to all models</a>
+		</div>
+	}
+}
+
+templ modelPartCard(part ModelPagePart) {
+	<article class="card bg-base-100 border border-base-300 shadow-sm" data-model-id={ part.ID }>
+		<div class="card-body space-y-3">
+			<div class="flex flex-wrap items-start gap-2">
+				<h3 class="card-title flex-1">
+					<a class="link link-hover" href={ templ.URL(part.Href) }>{ part.Name }</a>
+				</h3>
+				if part.Alternative {
+					<span class="badge badge-warning">Alternative</span>
+				}
+				if part.Reference {
+					<span class="badge badge-info">Fit and reference model, not a part to print</span>
+				}
+			</div>
+			<p class="text-sm text-base-content/70">{ part.Description }</p>
+			<dl class="grid gap-x-4 gap-y-2 text-sm sm:grid-cols-2">
+				<div>
+					<dt class="font-medium">Quantity</dt>
+					<dd>
+						{ part.Quantity }
+						if part.QuantityNote != "" {
+							<span class="block text-xs text-base-content/70">{ part.QuantityNote }</span>
+						}
+					</dd>
+				</div>
+				<div>
+					<dt class="font-medium">Print orientation</dt>
+					<dd>{ part.Orientation }</dd>
+				</div>
+				<div>
+					<dt class="font-medium">Supports</dt>
+					<dd>{ part.Supports }</dd>
+				</div>
+				<div>
+					<dt class="font-medium">Material</dt>
+					<dd>{ part.Material }</dd>
+				</div>
+				<div class="sm:col-span-2">
+					<dt class="font-medium">Non-printed hardware</dt>
+					<dd>@modelHardware(part.Hardware)</dd>
+				</div>
+			</dl>
+			<div class="card-actions justify-end">
+				<a class="btn btn-primary btn-sm" href={ templ.URL(part.Href) }>View model</a>
+			</div>
+		</div>
+	</article>
+}
+
+templ modelHardware(hardware []string) {
+	if len(hardware) == 0 || (len(hardware) == 1 && hardware[0] == "None") {
+		<span>None</span>
+	} else {
+		<ul class="list-disc pl-5">
+			for _, item := range hardware {
+				<li>{ item }</li>
+			}
+		</ul>
 	}
 }

@@ -94,6 +94,7 @@ go_library(
         "//leaflab/api/proto:leaflabapipb",
         "//leaflab/apitoken",
         "//leaflab/browserflash",
+        "//leaflab/models",
         "//leaflab/sensorchange",
         "//leaflab/ui/components",
         "//leaflab/ui/modelassets",
