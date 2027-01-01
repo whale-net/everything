@@ -248,6 +248,77 @@ func TestSelectiveUnary_AuthModeNone_EveryRPCSucceedsWithoutCredential(t *testin
 	}
 }
 
+// TestAllowWriteClient_AuthModeNoneDevClaim covers the local Tilt wiring:
+// AuthModeNone dev claims carry no azp. An empty allowlist (main.go none-mode
+// default) must exempt writes, while a configured allowlist must refuse the
+// same dev claim because its azp is empty.
+func TestAllowWriteClient_AuthModeNoneDevClaim(t *testing.T) {
+	devClaims := &grpcauth.Claims{Subject: "dev-user", Roles: []string{"admin"}}
+	cases := []struct {
+		name      string
+		allowed   map[string]bool
+		wantAllow bool
+	}{
+		{"empty allowlist allows dev claim", writeClientSet(nil), true},
+		{"configured allowlist refuses dev claim without azp", writeClientSet([]string{"leaflab-ui-local"}), false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := allowWriteClient(devClaims, tc.allowed); got != tc.wantAllow {
+				t.Fatalf("allowWriteClient = %v, want %v", got, tc.wantAllow)
+			}
+		})
+	}
+}
+
+// TestSelectiveUnary_AuthModeNoneDevClaim_WriteAllowlist proves the full
+// interceptor path under AuthModeNone: with no write-client list every write
+// RPC reaches its handler, while a set list refuses writes from the dev claim
+// (no azp) with PermissionDenied and leaves reads unaffected.
+func TestSelectiveUnary_AuthModeNoneDevClaim_WriteAllowlist(t *testing.T) {
+	unaryAuth, _, err := grpcauth.NewServerInterceptors(context.Background(), grpcauth.ServerConfig{
+		Mode: grpcauth.AuthModeNone,
+	})
+	if err != nil {
+		t.Fatalf("constructing interceptors: %v", err)
+	}
+	const writeMethod = "/leaflab.api.v1.LeafLabAPI/ShareBoard"
+	const readMethod = "/leaflab.api.v1.LeafLabAPI/ListBoards"
+
+	t.Run("empty allowlist allows write", func(t *testing.T) {
+		interceptor := selectiveUnaryInterceptor(unaryAuth, nil)
+		handler, reached := reachedHandler()
+		_, err := interceptor(context.Background(), nil, &grpc.UnaryServerInfo{FullMethod: writeMethod}, handler)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if !*reached {
+			t.Fatal("expected write handler to be reached")
+		}
+	})
+
+	t.Run("configured allowlist refuses write", func(t *testing.T) {
+		interceptor := selectiveUnaryInterceptor(unaryAuth, nil, "leaflab-ui-local")
+		handler, reached := reachedHandler()
+		_, err := interceptor(context.Background(), nil, &grpc.UnaryServerInfo{FullMethod: writeMethod}, handler)
+		if status.Code(err) != codes.PermissionDenied {
+			t.Fatalf("want PermissionDenied, got %v", err)
+		}
+		if *reached {
+			t.Fatal("write handler must not be reached")
+		}
+
+		readHandler, readReached := reachedHandler()
+		_, err = interceptor(context.Background(), nil, &grpc.UnaryServerInfo{FullMethod: readMethod}, readHandler)
+		if err != nil {
+			t.Fatalf("read RPC unexpected error: %v", err)
+		}
+		if !*readReached {
+			t.Fatal("read handler should be reached")
+		}
+	})
+}
+
 // --- OIDC mode, no token -------------------------------------------------
 
 // TestSelectiveUnary_OIDCMode_NoToken_EveryMethodRejected is this task's
