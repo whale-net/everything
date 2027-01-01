@@ -1,4 +1,5 @@
 load("@rules_go//go:def.bzl", "go_binary", "go_library", "go_test")
+load("@rules_pkg//:pkg.bzl", "pkg_tar")
 
 # Read as data by //leaflab/conformance's setup-help doc test.
 exports_files(
@@ -65,6 +66,7 @@ go_library(
         "handlers_home.go",
         "handlers_live.go",
         "handlers_model_assets.go",
+        "handlers_model_licences.go",
         "handlers_notebook_credentials.go",
         "handlers_regions.go",
         "handlers_rename.go",
@@ -269,11 +271,23 @@ go_test(
     ],
 )
 
+# Third-party licence texts shown on /models/licences, also shipped in the
+# image under /usr/share/doc/leaflab-ui/third-party/<component>/.
+pkg_tar(
+    name = "third_party_licences_tar",
+    srcs = ["//leaflab/ui/modelassets:third_party_licences"],
+    mode = "0644",
+    package_dir = "/usr/share/doc/leaflab-ui/third-party",
+    strip_prefix = "modelassets/licences",
+    visibility = ["//visibility:private"],
+)
+
 # Release metadata. domain "leaflab" + name "leaflab-ui" produces the
 # "leaflab-ui" image/app identity, matching api/BUILD.bazel's
 # "leaflab-api" and migrate/BUILD.bazel's "migrate" naming.
 release_app(
     name = "leaflab-ui",
+    additional_tars = [":third_party_licences_tar"],
     app_type = "external-api",
     binary_name = ":leaflab-ui",
     description = "HTMX-based web UI for LeafLab: OIDC sign-in, session-backed identity, and read-only board/sensor views over gRPC",

@@ -1,0 +1,46 @@
+package pages
+
+import (
+	"github.com/whale-net/everything/libs/go/htmxui"
+)
+
+// ModelLicence is one third-party component's notice row on the licences page.
+type ModelLicence struct {
+	ID          string
+	Name        string
+	Version     string
+	Copyright   string
+	LicenceName string
+	LicenceText string
+}
+
+// ModelLicencesPageData is what the third-party licences page renders.
+type ModelLicencesPageData struct {
+	Title     string
+	Username  string
+	Themes    []htmxui.Theme
+	Theme     string
+	Licences  []ModelLicence
+}
+
+// ModelLicencesPage lists the third-party components shipped on the models
+// pages with their version, copyright notice and full licence text.
+templ ModelLicencesPage(data ModelLicencesPageData) {
+	@ModelsLayout(ModelsLayoutData{Title: data.Title, Username: data.Username, Themes: data.Themes, Theme: data.Theme}) {
+		<h1 class="text-2xl font-semibold">Third-party licences</h1>
+		if len(data.Licences) == 0 {
+			<p>No third-party components listed.</p>
+		}
+		for _, licence := range data.Licences {
+			<section id={ "licence-" + licence.ID } class="card bg-base-100 shadow-sm">
+				<div class="card-body space-y-2">
+					<h2 class="card-title">{ licence.Name }</h2>
+					<p>Version { licence.Version }</p>
+					<p>{ licence.Copyright }</p>
+					<p>{ licence.LicenceName }</p>
+					<pre class="whitespace-pre-wrap text-sm">{ licence.LicenceText }</pre>
+				</div>
+			</section>
+		}
+	}
+}

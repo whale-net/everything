@@ -7,9 +7,54 @@ genrule(
     cmd = "cp $< $@",
 )
 
+genrule(
+    name = "three_module_min_js",
+    srcs = ["@leaflab_models_three_module_min_js//file"],
+    outs = ["three.module.min.js"],
+    cmd = "cp $< $@",
+)
+
+genrule(
+    name = "three_core_min_js",
+    srcs = ["@leaflab_models_three_core_min_js//file"],
+    outs = ["three.core.min.js"],
+    cmd = "cp $< $@",
+)
+
+genrule(
+    name = "three_stl_loader_js",
+    srcs = ["@leaflab_models_three_stl_loader_js//file"],
+    outs = ["STLLoader.js"],
+    cmd = "cp $< $@",
+)
+
+genrule(
+    name = "three_orbit_controls_js",
+    srcs = ["@leaflab_models_three_orbit_controls_js//file"],
+    outs = ["OrbitControls.js"],
+    cmd = "cp $< $@",
+)
+
+genrule(
+    name = "third_party_licences",
+    srcs = [
+        "@leaflab_models_three_license//file",
+        "@leaflab_models_daisyui_license//file",
+    ],
+    outs = [
+        "licences/three/LICENSE.txt",
+        "licences/daisyui/LICENSE.txt",
+    ],
+    cmd = "mkdir -p $(@D)/licences/three $(@D)/licences/daisyui && cp $(location @leaflab_models_three_license//file) $(@D)/licences/three/LICENSE.txt && cp $(location @leaflab_models_daisyui_license//file) $(@D)/licences/daisyui/LICENSE.txt",
+    visibility = ["//leaflab/ui:__pkg__"],
+)
+
 go_library(
     name = "modelassets",
-    srcs = ["modelassets.go"],
+    srcs = [
+        "licences.go",
+        "modelassets.go",
+    ],
     embedsrcs = [
         "daisyui.css",
         "theme.js",

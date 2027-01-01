@@ -589,6 +589,7 @@ func (app *App) setupRoutes(mux routeRegistrar) {
 	// Models page assets (handlers_model_assets.go): versioned, self-hosted
 	// files; no RPC is called, so no access token is attached.
 	mux.HandleFunc("GET /models/assets/{version}/{name}", app.auth.RequireAuthFunc(app.handleModelAsset))
+	mux.HandleFunc("GET /models/licences", app.auth.RequireAuthFunc(app.handleModelLicences))
 	// Setup help page (handlers_setup_help.go).
 	mux.HandleFunc("GET /help/setup", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleSetupHelpPage)))
 	mux.HandleFunc("POST /help/setup/messages", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleSetupHelpSend)))
