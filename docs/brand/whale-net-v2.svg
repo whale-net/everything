@@ -19,6 +19,14 @@
   <g clip-path="url(#wn2-bg-clip)">
   <g transform="translate(6 0)">
 
+    <!-- splash -->
+    <path d="M 212 104
+             C 210 80 184 62 152 72
+             C 162 40 210 38 226 70
+             C 238 46 276 48 284 74
+             C 260 66 242 80 238 102 Z"
+          fill="#7FE3FA" stroke="#0B2545" stroke-width="12" stroke-linejoin="round"/>
+
     <!-- far fluke -->
     <path d="M 248 386
              C 296 378 352 384 394 402
@@ -53,9 +61,9 @@
     <ellipse cx="338" cy="184" rx="9" ry="11" fill="#0B2545"/>
 
     <!-- near flipper -->
-    <path d="M 176 266
-             C 140 278 112 302 98 332
-             C 138 342 178 326 196 300"
+    <path d="M 190 276
+             C 154 288 128 312 114 342
+             C 154 352 192 336 210 310"
           fill="#5FD6F2" stroke="#0B2545" stroke-width="12" stroke-linejoin="round" stroke-linecap="round"/>
 
   </g>
