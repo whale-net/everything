@@ -2,6 +2,15 @@
 // Every call is appended to window.__fake.log; writes and erases change the
 // in-page board flash so the harness can compare it before and after.
 
+function fnvBytes(bytes) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < bytes.length; i++) {
+    h ^= bytes[i];
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h.toString(16);
+}
+
 function rec(op, board, extra) {
   window.__fake.log.push({ t: performance.now(), op, board: board || "", ...(extra || {}) });
 }
@@ -59,16 +68,19 @@ export class ESPLoader {
   }
   async writeFlash(opts) {
     for (let i = 0; i < opts.fileArray.length; i++) {
-      // window.__fake.failWrites makes every write fail, as a board write that errors after the erase.
-      if (window.__fake.failWrites) {
-        throw new Error("injected write failure");
-      }
       const file = opts.fileArray[i];
       const bytes = new Uint8Array(file.data.length);
       for (let j = 0; j < file.data.length; j++) {
         bytes[j] = file.data.charCodeAt(j);
       }
-      rec("writeFlash", this.board.name, { address: file.address, length: bytes.length });
+      const hash = fnvBytes(bytes);
+      // window.__fake.failWrites makes every write fail, as a board write that errors after the erase.
+      // window.__fake.failAt = address fails only the write to that address.
+      if (window.__fake.failWrites || window.__fake.failAt === file.address) {
+        rec("writeFlash.failed", this.board.name, { address: file.address, length: bytes.length, hash });
+        throw new Error("injected write failure");
+      }
+      rec("writeFlash", this.board.name, { address: file.address, length: bytes.length, hash });
       this.board.flash.set(bytes, file.address);
       if (opts.reportProgress) {
         opts.reportProgress(i, bytes.length, bytes.length);

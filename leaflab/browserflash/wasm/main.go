@@ -882,6 +882,13 @@ func writeFlow(call flowCall, args []js.Value) map[string]any {
 		}
 		return out
 	}
+	if browserflash.DiscardsIdentityAfterWrite(mode, result.Verified) {
+		sessionMu.Lock()
+		if sessionGen == gen && session.deviceID == current.deviceID {
+			session.identityImage = nil
+		}
+		sessionMu.Unlock()
+	}
 	out := map[string]any{
 		"state":             "written",
 		"message":           result.Message,

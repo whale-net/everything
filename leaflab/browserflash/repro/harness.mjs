@@ -27,6 +27,9 @@
 //                      written, and a corrected second Flash click writes and verifies.
 //   incompatible-release  release listing refuses the board's chip; a refused outcome names
 //                      the release step, gives a plain reason, shows no Try again, and writes nothing.
+//   reenrol-twice      enrol board A, re-enrol it without reload: the second sticker password
+//                      differs and the board holds it; reconnect and a routine re-flash leave it
+//                      unchanged; a failed new-board write on board B then retry reuses its identity.
 
 import http from "node:http";
 import { spawn } from "node:child_process";
@@ -43,7 +46,7 @@ const WASM_EXEC_PATH = process.env.WASM_EXEC_JS;
 const ADAPTER_PATH = process.env.ADAPTER_JS;
 const CHROME = process.env.CHROME_BIN || "/usr/bin/google-chrome";
 const LATE_MS = Number(process.env.REPRO_LATE_MS || 45000);
-const SCENARIOS = ["stall-retry", "reenrol-swap", "normal", "stall-then-flash", "release-502", "part-502", "enrol-502", "connect-network", "connect-not-found", "reenrol-erase-fail", "settings-error", "incompatible-release"];
+const SCENARIOS = ["stall-retry", "reenrol-swap", "normal", "stall-then-flash", "release-502", "part-502", "enrol-502", "connect-network", "connect-not-found", "reenrol-erase-fail", "settings-error", "incompatible-release", "reenrol-twice"];
 
 if (!SCENARIOS.includes(scenario) || !WASM_PATH || !WASM_EXEC_PATH || !ADAPTER_PATH) {
   console.error(`usage: BROWSERFLASH_WASM, WASM_EXEC_JS and ADAPTER_JS must be set; scenario is one of ${SCENARIOS.join(", ")}`);
@@ -268,7 +271,7 @@ async function fullLog() {
 }
 
 const CALL_OPS = (e) => !e.op.startsWith("MARK") && !e.op.startsWith("HARNESS") && e.op !== "ABANDON";
-const MUTATING = (e) => e.op === "writeFlash" || e.op === "eraseFlash";
+const MUTATING = (e) => e.op === "writeFlash" || e.op === "writeFlash.failed" || e.op === "eraseFlash";
 
 function ops(entries) {
   const out = {};
@@ -286,6 +289,7 @@ function check(label, ok, detail) {
 async function enterFormAndWrite(mode) {
   if (mode) await pickMode(mode);
   if (mode === "reenrol") await tick("browser-flash-reenrol-confirm");
+  if (mode === "routine") await tick("browser-flash-routine-confirm");
   await fill("browser-flash-wifi-ssid", "HarnessNet");
   await fill("browser-flash-wifi-password", "harness-pass-123");
   await waitFor(enabled("browser-flash-write"), 10000, "the Flash button to enable");
@@ -414,6 +418,43 @@ async function runReenrolEraseFail() {
   check("after reconnect the withheld reason is visible", withheld.trim().length > 0, `message=${JSON.stringify(withheld)}`);
   check("after reconnect the old password stays off the page",
     !(await cdp.eval(shown("browser-flash-sticker-password"))) && !(await cdp.eval(pageHasPassword(oldPassword))));
+}
+
+// ---- reenrol-twice helpers ----------------------------------------------------------
+const IDENTITY_OFFSET = 0x3d0000;
+const IDENTITY_SIZE = 0x20000;
+const PANEL_PASSWORD = `(document.getElementById('browser-flash-sticker-password-value')||{}).textContent||''`;
+
+// identityHash hashes the board's identity partition as it sits in the fake flash.
+async function identityHash(name) {
+  return cdp.eval(`(()=>{const f=window.__fake.boards[${id(name)}].flash.subarray(${IDENTITY_OFFSET}, ${IDENTITY_OFFSET + IDENTITY_SIZE}); let h=0x811c9dc5; for(let i=0;i<f.length;i++){h^=f[i]; h=Math.imul(h,16777619)>>>0;} return h.toString(16);})()`);
+}
+
+// identityHolds reports whether the board's identity partition stores the sticker password.
+async function identityHolds(name, password) {
+  return cdp.eval(`new TextDecoder('latin1').decode(window.__fake.boards[${id(name)}].flash.subarray(${IDENTITY_OFFSET}, ${IDENTITY_OFFSET + IDENTITY_SIZE})).includes(${id(password)})`);
+}
+
+// waitStickerShown waits for the sticker panel and returns the password it shows.
+async function waitStickerShown(label) {
+  await waitFor(shown("browser-flash-sticker-password"), 60000, label);
+  return cdp.eval(PANEL_PASSWORD);
+}
+
+// recordSticker takes the shown password, records it, and clears the panel with Done.
+async function recordSticker() {
+  const pw = await waitStickerShown("the sticker password panel");
+  await tick("browser-flash-sticker-recorded");
+  await waitFor(enabled("browser-flash-sticker-done"), 5000, "the Done button");
+  await click("browser-flash-sticker-done");
+  await waitFor(`!(${shown("browser-flash-sticker-password")})`, 5000, "the sticker panel to clear");
+  return pw;
+}
+
+// identityWritesOn lists the identity-partition writes to a board, failed ones included.
+async function identityWritesOn(name) {
+  const log = await fullLog();
+  return log.filter((e) => (e.op === "writeFlash" || e.op === "writeFlash.failed") && e.board === name && e.address === IDENTITY_OFFSET);
 }
 
 async function verifyReleaseOnA() {
@@ -611,6 +652,81 @@ async function runSettingsError() {
   await verifyReleaseOnA();
 }
 
+// runReenrolTwice enrols board A, re-enrols it without reloading the page, and checks
+// that each enrolment gets its own password. Reconnect and a routine re-flash must leave
+// the board's identity unchanged. A failed new-board write on board B must retry with the
+// same identity image.
+async function runReenrolTwice() {
+  cfg.delayMs = 0;
+  await plug("A", "unknown");
+  await connectBoard();
+  await enterFormAndWrite("new-board");
+  await waitFor(`${badge} === 'Written and verified'`, 90000, "the first Written and verified badge");
+  const pw1 = await recordSticker();
+  check("the first enrolment shows a 10-character sticker password", pw1.length === 10, `length=${pw1.length}`);
+  check("the board holds the first password", await identityHolds("A", pw1));
+
+  cfg.boardCheck = BOARD_CHECKS.caller;
+  await waitFor(enabled("browser-flash-connect"), 10000, "the Connect button");
+  await click("browser-flash-connect");
+  const stored1 = await waitStickerShown("the stored password after reconnect");
+  await waitFor(shown("browser-flash-mode-panel"), 60000, "the mode panel after reconnect");
+  check("reconnect shows the stored first password unchanged", stored1 === pw1, `stored=${stored1.length}`);
+  await recordSticker();
+
+  await enterFormAndWrite("reenrol");
+  await waitFor(`(()=>{const t=${PANEL_PASSWORD}; return t.length===10 && t!==${id(pw1)};})()`, 90000, "the re-enrolled password");
+  await sleep(1000);
+  const pw2 = await recordSticker();
+  check("a re-enrol without reload gets a different password", pw2.length === 10 && pw2 !== pw1, `pw1=${pw1} pw2=${pw2}`);
+  check("the board holds the second password", await identityHolds("A", pw2));
+  check("the board no longer holds the first password", !(await identityHolds("A", pw1)));
+  const identAfterReenrol = await identityHash("A");
+
+  await waitFor(enabled("browser-flash-connect"), 10000, "the Connect button after re-enrol");
+  await click("browser-flash-connect");
+  const stored2 = await waitStickerShown("the stored password after the second reconnect");
+  await waitFor(shown("browser-flash-mode-panel"), 60000, "the mode panel after the second reconnect");
+  check("reconnect after re-enrol shows the second password", stored2 === pw2);
+  await recordSticker();
+
+  await cdp.eval("window.__fake.log.push({op:'HARNESS routine-write'})");
+  await enterFormAndWrite("routine");
+  await waitFor(`window.__fake.log.slice(window.__fake.log.findIndex(e=>e.op==='HARNESS routine-write')).some(e=>e.op==='transport.setRTS')`, 90000, "the routine re-flash restart");
+  await sleep(2000);
+  const log = await fullLog();
+  const mark = log.findIndex((e) => e.op === "HARNESS routine-write");
+  const routineIdentityWrites = log.slice(mark).filter((e) => e.op === "writeFlash" && e.board === "A" && e.address === IDENTITY_OFFSET);
+  check("a routine re-flash writes no identity partition", routineIdentityWrites.length === 0, `identity writes=${routineIdentityWrites.length}`);
+  check("a routine re-flash leaves the identity partition unchanged", (await identityHash("A")) === identAfterReenrol);
+  check("the board still holds the second password after a routine re-flash", await identityHolds("A", pw2));
+
+  // Failed write then retry on board B, which has never been enrolled.
+  await cdp.eval("window.__fake.failAt = 0x3d0000");
+  await plug("B", "unknown");
+  await waitFor(enabled("browser-flash-connect"), 10000, "the Connect button for board B");
+  await click("browser-flash-connect");
+  await waitFor(shown("browser-flash-mode-panel"), 60000, "the mode panel for board B");
+  await enterFormAndWrite("new-board");
+  await waitFor(`${shown("browser-flash-outcome")} || ${shown("browser-flash-write-failure")}`, 90000, "the failed outcome for board B");
+  await cdp.eval("window.__fake.failAt = null");
+  await waitFor(enabled("browser-flash-connect"), 10000, "the Connect button after the failed write");
+  await click("browser-flash-connect");
+  await waitFor(shown("browser-flash-mode-panel"), 60000, "the mode panel for the retry");
+  await enterFormAndWrite(null);
+  await waitFor(`${badge} === 'Written and verified'`, 90000, "the Written and verified badge after the retry");
+  await sleep(1000);
+  const pwRetry = await recordSticker();
+  const idWrites = await identityWritesOn("B");
+  const failed = idWrites.filter((e) => e.op === "writeFlash.failed");
+  const okWrites = idWrites.filter((e) => e.op === "writeFlash");
+  check("the failed write attempted the identity partition", failed.length >= 1, `failed=${failed.length}`);
+  check("the retry wrote the identity partition", okWrites.length >= 1, `ok=${okWrites.length}`);
+  const hashes = new Set(idWrites.map((e) => e.hash));
+  check("the retry writes the same identity image as the failed write", hashes.size === 1, `distinct hashes=${hashes.size}`);
+  check("the board holds the password shown after the retry", await identityHolds("B", pwRetry));
+}
+
 // ---- main --------------------------------------------------------------------------
 async function main() {
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
@@ -644,6 +760,7 @@ async function main() {
       "reenrol-erase-fail": runReenrolEraseFail,
       "settings-error": runSettingsError,
       "incompatible-release": runIncompatibleRelease,
+      "reenrol-twice": runReenrolTwice,
     };
     await runners[scenario]();
     const failed = results.filter((r) => !r.ok);
