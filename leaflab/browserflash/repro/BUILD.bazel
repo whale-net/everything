@@ -4,6 +4,11 @@
 # Scenarios: stall-retry, reenrol-swap, normal, stall-then-flash, release-502,
 # part-502, enrol-502, connect-network, connect-not-found, reenrol-erase-fail. Needs Chrome at
 # /usr/bin/google-chrome (or CHROME_BIN) and node 22 or newer.
+exports_files(
+    ["page.html"],
+    visibility = ["//leaflab/ui:__pkg__"],
+)
+
 sh_binary(
     name = "repro",
     srcs = ["run_repro.sh"],
