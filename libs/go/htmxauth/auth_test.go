@@ -360,6 +360,47 @@ func TestUserInfoRecord_EmailVerifiedLegacyRowIsFalse(t *testing.T) {
 	assert.False(t, out.EmailVerified)
 }
 
+// TestSessionManager_GetUserInfo_EmailVerified covers the cookie-session
+// read path: the stored bool survives the cookie round trip both ways, and
+// a session without the key at all reads as unverified.
+func TestSessionManager_GetUserInfo_EmailVerified(t *testing.T) {
+	const secret = "test-secret-that-is-at-least-32-bytes-long"
+	sm := NewSessionManager(secret, "test_session")
+
+	cases := []struct {
+		name        string
+		hasValue    bool
+		storedValue bool
+		want        bool
+	}{
+		{name: "true", hasValue: true, storedValue: true, want: true},
+		{name: "false", hasValue: true, storedValue: false, want: false},
+		{name: "absent", hasValue: false, want: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			w := httptest.NewRecorder()
+			sess, err := sm.GetSession(req)
+			require.NoError(t, err)
+			sess.Values["authenticated"] = true
+			sess.Values["sub"] = "u1"
+			if tc.hasValue {
+				sess.Values["email_verified"] = tc.storedValue
+			}
+			require.NoError(t, sess.Save(req, w))
+
+			next := httptest.NewRequest(http.MethodGet, "/", nil)
+			for _, c := range w.Result().Cookies() {
+				next.AddCookie(c)
+			}
+			got, err := sm.GetUserInfo(next)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got.EmailVerified)
+		})
+	}
+}
+
 func TestAuthModeNone_DevUsersSelectionAndToken(t *testing.T) {
 	auth, err := NewAuthenticator(nil, Config{
 		Mode:          AuthModeNone,
