@@ -17,7 +17,8 @@ flute_amp = 3.0;
 profile_n = 288;
 
 /* [Shared latch mount] */
-mount_z0 = 82;            // Rail bottom, below the rim
+// Derived so the rail keeps its distance below the rim at every liner height.
+mount_z0 = liner_h - 18;
 mount_rail_h = 14;
 mount_rail_t = 4.0;       // Protrusion from the shell
 mount_rail_w = 20;        // Dovetail width at the outer face
@@ -81,8 +82,13 @@ module mount_at(angle = 0) {
 
 module mount_socket_cut(height = 30) {
     // Negative dovetail channel. Extrude the full accessory height so it can
-    // slide down over the rail from above.
+    // slide down over the rail from above. The rail's embedded shank shows
+    // through the flute valleys, so clear it too.
     translate([0, 0, -eps])
         linear_extrude(height = height + 2*eps)
-            offset(delta = mount_clearance) polygon(rail_profile());
+            offset(delta = mount_clearance) union() {
+                polygon(rail_profile());
+                translate([-mount_embed, -mount_rail_neck/2])
+                    square([mount_embed, mount_rail_neck]);
+            };
 }

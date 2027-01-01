@@ -26,7 +26,6 @@ standoff_ring_d = 64;     // Diameter across opposite standoffs
 standoff_n = 4;
 
 /* [Mux bay — TCA9548A HW-617, side mounted] */
-bay_z = 58;
 bay_inner_w = 34;         // Y, clears the 21.4 mm board
 bay_inner_h = 38;         // Z, clears the 31.5 mm board
 bay_inner_depth = 20;     // X, clears the 6 mm header plus boards
@@ -36,6 +35,9 @@ board_w = 21.4;           // TCA9548A PCB width (short edge)
 board_h = 31.5;           // TCA9548A PCB length (long edge)
 board_hole_inset = 4.5;   // M3 holes, diagonal corners
 screw_d = 2.8;            // M3 self-tapping pilot
+// Derived: fixed bay height parked just under the rail stop shelf, clearing
+// the standoffs above the floor.
+bay_z = mount_z0 - mount_stop_t - (bay_inner_h/2 + bay_wall) - 0.6;
 
 /* [Quality] */
 $fn = 96;
