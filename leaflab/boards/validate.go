@@ -69,6 +69,7 @@ func Validate(description Description) error {
 		{"button and LED behaviour", len(description.ButtonLED) > 0},
 		{"flashing", len(description.Flashing) > 0},
 		{"provisioning", len(description.Provisioning) > 0},
+		{"first reading", len(description.FirstReading) > 0},
 		{"troubleshooting", len(description.Troubleshooting) > 0},
 	}
 	for _, section := range sections {

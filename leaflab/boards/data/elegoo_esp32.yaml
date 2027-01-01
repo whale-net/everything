@@ -93,7 +93,7 @@ flashing:
       - do: "Choose New board for a board that has never been set up."
         check: "The page says the board is written with firmware and a new identity, the device credential, sticker password and stored settings are replaced, and the new sticker password is shown once at the end."
       - do: "Choose Re-enrol from scratch only when a routine re-flash cannot solve the problem."
-        check: "The page shows a danger-zone confirmation saying this erases the device credential, anti-rollback mark, sticker password and all stored settings before writing a new identity."
+        check: "The page shows a danger-zone confirmation saying this erases the device credential, anti-rollback mark, sticker password and all stored settings before writing a new identity. A routine re-flash keeps the device credential, sticker password and all stored settings."
   - title: "Flash the board"
     summary: "A flash writes the firmware over the USB cable. The page checks everything written before it reports success."
     steps:
@@ -141,6 +141,28 @@ provisioning:
         check: "The page says Wi-Fi is required when the board has no stored network. Use a 2.4 GHz network; 5 GHz networks are not supported."
       - do: "Flash the board and wait for the page to check whether it came back."
         check: "The page says the board is connected running the flashed build, or lists what to try if it has not connected in 5 minutes."
+
+first_reading:
+  - title: "Check a first reading on LeafLab"
+    summary: "Sensors send readings to LeafLab by themselves once the board is online. You do not need to press anything to receive a reading."
+    steps:
+      - do: "Open the board's page in LeafLab and stay on the Overview tab."
+        check: "Before any sensor has reported, a notice says Waiting for a first reading. Each sensor's latest value appears here once the board sends one. Once the board is online, a first reading normally arrives within a minute or two."
+      - do: "In the Last 7 days card, find each sensor by the name you gave it."
+        check: "A sensor with a reading shows its value, a line starting Last reading with the time, and a Reporting badge. A sensor with no reading yet shows a dash instead of a value."
+      - do: "Press the sensor's History button to see its earlier readings."
+        check: "The History page lists a row for each reading the board has sent."
+  - title: "Add a sensor by hand on LeafLab"
+    summary: "When the setup helper cannot make changes for you, you can add a sensor yourself on the board's page. Use this when a sensor you wired is not listed after the board is online."
+    steps:
+      - do: "Open the board's page in LeafLab, choose the Edit tab, and find the Add a sensor chip card."
+        check: "The card shows a Chip type list, an address list, a name box for each measurement the chip reports, and an Add chip button. The address is the unique number the chip answers at on the two sensor wires, called the I2C address."
+      - do: "Choose the Chip type that matches your sensor, keep the suggested address unless you changed the address pin, and type a name such as Temperature."
+        check: "The address list shows the address for your chip, and the name matches what you want to see on the page."
+      - do: "If the sensor is connected through a multiplexer (a switch board that shares one pair of sensor wires between several sensors), choose the multiplexer's address and the channel number the sensor is plugged into."
+        check: "The wiring picker shows the multiplexer address and channel number you chose."
+      - do: "Press Add chip."
+        check: "The new sensor appears in the board's sensor list, and the Overview tab shows it with either a reading or a dash."
 
 troubleshooting:
   - symptom: "no network"
@@ -211,6 +233,26 @@ troubleshooting:
       - "LED pattern"
     cause: "The board's light shows its current mode, or the board has no power."
     next_step: "Match the pattern: one short flash every 3 seconds is normal; an even, fast blink (about two and a half flashes a second) is provisioning mode; a double flash every 1.5 seconds is dev-update mode. No light at all means the board has no power: try another USB cable and socket, then check the light again."
+  - symptom: "sensor not detected"
+    aliases:
+      - "sensor missing"
+      - "sensor not found"
+      - "sensor does not appear"
+      - "new sensor not listed"
+      - "sensor missing behind multiplexer"
+      - "sensor not detected behind mux"
+    cause: "LeafLab has not seen the sensor report, so the board cannot find it on its sensor wires. Likely causes are: the sensor's address does not match the address set in LeafLab (for example its address pin is wired differently); a sensor behind a multiplexer (a switch board that shares one pair of sensor wires between several sensors) is on a different channel number than the one set in LeafLab, or its channel is not switched through; the SDA (data) and SCL (clock) wires are swapped; the sensor needs pull-up resistors (small parts that hold the two wires at a steady high level) and none are fitted; or a wire is loose, or the sensor has no 3.3 V power or ground."
+    next_step: "Unplug the board's USB cable before you touch any wire. Check the sensor's power and ground wires, then check that SDA goes to the board's SDA pin and SCL to its SCL pin. Check the address in the Edit tab matches the address pin on the sensor, and if the sensor is behind a multiplexer check the channel number. Fit pull-up resistors if the sensor needs them and none are fitted. Unplug and plug the board back in to power cycle a hung sensor bus, which can also hide a sensor, and wait for it to restart. Then open the board's page in LeafLab, Edit tab: add the sensor with Add chip at that address and channel, and open the Overview tab to confirm the sensor shows a value and a Reporting badge."
+  - symptom: "sensor not reading"
+    aliases:
+      - "sensor shows no reading"
+      - "sensor has no value"
+      - "sensor value missing"
+      - "dash instead of a value"
+      - "sensor not reading behind multiplexer"
+      - "sensor behind mux not reading"
+    cause: "LeafLab lists the sensor but has no recent value from it. Likely causes are: a wrong channel or address for the sensor (behind a multiplexer, a channel can be listed without being switched through); SDA and SCL swapped; missing pull-up resistors (small parts that hold the two sensor wires at a steady high level); or a hung sensor bus, where the two sensor wires stay busy and need a power cycle (unplugging the board and plugging it back in)."
+    next_step: "Unplug the board's USB cable and plug it back in to power cycle the hung bus. If there is still no value, check the address and, behind a multiplexer, the channel number the sensor is on; check SDA goes to the board's SDA pin and SCL to its SCL pin; and fit pull-up resistors if the sensor needs them. Then open the board's page in LeafLab and check the Overview tab: the sensor shows a value with a line starting Last reading and a Reporting badge. If it only shows a dash, open the Edit tab and confirm the chip's address and channel, then check the Overview tab again."
   - symptom: "hotspot not visible"
     aliases:
       - "no hotspot"
