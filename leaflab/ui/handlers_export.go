@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -238,7 +239,7 @@ func parseExportTimestamp(raw string) (time.Time, error) {
 	return time.Time{}, fmt.Errorf("invalid timestamp %q (expected RFC3339 or Unix seconds)", raw)
 }
 
-func marshalExportFilterSelection(filter *leaflabapipb.ReadingFilter) json.RawMessage {
+func marshalExportFilterSelection(filter *leaflabapipb.ReadingFilter, includeShared bool) json.RawMessage {
 	if filter == nil {
 		return nil
 	}
@@ -246,15 +247,17 @@ func marshalExportFilterSelection(filter *leaflabapipb.ReadingFilter) json.RawMe
 		return nil
 	}
 	payload := struct {
-		SensorIDs   []int64  `json:"sensor_ids,omitempty"`
-		RegionIDs   []int64  `json:"region_ids,omitempty"`
-		BoardIDs    []int64  `json:"board_ids,omitempty"`
-		SensorTypes []string `json:"sensor_types,omitempty"`
+		SensorIDs     []int64  `json:"sensor_ids,omitempty"`
+		RegionIDs     []int64  `json:"region_ids,omitempty"`
+		BoardIDs      []int64  `json:"board_ids,omitempty"`
+		SensorTypes   []string `json:"sensor_types,omitempty"`
+		IncludeShared bool     `json:"include_shared,omitempty"`
 	}{
-		SensorIDs:   filter.SensorIds,
-		RegionIDs:   filter.RegionIds,
-		BoardIDs:    filter.BoardIds,
-		SensorTypes: filter.SensorTypes,
+		SensorIDs:     filter.SensorIds,
+		RegionIDs:     filter.RegionIds,
+		BoardIDs:      filter.BoardIds,
+		SensorTypes:   filter.SensorTypes,
+		IncludeShared: includeShared,
 	}
 	b, err := json.Marshal(payload)
 	if err != nil {
@@ -295,13 +298,17 @@ func parseExportRequest(r *http.Request, audit *exportAuditEntry) (*leaflabapipb
 		return nil, err
 	}
 	sensorTypes := parseExportStringList(q["sensor_type"])
+	includeShared, err := parseExportIncludeShared(q)
+	if err != nil {
+		return nil, err
+	}
 	filter := &leaflabapipb.ReadingFilter{
 		SensorIds:   sensorIDs,
 		RegionIds:   regionIDs,
 		BoardIds:    boardIDs,
 		SensorTypes: sensorTypes,
 	}
-	audit.SelectionJSON = marshalExportFilterSelection(filter)
+	audit.SelectionJSON = marshalExportFilterSelection(filter, includeShared)
 	if len(sensorIDs) == 0 && len(regionIDs) == 0 && len(boardIDs) == 0 && len(sensorTypes) == 0 {
 		return nil, errors.New("at least one filter (sensor_id, region_id, board_id, or sensor_type) is required")
 	}
@@ -325,9 +332,10 @@ func parseExportRequest(r *http.Request, audit *exportAuditEntry) (*leaflabapipb
 	}
 
 	req := &leaflabapipb.ExportReadingsRequest{
-		Filter:   filter,
-		TimeZone: timeZone,
-		Format:   format,
+		Filter:        filter,
+		TimeZone:      timeZone,
+		Format:        format,
+		IncludeShared: includeShared,
 	}
 	if hasPeriod {
 		period, ok := exportPeriodMap[periodRaw]
@@ -354,6 +362,19 @@ func parseExportRequest(r *http.Request, audit *exportAuditEntry) (*leaflabapipb
 	req.From = timestamppb.New(from)
 	req.To = timestamppb.New(to)
 	return req, nil
+}
+
+// parseExportIncludeShared reads the include-shared opt-in ("true" or "1").
+func parseExportIncludeShared(q url.Values) (bool, error) {
+	raw := strings.ToLower(strings.TrimSpace(q.Get("include-shared")))
+	switch raw {
+	case "", "false", "0":
+		return false, nil
+	case "true", "1":
+		return true, nil
+	default:
+		return false, errors.New("include-shared query parameter must be 'true' or 'false'")
+	}
 }
 
 func exportResponseMeta(format leaflabapipb.ExportFormat) (contentType, filename string) {
@@ -525,6 +546,9 @@ func (app *App) handleExport(w http.ResponseWriter, r *http.Request) {
 		}
 		if first.Zone != "" {
 			w.Header().Set("X-Export-Time-Zone", first.Zone)
+		}
+		if first.SharedLeftOut {
+			w.Header().Set("X-Export-Shared-Left-Out", "true")
 		}
 	}
 	w.WriteHeader(http.StatusOK)
