@@ -1,12 +1,15 @@
 package main
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -108,4 +111,107 @@ func TestHandleSetUserTimeZone_InvalidArgumentShowsMessageAndKeepsSaved(t *testi
 			t.Errorf("expected %q in rendered page, got %q", want, body)
 		}
 	}
+}
+
+func settingsSetupAgentCheckbox(t *testing.T, body string) string {
+	t.Helper()
+	marker := `name="enabled" value="1"`
+	start := strings.Index(body, marker)
+	require.NotEqual(t, -1, start, "setup-agent checkbox missing from settings page")
+	inputStart := strings.LastIndex(body[:start], "<input")
+	require.NotEqual(t, -1, inputStart, "setup-agent checkbox input start missing")
+	inputEnd := strings.Index(body[start:], ">")
+	require.NotEqual(t, -1, inputEnd, "setup-agent checkbox input end missing")
+	return body[inputStart : start+inputEnd+1]
+}
+
+func TestHandleSettings_SetupAgentToggleDefaultsOff(t *testing.T) {
+	fake := &fakeLeafLabAPIClient{}
+	app := &App{api: &LeafLabClient{api: fake}}
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/settings", nil)
+	app.handleSettings(rec, req)
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	body := rec.Body.String()
+	assert.Contains(t, body, `action="/settings/setup-agent-changes"`)
+	assert.Contains(t, body, `name="enabled" value="0"`)
+	assert.NotContains(t, settingsSetupAgentCheckbox(t, body), "checked")
+}
+
+func TestHandleSettings_SetupAgentToggleReflectsEnabledAndSaved(t *testing.T) {
+	fake := &fakeLeafLabAPIClient{
+		setupAgentSettingsResp: &leaflabapipb.GetSetupAgentSettingsResponse{SetupAgentChangesEnabled: true},
+	}
+	app := &App{api: &LeafLabClient{api: fake}}
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/settings?saved=setup-agent", nil)
+	app.handleSettings(rec, req)
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	body := rec.Body.String()
+	assert.Contains(t, settingsSetupAgentCheckbox(t, body), "checked")
+	assert.Contains(t, body, "Setup agent setting saved.")
+}
+
+func TestHandleSetSetupAgentChanges_PostValues(t *testing.T) {
+	cases := []struct {
+		name string
+		form url.Values
+		want bool
+	}{
+		{"checkbox on after hidden off", url.Values{"enabled": {"0", "1"}}, true},
+		{"checkbox off", url.Values{"enabled": {"0"}}, false},
+		{"missing field is off", url.Values{}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := &fakeLeafLabAPIClient{}
+			app := &App{api: &LeafLabClient{api: fake}}
+
+			req := httptest.NewRequest(http.MethodPost, "/settings/setup-agent-changes", strings.NewReader(tc.form.Encode()))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			rec := httptest.NewRecorder()
+
+			app.handleSetSetupAgentChanges(rec, req)
+
+			require.Equal(t, http.StatusSeeOther, rec.Code)
+			assert.Equal(t, "/settings?saved=setup-agent", rec.Header().Get("Location"))
+			require.Len(t, fake.setSetupAgentChangesReqs, 1)
+			assert.Equal(t, tc.want, fake.setSetupAgentChangesReqs[0].GetEnabled())
+		})
+	}
+}
+
+func TestHandleSetSetupAgentChanges_RefusedShowsMessage(t *testing.T) {
+	fake := &fakeLeafLabAPIClient{
+		setSetupAgentChangesErr: status.Error(codes.PermissionDenied, "an agent cannot change the setup-agent change setting; use LeafLab's pages instead"),
+	}
+	app := &App{api: &LeafLabClient{api: fake}}
+
+	form := url.Values{"enabled": {"1"}}
+	req := httptest.NewRequest(http.MethodPost, "/settings/setup-agent-changes", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec := httptest.NewRecorder()
+
+	app.handleSetSetupAgentChanges(rec, req)
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), "an agent cannot change the setup-agent change setting")
+	assert.NotContains(t, rec.Body.String(), "Setup agent setting saved.")
+}
+
+func TestHandleSettings_SetupAgentLoadFailureShowsMessage(t *testing.T) {
+	fake := &fakeLeafLabAPIClient{setupAgentSettingsErr: errors.New("settings unavailable")}
+	app := &App{api: &LeafLabClient{api: fake}}
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/settings", nil)
+	app.handleSettings(rec, req)
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), "Failed to load setup-agent settings.")
+	assert.Contains(t, rec.Body.String(), "<select")
 }

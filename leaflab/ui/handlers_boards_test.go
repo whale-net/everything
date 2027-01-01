@@ -94,11 +94,15 @@ type fakeLeafLabAPIClient struct {
 	setBoardRegionReqs []*leaflabapipb.SetBoardRegionRequest
 
 	// -- M8b-12: user settings fixtures --
-	userSettingsResp *leaflabapipb.GetUserSettingsResponse
-	userSettingsErr  error
-	setTimeZoneResp  *leaflabapipb.SetUserTimeZoneResponse
-	setTimeZoneErr   error
-	setTimeZoneReqs  []*leaflabapipb.SetUserTimeZoneRequest
+	userSettingsResp         *leaflabapipb.GetUserSettingsResponse
+	userSettingsErr          error
+	setTimeZoneResp          *leaflabapipb.SetUserTimeZoneResponse
+	setTimeZoneErr           error
+	setTimeZoneReqs          []*leaflabapipb.SetUserTimeZoneRequest
+	setupAgentSettingsResp   *leaflabapipb.GetSetupAgentSettingsResponse
+	setupAgentSettingsErr    error
+	setSetupAgentChangesErr  error
+	setSetupAgentChangesReqs []*leaflabapipb.SetSetupAgentChangesRequest
 
 	// -- M9-8: sensor-type dashboard fixtures --
 	listSensorTypesResp *leaflabapipb.ListSensorTypesResponse
@@ -321,10 +325,20 @@ func (f *fakeLeafLabAPIClient) SetUserTimeZone(ctx context.Context, in *leaflaba
 }
 
 func (f *fakeLeafLabAPIClient) GetSetupAgentSettings(context.Context, *leaflabapipb.GetSetupAgentSettingsRequest, ...grpc.CallOption) (*leaflabapipb.GetSetupAgentSettingsResponse, error) {
+	if f.setupAgentSettingsErr != nil {
+		return nil, f.setupAgentSettingsErr
+	}
+	if f.setupAgentSettingsResp != nil {
+		return f.setupAgentSettingsResp, nil
+	}
 	return &leaflabapipb.GetSetupAgentSettingsResponse{}, nil
 }
 
 func (f *fakeLeafLabAPIClient) SetSetupAgentChanges(_ context.Context, in *leaflabapipb.SetSetupAgentChangesRequest, _ ...grpc.CallOption) (*leaflabapipb.SetSetupAgentChangesResponse, error) {
+	f.setSetupAgentChangesReqs = append(f.setSetupAgentChangesReqs, in)
+	if f.setSetupAgentChangesErr != nil {
+		return nil, f.setSetupAgentChangesErr
+	}
 	return &leaflabapipb.SetSetupAgentChangesResponse{SetupAgentChangesEnabled: in.GetEnabled()}, nil
 }
 
