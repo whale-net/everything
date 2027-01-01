@@ -22,6 +22,9 @@ import (
 // AddSensorChip records one sensor per named measurement and sends the board its
 // whole composed config.
 func (s *LeafLabAPIServer) AddSensorChip(ctx context.Context, req *pb.AddSensorChipRequest) (*pb.AddSensorChipResponse, error) {
+	if err := s.refuseSupportCall(ctx); err != nil {
+		return nil, err
+	}
 	if err := s.authorizeSensorChange(ctx, req.BoardId); err != nil {
 		return nil, err
 	}
@@ -64,6 +67,9 @@ func (s *LeafLabAPIServer) AddSensorChip(ctx context.Context, req *pb.AddSensorC
 
 // RewireChip moves every sensor on a chip to its new address and position.
 func (s *LeafLabAPIServer) RewireChip(ctx context.Context, req *pb.RewireChipRequest) (*pb.RewireChipResponse, error) {
+	if err := s.refuseSupportCall(ctx); err != nil {
+		return nil, err
+	}
 	boardID, ok, err := s.repo.GetBoardIDForSensor(ctx, req.SensorId)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "sensor lookup: %v", err)
@@ -139,6 +145,26 @@ func (s *LeafLabAPIServer) GetSensorChange(ctx context.Context, req *pb.GetSenso
 	if !ok {
 		return nil, notFound
 	}
+	supportReq, supportActive, err := s.resolveSupportForRequest(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if supportActive {
+		views := make([]supportView, 0, 1+len(visible.Sensors))
+		bv, err := s.supportBoardView(ctx, rec.BoardID)
+		if err != nil {
+			return nil, err
+		}
+		views = append(views, bv)
+		for _, sensor := range visible.Sensors {
+			if sensor.SensorID != nil {
+				views = append(views, s.supportSensorView(ctx, *sensor.SensorID, sensor.Name))
+			}
+		}
+		if err := s.recordSupportViews(ctx, supportReq, views...); err != nil {
+			return nil, err
+		}
+	}
 	return &pb.GetSensorChangeResponse{Change: sensorChangeProto(visible, time.Now())}, nil
 }
 
@@ -168,6 +194,28 @@ func (s *LeafLabAPIServer) ListSensorChanges(ctx context.Context, req *pb.ListSe
 			continue
 		}
 		resp.Changes = append(resp.Changes, sensorChangeProto(visible, now))
+	}
+	supportReq, supportActive, err := s.resolveSupportForRequest(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if supportActive {
+		views := make([]supportView, 0, 1+len(resp.Changes))
+		bv, err := s.supportBoardView(ctx, req.BoardId)
+		if err != nil {
+			return nil, err
+		}
+		views = append(views, bv)
+		for _, change := range resp.Changes {
+			for _, sensor := range change.Sensors {
+				if sensor.GetSensorId() != 0 {
+					views = append(views, s.supportSensorView(ctx, sensor.GetSensorId(), sensor.GetName()))
+				}
+			}
+		}
+		if err := s.recordSupportViews(ctx, supportReq, views...); err != nil {
+			return nil, err
+		}
 	}
 	return resp, nil
 }

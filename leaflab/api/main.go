@@ -198,8 +198,8 @@ func newGRPCServer(api pb.LeafLabAPIServer, unaryAuth grpc.UnaryServerIntercepto
 func newGRPCServerWithClaims(api pb.LeafLabAPIServer, unaryAuth grpc.UnaryServerInterceptor, streamAuth grpc.StreamServerInterceptor, tokens apiTokenStore, claims *whagentAuth, grantClientID string, writeClientIDs []string) *grpc.Server {
 	server := grpc.NewServer(
 		grpc.StatsHandler(otelgrpc.NewServerHandler()),
-		grpc.ChainUnaryInterceptor(logging.NewUnaryServerLoggingInterceptor("grpc"), selectiveUnaryInterceptorWithClaims(unaryAuth, tokens, claims, writeClientIDs...), grantClientUnaryInterceptor(grantClientID)),
-		grpc.ChainStreamInterceptor(logging.NewStreamServerLoggingInterceptor("grpc"), selectiveStreamInterceptorWithClaims(streamAuth, tokens, claims, writeClientIDs...), grantClientStreamInterceptor(grantClientID)),
+		grpc.ChainUnaryInterceptor(logging.NewUnaryServerLoggingInterceptor("grpc"), selectiveUnaryInterceptorWithClaims(unaryAuth, tokens, claims, writeClientIDs...), grantClientUnaryInterceptor(grantClientID), supportAccessUnaryInterceptor(api)),
+		grpc.ChainStreamInterceptor(logging.NewStreamServerLoggingInterceptor("grpc"), selectiveStreamInterceptorWithClaims(streamAuth, tokens, claims, writeClientIDs...), grantClientStreamInterceptor(grantClientID), supportAccessStreamInterceptor(api)),
 	)
 	pb.RegisterLeafLabAPIServer(server, api)
 	reflection.Register(server)

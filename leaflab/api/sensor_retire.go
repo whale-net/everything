@@ -18,6 +18,9 @@ import (
 // which may be empty. A config the broker does not take is sent again by
 // leaflab-processor, so the retirement stands.
 func (s *LeafLabAPIServer) RetireSensor(ctx context.Context, req *pb.RetireSensorRequest) (*pb.RetireSensorResponse, error) {
+	if err := s.refuseSupportCall(ctx); err != nil {
+		return nil, err
+	}
 	boardID, ok, err := s.repo.GetBoardIDForSensor(ctx, req.SensorId)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "sensor lookup: %v", err)

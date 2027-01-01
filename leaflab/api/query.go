@@ -1290,6 +1290,31 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 	resp.ExcludedInvalidCount = totalExcluded
 	resp.Owners = contentOwnersForBoards(responseOwners)
 
+	supportReq, supportActive, err := s.resolveSupportRead(ctx, readerID)
+	if err != nil {
+		return nil, err
+	}
+	if supportActive {
+		views := make([]supportView, 0, len(resp.Series)*2)
+		seenBoards := map[int64]bool{}
+		for _, series := range resp.Series {
+			if series.BoardId != 0 && !seenBoards[series.BoardId] {
+				seenBoards[series.BoardId] = true
+				name := series.BoardName
+				if name == "" {
+					name = visibleBoards[series.BoardId].DeviceID
+				}
+				views = append(views, supportView{Kind: SupportViewBoard, ItemID: series.BoardId, Name: name})
+			}
+			if series.SensorId != 0 {
+				views = append(views, s.supportSensorView(ctx, series.SensorId, series.SensorName))
+			}
+		}
+		if err := s.recordSupportViews(ctx, supportReq, views...); err != nil {
+			return nil, err
+		}
+	}
+
 	s.logger.Info("readings queried",
 		"sensor_count", len(sensors),
 		"series_count", len(resp.Series),

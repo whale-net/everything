@@ -207,6 +207,9 @@ func (w *exportStreamWriter) flush() error {
 // are capped at maxConcurrentExports per replica.
 func (s *LeafLabAPIServer) ExportReadings(req *pb.ExportReadingsRequest, stream pb.LeafLabAPI_ExportReadingsServer) error {
 	ctx := stream.Context()
+	if err := s.refuseSupportCall(ctx); err != nil {
+		return err
+	}
 	nowFn := s.now
 	if nowFn == nil {
 		nowFn = time.Now

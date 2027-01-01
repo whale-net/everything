@@ -132,9 +132,10 @@ func (r *Repository) ListSensors(ctx context.Context, filter SensorFilter) ([]Se
 
 // sensorReadScope is the part of the sensor tables one caller may read.
 type sensorReadScope struct {
-	boards  map[int64]VisibleBoard
-	regions map[int64]VisibleRegion
-	hidden  map[int64]bool
+	ReaderID int64
+	boards   map[int64]VisibleBoard
+	regions  map[int64]VisibleRegion
+	hidden   map[int64]bool
 }
 
 // sensorScopeFor loads the caller's read scope. A caller with no leaflab_user
@@ -156,7 +157,7 @@ func (s *LeafLabAPIServer) sensorScopeFor(ctx context.Context) (sensorReadScope,
 	if err != nil {
 		return sensorReadScope{}, status.Errorf(codes.Internal, "list hidden sensors: %v", err)
 	}
-	return sensorReadScope{boards: boards, regions: regions, hidden: hidden}, nil
+	return sensorReadScope{ReaderID: readerID, boards: boards, regions: regions, hidden: hidden}, nil
 }
 
 // visibleSensorRows returns the sensors in scope that match req's filters.
@@ -224,6 +225,10 @@ func (s *LeafLabAPIServer) ListSensorTypes(ctx context.Context, req *pb.ListSens
 	if err != nil {
 		return nil, err
 	}
+	supportReq, supportActive, err := s.resolveSupportRead(ctx, scope.ReaderID)
+	if err != nil {
+		return nil, err
+	}
 	rows, err := s.visibleSensorRows(ctx, scope, nil)
 	if err != nil {
 		return nil, err
@@ -244,6 +249,17 @@ func (s *LeafLabAPIServer) ListSensorTypes(ctx context.Context, req *pb.ListSens
 		}
 	}
 	sort.Strings(types)
+	if supportActive {
+		views := make([]supportView, 0, len(rows))
+		for _, row := range rows {
+			if seen[row.SensorType] {
+				views = append(views, supportView{Kind: SupportViewSensor, ItemID: row.SensorID, Name: row.SensorName})
+			}
+		}
+		if err := s.recordSupportViews(ctx, supportReq, views...); err != nil {
+			return nil, err
+		}
+	}
 	return &pb.ListSensorTypesResponse{SensorTypes: types, SharedLeftOut: sharedLeftOut}, nil
 }
 
@@ -253,6 +269,10 @@ func (s *LeafLabAPIServer) ListSensorTypes(ctx context.Context, req *pb.ListSens
 // board.
 func (s *LeafLabAPIServer) ListSensors(ctx context.Context, req *pb.ListSensorsRequest) (*pb.ListSensorsResponse, error) {
 	scope, err := s.sensorScopeFor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	supportReq, supportActive, err := s.resolveSupportRead(ctx, scope.ReaderID)
 	if err != nil {
 		return nil, err
 	}
@@ -289,6 +309,15 @@ func (s *LeafLabAPIServer) ListSensors(ctx context.Context, req *pb.ListSensorsR
 			OwnerDisplayName:    board.OwnerDisplayName,
 			AccessLevel:         boardAccessLevelString(board),
 		})
+	}
+	if supportActive {
+		views := make([]supportView, 0, len(sensors))
+		for _, sensor := range sensors {
+			views = append(views, supportView{Kind: SupportViewSensor, ItemID: sensor.SensorId, Name: sensor.SensorName})
+		}
+		if err := s.recordSupportViews(ctx, supportReq, views...); err != nil {
+			return nil, err
+		}
 	}
 	return &pb.ListSensorsResponse{Sensors: sensors, SharedLeftOut: sharedLeftOut}, nil
 }

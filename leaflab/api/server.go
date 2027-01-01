@@ -403,6 +403,9 @@ func validateRegionName(name string) error {
 }
 
 func (s *LeafLabAPIServer) PushDeviceConfig(ctx context.Context, req *pb.PushDeviceConfigRequest) (*pb.PushDeviceConfigResponse, error) {
+	if err := s.refuseSupportCall(ctx); err != nil {
+		return nil, err
+	}
 	if err := validateDeviceID(req.DeviceId); err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
@@ -514,6 +517,19 @@ func (s *LeafLabAPIServer) GetDeviceConfig(ctx context.Context, req *pb.GetDevic
 	if v.Shared {
 		return &pb.GetDeviceConfigResponse{Found: false}, nil
 	}
+	supportReq, supportActive, err := s.resolveSupportForRequest(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if supportActive {
+		bv, err := s.supportBoardView(ctx, boardID, req.DeviceId)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.recordSupportViews(ctx, supportReq, bv); err != nil {
+			return nil, err
+		}
+	}
 
 	cfg, err := s.repo.GetLatestAcceptedConfig(ctx, req.DeviceId)
 	if err != nil {
@@ -540,6 +556,21 @@ func (s *LeafLabAPIServer) GetDeviceConfig(ctx context.Context, req *pb.GetDevic
 		return nil, status.Errorf(codes.Internal, "list hidden sensors: %v", err)
 	}
 	cfg = filterDeviceConfigForCaller(cfg, evidence, hidden, owned)
+	if supportActive {
+		views := make([]supportView, 0, len(cfg.GetSensors()))
+		for _, sc := range cfg.GetSensors() {
+			for _, ev := range evidence {
+				if hidden[ev.SensorID] || ev.CurrentName != sc.GetName() {
+					continue
+				}
+				views = append(views, supportView{Kind: SupportViewSensor, ItemID: ev.SensorID, Name: sc.GetName()})
+				break
+			}
+		}
+		if err := s.recordSupportViews(ctx, supportReq, views...); err != nil {
+			return nil, err
+		}
+	}
 
 	s.logger.Info("device config requested", "device_id", req.DeviceId, "version", cfg.Version)
 	return &pb.GetDeviceConfigResponse{Config: cfg, Found: true}, nil
@@ -547,6 +578,10 @@ func (s *LeafLabAPIServer) GetDeviceConfig(ctx context.Context, req *pb.GetDevic
 
 func (s *LeafLabAPIServer) ListBoards(ctx context.Context, req *pb.ListBoardsRequest) (*pb.ListBoardsResponse, error) {
 	callerUserID, err := s.callerUserIDForRead(ctx)
+	if err != nil {
+		return nil, err
+	}
+	supportReq, supportActive, err := s.resolveSupportRead(ctx, callerUserID)
 	if err != nil {
 		return nil, err
 	}
@@ -576,6 +611,19 @@ func (s *LeafLabAPIServer) ListBoards(ctx context.Context, req *pb.ListBoardsReq
 			AccessLevel:      boardAccessLevelString(v),
 		})
 	}
+	if supportActive {
+		views := make([]supportView, 0, len(boards))
+		for _, b := range boards {
+			bv, err := s.supportBoardView(ctx, b.BoardId, b.DeviceId)
+			if err != nil {
+				return nil, err
+			}
+			views = append(views, bv)
+		}
+		if err := s.recordSupportViews(ctx, supportReq, views...); err != nil {
+			return nil, err
+		}
+	}
 	s.logger.Info("boards listed", "count", len(boards))
 	return &pb.ListBoardsResponse{Boards: boards, SharedLeftOut: sharedLeftOut}, nil
 }
@@ -601,6 +649,10 @@ func boardOnline(lastHeard *time.Time, now time.Time) bool {
 // window does not count, and a recorded region the caller does not own is blank.
 func (s *LeafLabAPIServer) ListBoardsWithState(ctx context.Context, req *pb.ListBoardsWithStateRequest) (*pb.ListBoardsWithStateResponse, error) {
 	callerUserID, err := s.callerUserIDForRead(ctx)
+	if err != nil {
+		return nil, err
+	}
+	supportReq, supportActive, err := s.resolveSupportRead(ctx, callerUserID)
 	if err != nil {
 		return nil, err
 	}
@@ -638,7 +690,7 @@ func (s *LeafLabAPIServer) ListBoardsWithState(ctx context.Context, req *pb.List
 			ownerDisplayName = r.Owner.DisplayName
 		}
 		var owner *pb.LeafLabUser
-		if !v.Shared {
+		if !v.Shared && !v.Support {
 			owner = ownerToProto(r.Owner)
 		}
 		bw := &pb.BoardWithState{
@@ -680,6 +732,19 @@ func (s *LeafLabAPIServer) ListBoardsWithState(ctx context.Context, req *pb.List
 		}
 	}
 
+	if supportActive {
+		views := make([]supportView, 0, len(boards))
+		for _, b := range boards {
+			name := b.BoardName
+			if name == "" {
+				name = b.DeviceId
+			}
+			views = append(views, supportView{Kind: SupportViewBoard, ItemID: b.BoardId, Name: name})
+		}
+		if err := s.recordSupportViews(ctx, supportReq, views...); err != nil {
+			return nil, err
+		}
+	}
 	s.logger.Info("boards with state listed", "count", len(boards))
 	return &pb.ListBoardsWithStateResponse{Boards: boards, CallerIsAdmin: callerIsAdmin, SharedLeftOut: sharedLeftOut}, nil
 }
@@ -695,6 +760,10 @@ func (s *LeafLabAPIServer) ListBoardsWithState(ctx context.Context, req *pb.List
 // OK response with an empty sensor list.
 func (s *LeafLabAPIServer) GetBoardDetail(ctx context.Context, req *pb.GetBoardDetailRequest) (*pb.GetBoardDetailResponse, error) {
 	callerUserID, err := s.callerUserIDForRead(ctx)
+	if err != nil {
+		return nil, err
+	}
+	supportReq, supportActive, err := s.resolveSupportRead(ctx, callerUserID)
 	if err != nil {
 		return nil, err
 	}
@@ -789,8 +858,22 @@ func (s *LeafLabAPIServer) GetBoardDetail(ctx context.Context, req *pb.GetBoardD
 		ownerDisplayName = identity.Owner.DisplayName
 	}
 	var owner *pb.LeafLabUser
-	if !visible.Shared {
+	if !visible.Shared && !visible.Support {
 		owner = ownerToProto(identity.Owner)
+	}
+	if supportActive {
+		views := make([]supportView, 0, 1+len(sensors))
+		bv := supportView{Kind: SupportViewBoard, ItemID: req.BoardId, Name: boardNameOrEmpty(identity.BoardName)}
+		if bv.Name == "" {
+			bv.Name = identity.DeviceID
+		}
+		views = append(views, bv)
+		for _, sd := range sensors {
+			views = append(views, supportView{Kind: SupportViewSensor, ItemID: sd.SensorId, Name: sd.SensorName})
+		}
+		if err := s.recordSupportViews(ctx, supportReq, views...); err != nil {
+			return nil, err
+		}
 	}
 	s.logger.Info("board detail listed", "board_id", req.BoardId, "sensor_count", len(sensors))
 	return &pb.GetBoardDetailResponse{
@@ -847,6 +930,15 @@ func (s *LeafLabAPIServer) GetSensorReadingHistory(ctx context.Context, req *pb.
 	if err != nil {
 		return nil, err
 	}
+	supportReq, supportActive, err := s.resolveSupportForRequest(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if supportActive {
+		if err := s.recordSupportViews(ctx, supportReq, s.supportSensorView(ctx, req.SensorId, "")); err != nil {
+			return nil, err
+		}
+	}
 	from = v.Clamp(from)
 	if !to.After(from) {
 		return &pb.GetSensorReadingHistoryResponse{
@@ -900,6 +992,9 @@ func (s *LeafLabAPIServer) GetSensorReadingHistory(ctx context.Context, req *pb.
 // CreateEnrolmentCode issues a one-time enrolment code to any signed-in user.
 // The code is returned in the response only; it is never logged.
 func (s *LeafLabAPIServer) CreateEnrolmentCode(ctx context.Context, _ *pb.CreateEnrolmentCodeRequest) (*pb.CreateEnrolmentCodeResponse, error) {
+	if err := s.refuseSupportCall(ctx); err != nil {
+		return nil, err
+	}
 	callerUserID, err := s.callerUserID(ctx)
 	if err != nil {
 		return nil, err
@@ -915,6 +1010,9 @@ func (s *LeafLabAPIServer) CreateEnrolmentCode(ctx context.Context, _ *pb.Create
 // CreateRepairCode issues a re-pair code for a board the caller currently
 // owns; any other caller (including for an unowned board) is refused.
 func (s *LeafLabAPIServer) CreateRepairCode(ctx context.Context, req *pb.CreateRepairCodeRequest) (*pb.CreateRepairCodeResponse, error) {
+	if err := s.refuseSupportCall(ctx); err != nil {
+		return nil, err
+	}
 	if _, err := s.repo.GetBoardIdentity(ctx, req.BoardId); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, status.Errorf(codes.NotFound, "board %d not found", req.BoardId)
@@ -949,6 +1047,9 @@ func devOfferNudgeRoutingKey(deviceID string) string {
 // RequestDevUpload returns a short-lived presigned PUT for a dev image for a
 // board the caller owns. The URL is never logged.
 func (s *LeafLabAPIServer) RequestDevUpload(ctx context.Context, req *pb.RequestDevUploadRequest) (*pb.RequestDevUploadResponse, error) {
+	if err := s.refuseSupportCall(ctx); err != nil {
+		return nil, err
+	}
 	if err := s.requireExistingBoard(ctx, req.BoardId); err != nil {
 		return nil, err
 	}
@@ -981,6 +1082,9 @@ func (s *LeafLabAPIServer) RequestDevUpload(ctx context.Context, req *pb.Request
 // nudge is logged and does not fail the call: the board picks the offer up
 // at its next credential exchange.
 func (s *LeafLabAPIServer) QueueDevOffer(ctx context.Context, req *pb.QueueDevOfferRequest) (*pb.QueueDevOfferResponse, error) {
+	if err := s.refuseSupportCall(ctx); err != nil {
+		return nil, err
+	}
 	if err := s.requireExistingBoard(ctx, req.BoardId); err != nil {
 		return nil, err
 	}
@@ -1031,6 +1135,19 @@ func (s *LeafLabAPIServer) GetBoardFirmwareStatus(ctx context.Context, req *pb.G
 	}
 	if v.Shared {
 		return nil, status.Errorf(codes.NotFound, "board %d not found", req.BoardId)
+	}
+	supportReq, supportActive, err := s.resolveSupportForRequest(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if supportActive {
+		bv, err := s.supportBoardView(ctx, req.BoardId)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.recordSupportViews(ctx, supportReq, bv); err != nil {
+			return nil, err
+		}
 	}
 	row, found, err := s.currentFirmwareReport(ctx, v)
 	if err != nil {
@@ -1086,6 +1203,19 @@ func (s *LeafLabAPIServer) GetBoardFirmwareHistory(ctx context.Context, req *pb.
 	}
 	if v.Shared {
 		return nil, status.Errorf(codes.NotFound, "board %d not found", req.BoardId)
+	}
+	supportReq, supportActive, err := s.resolveSupportForRequest(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if supportActive {
+		bv, err := s.supportBoardView(ctx, req.BoardId)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.recordSupportViews(ctx, supportReq, bv); err != nil {
+			return nil, err
+		}
 	}
 	report, reported, err := s.currentFirmwareReport(ctx, v)
 	if err != nil {
@@ -1293,6 +1423,9 @@ func (s *LeafLabAPIServer) approvalNeededReleases(ctx context.Context, reports m
 // so the owner must wait for a report of their own. A failed nudge is logged
 // and does not fail the call.
 func (s *LeafLabAPIServer) ApproveRelease(ctx context.Context, req *pb.ApproveReleaseRequest) (*pb.ApproveReleaseResponse, error) {
+	if err := s.refuseSupportCall(ctx); err != nil {
+		return nil, err
+	}
 	if err := s.requireExistingBoard(ctx, req.BoardId); err != nil {
 		return nil, err
 	}
@@ -1413,6 +1546,9 @@ var sha256Hex = regexp.MustCompile(`^[0-9a-fA-F]{64}$`)
 // no length limit, no character-set restriction, and no uniqueness check
 // across boards -- a decided non-goal for this milestone, not a deferral.
 func (s *LeafLabAPIServer) RenameBoard(ctx context.Context, req *pb.RenameBoardRequest) (*pb.RenameBoardResponse, error) {
+	if err := s.refuseSupportCall(ctx); err != nil {
+		return nil, err
+	}
 	if _, err := s.repo.GetBoardIdentity(ctx, req.BoardId); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, status.Errorf(codes.NotFound, "board %d not found", req.BoardId)
@@ -1502,6 +1638,9 @@ func retireConsentError(retire []configcompose.Retirement) error {
 // (see this task's issue § "Interaction with manifest ingest"), converged
 // by FR9's corrective push (#1772), not by this RPC.
 func (s *LeafLabAPIServer) RenameSensor(ctx context.Context, req *pb.RenameSensorRequest) (*pb.RenameSensorResponse, error) {
+	if err := s.refuseSupportCall(ctx); err != nil {
+		return nil, err
+	}
 	if strings.TrimSpace(req.Name) == "" {
 		return nil, status.Error(codes.InvalidArgument, "name must not be empty")
 	}
@@ -1559,6 +1698,9 @@ func (s *LeafLabAPIServer) RenameSensor(ctx context.Context, req *pb.RenameSenso
 // its ack never writes placement (NFR4): PlaceSensor is the sole writer of
 // sensor.region_id / sensor_region_history.
 func (s *LeafLabAPIServer) PlaceSensor(ctx context.Context, req *pb.PlaceSensorRequest) (*pb.PlaceSensorResponse, error) {
+	if err := s.refuseSupportCall(ctx); err != nil {
+		return nil, err
+	}
 	if req.RegionId <= 0 {
 		return nil, status.Error(codes.InvalidArgument, "region_id must identify an existing region")
 	}
@@ -1596,6 +1738,9 @@ func (s *LeafLabAPIServer) PlaceSensor(ctx context.Context, req *pb.PlaceSensorR
 // requireAdmin runs first, before any repository access (FR14) -- a
 // non-admin caller never reaches s.repo.ListOwnedBoards.
 func (s *LeafLabAPIServer) ListOwnedBoards(ctx context.Context, _ *pb.ListOwnedBoardsRequest) (*pb.ListOwnedBoardsResponse, error) {
+	if err := s.refuseSupportCall(ctx); err != nil {
+		return nil, err
+	}
 	if _, err := s.requireAdmin(ctx); err != nil {
 		return nil, err
 	}
@@ -1633,6 +1778,9 @@ func (s *LeafLabAPIServer) ListOwnedBoards(ctx context.Context, _ *pb.ListOwnedB
 // history with a zero-length interval); an unknown new owner is NotFound,
 // checked via LeafLabUserExists before the write.
 func (s *LeafLabAPIServer) ReassignBoardOwner(ctx context.Context, req *pb.ReassignBoardOwnerRequest) (*pb.ReassignBoardOwnerResponse, error) {
+	if err := s.refuseSupportCall(ctx); err != nil {
+		return nil, err
+	}
 	if _, err := s.requireAdmin(ctx); err != nil {
 		return nil, err
 	}
@@ -1682,6 +1830,9 @@ func (s *LeafLabAPIServer) ReassignBoardOwner(ctx context.Context, req *pb.Reass
 // FailedPrecondition (already unowned, nothing to clear) -- the repository
 // is never called for an unowned board_id.
 func (s *LeafLabAPIServer) ClearBoardOwner(ctx context.Context, req *pb.ClearBoardOwnerRequest) (*pb.ClearBoardOwnerResponse, error) {
+	if err := s.refuseSupportCall(ctx); err != nil {
+		return nil, err
+	}
 	if _, err := s.requireAdmin(ctx); err != nil {
 		return nil, err
 	}
@@ -1709,6 +1860,9 @@ func (s *LeafLabAPIServer) ClearBoardOwner(ctx context.Context, req *pb.ClearBoa
 // ReleaseBoard ends the caller's ownership of a board and revokes its device
 // credential. Owner only, with no admin bypass (admins use ClearBoardOwner).
 func (s *LeafLabAPIServer) ReleaseBoard(ctx context.Context, req *pb.ReleaseBoardRequest) (*pb.ReleaseBoardResponse, error) {
+	if err := s.refuseSupportCall(ctx); err != nil {
+		return nil, err
+	}
 	if err := s.requireExistingBoard(ctx, req.BoardId); err != nil {
 		return nil, err
 	}
@@ -1733,6 +1887,9 @@ func (s *LeafLabAPIServer) ReleaseBoard(ctx context.Context, req *pb.ReleaseBoar
 // LeafLabUserRow carries no such field to begin with, so there is nothing
 // to strip here.
 func (s *LeafLabAPIServer) ListUsers(ctx context.Context, _ *pb.ListUsersRequest) (*pb.ListUsersResponse, error) {
+	if err := s.refuseSupportCall(ctx); err != nil {
+		return nil, err
+	}
 	if _, err := s.requireAdmin(ctx); err != nil {
 		return nil, err
 	}
@@ -1773,6 +1930,9 @@ func (s *LeafLabAPIServer) ListUsers(ctx context.Context, _ *pb.ListUsersRequest
 // No device round trip is involved or awaited (LB2/NFR1): this is a
 // pure Postgres write, visible to the next read immediately.
 func (s *LeafLabAPIServer) CreateRegion(ctx context.Context, req *pb.CreateRegionRequest) (*pb.CreateRegionResponse, error) {
+	if err := s.refuseSupportCall(ctx); err != nil {
+		return nil, err
+	}
 	callerUserID, err := s.callerUserID(ctx)
 	if err != nil {
 		return nil, err
@@ -1811,6 +1971,9 @@ func (s *LeafLabAPIServer) CreateRegion(ctx context.Context, req *pb.CreateRegio
 // validation, so a denied caller's request reaches no write. Pure Postgres
 // write, no device round trip (LB2/NFR1).
 func (s *LeafLabAPIServer) RenameRegion(ctx context.Context, req *pb.RenameRegionRequest) (*pb.RenameRegionResponse, error) {
+	if err := s.refuseSupportCall(ctx); err != nil {
+		return nil, err
+	}
 	region, err := s.repo.GetRegionIdentity(ctx, req.RegionId)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -1851,6 +2014,9 @@ func (s *LeafLabAPIServer) RenameRegion(ctx context.Context, req *pb.RenameRegio
 // write, no device round trip (LB2/NFR1); ownership is untouched by a
 // re-parent.
 func (s *LeafLabAPIServer) ReparentRegion(ctx context.Context, req *pb.ReparentRegionRequest) (*pb.ReparentRegionResponse, error) {
+	if err := s.refuseSupportCall(ctx); err != nil {
+		return nil, err
+	}
 	region, err := s.repo.GetRegionIdentity(ctx, req.RegionId)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -1932,6 +2098,9 @@ func (s *LeafLabAPIServer) ReparentRegion(ctx context.Context, req *pb.ReparentR
 // omitted. The FR11 nudge lives in the UI (#2318): the system never moves a
 // sensor automatically (FR10).
 func (s *LeafLabAPIServer) SetBoardRegion(ctx context.Context, req *pb.SetBoardRegionRequest) (*pb.SetBoardRegionResponse, error) {
+	if err := s.refuseSupportCall(ctx); err != nil {
+		return nil, err
+	}
 	if _, err := s.repo.GetBoardIdentity(ctx, req.BoardId); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, status.Errorf(codes.NotFound, "board %d not found", req.BoardId)
@@ -2048,6 +2217,10 @@ func (s *LeafLabAPIServer) GetRegionTree(ctx context.Context, req *pb.GetRegionT
 	if err != nil {
 		return nil, err
 	}
+	supportReq, supportActive, err := s.resolveSupportRead(ctx, scope.ReaderID)
+	if err != nil {
+		return nil, err
+	}
 	if req.RootRegionId != 0 {
 		if _, ok := scope.regions[req.RootRegionId]; !ok {
 			return nil, status.Errorf(codes.NotFound, "region %d not found", req.RootRegionId)
@@ -2109,11 +2282,29 @@ func (s *LeafLabAPIServer) GetRegionTree(ctx context.Context, req *pb.GetRegionT
 
 	if strings.TrimSpace(req.NameQuery) != "" {
 		matches := filterRegionTreeByName(nodes, req.NameQuery)
+		if supportActive {
+			views := make([]supportView, 0, len(matches))
+			for _, m := range matches {
+				views = append(views, supportView{Kind: SupportViewLocation, ItemID: m.RegionId, Name: m.Name})
+			}
+			if err := s.recordSupportViews(ctx, supportReq, views...); err != nil {
+				return nil, err
+			}
+		}
 		s.logger.Info("region tree filtered by name",
 			"root_region_id", req.RootRegionId, "regions", len(nodes), "matches", len(matches))
 		return &pb.GetRegionTreeResponse{Regions: matches}, nil
 	}
 
+	if supportActive {
+		views := make([]supportView, 0, len(nodes))
+		for _, n := range nodes {
+			views = append(views, supportView{Kind: SupportViewLocation, ItemID: n.RegionId, Name: n.Name})
+		}
+		if err := s.recordSupportViews(ctx, supportReq, views...); err != nil {
+			return nil, err
+		}
+	}
 	s.logger.Info("region tree fetched",
 		"root_region_id", req.RootRegionId, "regions", len(nodes), "roots", len(roots))
 	return &pb.GetRegionTreeResponse{Regions: roots}, nil
