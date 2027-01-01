@@ -145,9 +145,10 @@ func (app *App) handleSessionList(w http.ResponseWriter, r *http.Request) {
 	}
 
 	data.Layout = components.LayoutData{
-		Title:  "Sessions",
-		Active: "Sessions",
-		User:   htmxauth.GetUser(ctx),
+		Title:   "Sessions",
+		Active:  "Sessions",
+		User:    htmxauth.GetUser(ctx),
+		UserKey: app.voiceUserKey(ctx),
 	}
 
 	if r.Header.Get("HX-Request") != "" {

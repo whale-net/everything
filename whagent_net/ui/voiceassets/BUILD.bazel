@@ -1,0 +1,9 @@
+load("@rules_go//go:def.bzl", "go_library")
+
+go_library(
+    name = "voiceassets",
+    srcs = ["voiceassets.go"],
+    embedsrcs = glob(["*.js"]),
+    importpath = "github.com/whale-net/everything/whagent_net/ui/voiceassets",
+    visibility = ["//whagent_net/ui:__pkg__"],
+)

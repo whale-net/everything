@@ -23,6 +23,9 @@ Temporal session workflows, MCP surface, and an embeddable session UI.
   delegating client like fcm. Read before wiring any new integration.
 - [`conformance/README.md`](conformance/README.md) — Response-contract
   conformance fixture and reproducible Bazel test commands.
+- [`ui/voiceassets/README.md`](ui/voiceassets/README.md) — Browser-held
+  speech audio: what is stored in IndexedDB, its 24-hour expiry, when and
+  how it is removed (reads, purge, sign-out), and how to inspect it.
 
 ## Product Docs
 

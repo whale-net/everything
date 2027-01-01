@@ -254,8 +254,9 @@ func (app *App) handleMCPConsent(w http.ResponseWriter, r *http.Request) {
 
 	data := pages.MCPConsentData{
 		Layout: components.LayoutData{
-			Title: "Grant access",
-			User:  htmxauth.GetUser(r.Context()),
+			Title:   "Grant access",
+			User:    htmxauth.GetUser(r.Context()),
+			UserKey: app.voiceUserKey(r.Context()),
 		},
 		Scope:    scope,
 		ReturnTo: returnTo,
@@ -448,8 +449,9 @@ func (app *App) renderConsentFailure(w http.ResponseWriter, r *http.Request, sco
 	logger := logging.Get("main")
 	data := pages.MCPConsentData{
 		Layout: components.LayoutData{
-			Title: "Grant access",
-			User:  htmxauth.GetUser(r.Context()),
+			Title:   "Grant access",
+			User:    htmxauth.GetUser(r.Context()),
+			UserKey: app.voiceUserKey(r.Context()),
 		},
 		Scope:   scope,
 		Failure: message,

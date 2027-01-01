@@ -152,9 +152,10 @@ func (app *App) handleSessionDetail(w http.ResponseWriter, r *http.Request) {
 	user := htmxauth.GetUser(ctx)
 
 	layoutData := components.LayoutData{
-		Title:  "Session " + sessionID.String(),
-		Active: "Sessions",
-		User:   user,
+		Title:   "Session " + sessionID.String(),
+		Active:  "Sessions",
+		User:    user,
+		UserKey: app.voiceUserKey(ctx),
 	}
 
 	data := components.SessionDetailData{

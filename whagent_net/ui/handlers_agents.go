@@ -66,7 +66,7 @@ func (app *App) handleAgentList(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
 	data := components.AgentListPageData{
-		Layout: components.LayoutData{Title: "Agents", Active: "Agents", User: htmxauth.GetUser(ctx)},
+		Layout: components.LayoutData{Title: "Agents", Active: "Agents", User: htmxauth.GetUser(ctx), UserKey: app.voiceUserKey(ctx)},
 	}
 	resp, err := app.session.Client().ListAgents(ctx, &whagentpb.ListAgentsRequest{})
 	if err != nil {
@@ -102,7 +102,7 @@ func (app *App) handleAgentDetail(w http.ResponseWriter, r *http.Request) {
 	}
 
 	data := components.AgentDetailPageData{
-		Layout: components.LayoutData{Title: agentID, Active: "Agents", User: htmxauth.GetUser(ctx)},
+		Layout: components.LayoutData{Title: agentID, Active: "Agents", User: htmxauth.GetUser(ctx), UserKey: app.voiceUserKey(ctx)},
 		Agent:  agentToView(resp.GetCurrent()),
 	}
 	data.CanAdmin = app.isAgentAdmin(r)
@@ -312,7 +312,7 @@ func (app *App) handleAgentEdit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	data := components.AgentEditPageData{
-		Layout:  components.LayoutData{Title: "Edit " + agentID, Active: "Agents", User: htmxauth.GetUser(ctx)},
+		Layout:  components.LayoutData{Title: "Edit " + agentID, Active: "Agents", User: htmxauth.GetUser(ctx), UserKey: app.voiceUserKey(ctx)},
 		AgentID: agentID,
 		Values:  agentFormValues(resp.GetCurrent()),
 	}
@@ -340,7 +340,7 @@ func (app *App) handleAgentUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	vals := agentFormFromRequest(r)
 	data := components.AgentEditPageData{
-		Layout:  components.LayoutData{Title: "Edit " + agentID, Active: "Agents", User: htmxauth.GetUser(ctx)},
+		Layout:  components.LayoutData{Title: "Edit " + agentID, Active: "Agents", User: htmxauth.GetUser(ctx), UserKey: app.voiceUserKey(ctx)},
 		AgentID: agentID,
 		Values:  vals,
 	}
@@ -397,7 +397,7 @@ func (app *App) handleAgentHistory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	data := components.AgentHistoryPageData{
-		Layout:  components.LayoutData{Title: agentID + " history", Active: "Agents", User: htmxauth.GetUser(ctx)},
+		Layout:  components.LayoutData{Title: agentID + " history", Active: "Agents", User: htmxauth.GetUser(ctx), UserKey: app.voiceUserKey(ctx)},
 		AgentID: agentID,
 		Rows:    buildAgentHistoryRows(resp.GetCurrent(), resp.GetHistory()),
 	}
