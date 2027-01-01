@@ -36,6 +36,29 @@ type ProvisioningOverrides struct {
 	DevOTA   OptionalSetting `json:"dev_ota"`
 }
 
+// SettingsOutcome is the ending for a flash form setting that needs correcting.
+// Nothing is written, the board is safe to unplug, and the form stays usable.
+func SettingsOutcome(reason string) OutcomeReport {
+	return OutcomeReport{
+		Outcome:      OutcomeRefused,
+		Headline:     "Refused while checking the settings",
+		Reason:       reason,
+		SafeToUnplug: true,
+		Safety:       safetyText(true),
+		WhatToTry:    "Correct the setting above, then click Flash board again.",
+	}
+}
+
+// SettingsError is a flash form setting the owner must correct before any write.
+// Message names the field as the form labels it.
+type SettingsError struct {
+	Message string
+}
+
+func (e *SettingsError) Error() string {
+	return e.Message
+}
+
 // ProvisioningInput is the Wi-Fi and override input from the flash form. It
 // travels only into the wasm/serial path and is never sent to LeafLab.
 type ProvisioningInput struct {
@@ -103,10 +126,10 @@ func ProvisioningChanges(board Board, mode Mode, input ProvisioningInput) (Chang
 	password := input.WiFiPassword
 	if WiFiRequired(board, mode) {
 		if ssid == "" {
-			return nil, fmt.Errorf("browserflash: a Wi-Fi network name is required")
+			return nil, &SettingsError{Message: "Enter the Wi-Fi network name (SSID)."}
 		}
 		if strings.TrimSpace(password) == "" {
-			return nil, fmt.Errorf("browserflash: a Wi-Fi password is required")
+			return nil, &SettingsError{Message: "Enter the Wi-Fi password."}
 		}
 	}
 	if ssid != "" {
@@ -130,7 +153,7 @@ func ProvisioningChanges(board Board, mode Mode, input ProvisioningInput) (Chang
 		value := strings.TrimSpace(override.setting.Value)
 		if override.setting.Clear {
 			if value != "" {
-				return nil, fmt.Errorf("browserflash: %s cannot be both set and cleared", override.key)
+				return nil, &SettingsError{Message: fmt.Sprintf("%s has a value and Clear stored %s is ticked. Empty the field or untick Clear.", override.key, override.key)}
 			}
 			changes[override.key] = nil
 			continue

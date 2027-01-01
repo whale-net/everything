@@ -22,6 +22,9 @@
 //   reenrol-erase-fail an owned board shows its old sticker password; a re-enrol erases
 //                      the board and its write then fails. The old password must leave
 //                      the page, and after a reconnect the withheld reason must show.
+//   settings-error     Wi-Fi network name left empty on Flash; the form stays visible with
+//                      a refused outcome naming the field and no Try again, nothing is
+//                      written, and a corrected second Flash click writes and verifies.
 
 import http from "node:http";
 import { spawn } from "node:child_process";
@@ -38,7 +41,7 @@ const WASM_EXEC_PATH = process.env.WASM_EXEC_JS;
 const ADAPTER_PATH = process.env.ADAPTER_JS;
 const CHROME = process.env.CHROME_BIN || "/usr/bin/google-chrome";
 const LATE_MS = Number(process.env.REPRO_LATE_MS || 45000);
-const SCENARIOS = ["stall-retry", "reenrol-swap", "normal", "stall-then-flash", "release-502", "part-502", "enrol-502", "connect-network", "connect-not-found", "reenrol-erase-fail"];
+const SCENARIOS = ["stall-retry", "reenrol-swap", "normal", "stall-then-flash", "release-502", "part-502", "enrol-502", "connect-network", "connect-not-found", "reenrol-erase-fail", "settings-error"];
 
 if (!SCENARIOS.includes(scenario) || !WASM_PATH || !WASM_EXEC_PATH || !ADAPTER_PATH) {
   console.error(`usage: BROWSERFLASH_WASM, WASM_EXEC_JS and ADAPTER_JS must be set; scenario is one of ${SCENARIOS.join(", ")}`);
@@ -539,6 +542,46 @@ async function runConnectError(errName, errMessage) {
   check(`${errName}: Try again reaches the mode panel`, true);
 }
 
+// runSettingsError leaves the Wi-Fi network name empty and presses Flash. The form must
+// stay on screen with a refused outcome that names the field and offers no Try again.
+// Nothing is written; filling the name and pressing Flash again must write and verify.
+async function runSettingsError() {
+  const reason = `(document.getElementById('browser-flash-outcome-reason')||{}).textContent||''`;
+  const next = `(document.getElementById('browser-flash-outcome-next')||{}).textContent||''`;
+  const headline = `(document.getElementById('browser-flash-outcome-headline')||{}).textContent||''`;
+  cfg.delayMs = 0;
+  await plug("A", "unknown");
+  await connectBoard();
+  await fill("browser-flash-wifi-password", "harness-pass-123");
+  await waitFor(enabled("browser-flash-write"), 10000, "the Flash button to enable");
+  await click("browser-flash-write");
+  await waitFor(shown("browser-flash-outcome"), 60000, "the settings outcome");
+  await sleep(1000);
+  const h = await cdp.eval(headline);
+  const r = await cdp.eval(reason);
+  const n = await cdp.eval(next);
+  let log = await fullLog();
+  check("the settings outcome is refused while checking the settings", /^Refused while checking the settings/.test(h), `headline=${JSON.stringify(h)}`);
+  check("the reason names the Wi-Fi network name (SSID) as the form labels it", r.includes("Wi-Fi network name (SSID)"), `reason=${JSON.stringify(r)}`);
+  check("the reason has no internal prefix or NVS key", !/browserflash:|wifi_ssid|wifi_pass/.test(r), `reason=${JSON.stringify(r)}`);
+  check("the outcome asks to correct the setting and Flash again", /Flash board again/.test(n) && !/cable|Try again|Retry/i.test(n), `next=${JSON.stringify(n)}`);
+  check("the mode panel stays visible", await cdp.eval(shown("browser-flash-mode-panel")));
+  check("no Try again is shown", !(await cdp.eval(visible("browser-flash-outcome-retry"))));
+  check("the Flash board button is usable", await cdp.eval(enabled("browser-flash-write")));
+  check("the password entered stays in the form", (await cdp.eval(`document.getElementById('browser-flash-wifi-password').value`)) === "harness-pass-123");
+  const writesBefore = log.filter((e) => CALL_OPS(e) && MUTATING(e));
+  check("a settings error writes and erases nothing", writesBefore.length === 0, `erase/write calls=${writesBefore.length}`);
+
+  await fill("browser-flash-wifi-ssid", "HarnessNet");
+  await waitFor(enabled("browser-flash-write"), 10000, "the Flash button after correcting the name");
+  await click("browser-flash-write");
+  await waitFor(`${badge} === 'Written and verified'`, 90000, "the Written and verified badge after the corrected Flash");
+  log = await fullLog();
+  const writes = log.filter((e) => e.op === "writeFlash" && e.board === "A").length;
+  check("the corrected second Flash click writes the board", writes >= 4, `writeFlash calls=${writes}`);
+  await verifyReleaseOnA();
+}
+
 // ---- main --------------------------------------------------------------------------
 async function main() {
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
@@ -570,6 +613,7 @@ async function main() {
       "connect-network": () => runConnectError("NetworkError", "Failed to open serial port."),
       "connect-not-found": () => runConnectError("NotFoundError", "No port was selected."),
       "reenrol-erase-fail": runReenrolEraseFail,
+      "settings-error": runSettingsError,
     };
     await runners[scenario]();
     const failed = results.filter((r) => !r.ok);

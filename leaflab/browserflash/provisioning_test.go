@@ -3,6 +3,7 @@ package browserflash
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 )
@@ -362,5 +363,78 @@ func TestProvisioningChangesApplyToBoardNVS(t *testing.T) {
 	}
 	if _, ok := st.lookup("config", "device_cfg"); !ok {
 		t.Errorf("routine flash dropped stored sensor config")
+	}
+}
+
+// TestSettingsErrorOutcomeWording checks each flash-form settings error is a SettingsError
+// whose reason names the field as the form labels it, with an outcome that asks for a
+// correction and no cable advice or internal prefix.
+func TestSettingsErrorOutcomeWording(t *testing.T) {
+	cases := []struct {
+		name  string
+		board Board
+		mode  Mode
+		input ProvisioningInput
+		want  string
+	}{
+		{
+			name:  "missing network name",
+			board: Board{},
+			mode:  ModeNewBoard,
+			input: ProvisioningInput{WiFiPassword: "pw"},
+			want:  "Enter the Wi-Fi network name (SSID).",
+		},
+		{
+			name:  "missing password",
+			board: Board{},
+			mode:  ModeNewBoard,
+			input: ProvisioningInput{WiFiSSID: "Net"},
+			want:  "Enter the Wi-Fi password.",
+		},
+		{
+			name:  "set and cleared api_host",
+			board: Board{HasStoredWifi: true},
+			mode:  ModeRoutine,
+			input: ProvisioningInput{Overrides: ProvisioningOverrides{APIHost: OptionalSetting{Value: "x", Clear: true}}},
+			want:  "api_host has a value and Clear stored api_host is ticked.",
+		},
+		{
+			name:  "set and cleared mqtt_port",
+			board: Board{HasStoredWifi: true},
+			mode:  ModeRoutine,
+			input: ProvisioningInput{Overrides: ProvisioningOverrides{MQTTPort: OptionalSetting{Value: "1883", Clear: true}}},
+			want:  "mqtt_port has a value and Clear stored mqtt_port is ticked.",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := ProvisioningChanges(tc.board, tc.mode, tc.input)
+			var settingsErr *SettingsError
+			if !errors.As(err, &settingsErr) {
+				t.Fatalf("error = %v (%T), want *SettingsError", err, err)
+			}
+			if !strings.Contains(settingsErr.Message, tc.want) {
+				t.Errorf("message = %q, want it to contain %q", settingsErr.Message, tc.want)
+			}
+			if strings.Contains(settingsErr.Message, "browserflash:") {
+				t.Errorf("message %q carries the internal prefix", settingsErr.Message)
+			}
+
+			out := SettingsOutcome(settingsErr.Message)
+			if out.Outcome != OutcomeRefused || out.Retry {
+				t.Errorf("outcome = %q retry=%v, want refused with no retry", out.Outcome, out.Retry)
+			}
+			if out.Reason != settingsErr.Message {
+				t.Errorf("reason = %q, want %q", out.Reason, settingsErr.Message)
+			}
+			if !strings.Contains(out.WhatToTry, "click Flash board again") {
+				t.Errorf("what_to_try = %q, want a Flash board again instruction", out.WhatToTry)
+			}
+			for _, banned := range []string{"cable", "Try again", "Retry", "browserflash:"} {
+				if strings.Contains(out.WhatToTry+out.Reason, banned) {
+					t.Errorf("outcome carries %q: %+v", banned, out)
+				}
+			}
+		})
 	}
 }

@@ -840,6 +840,15 @@ function renderWriteResult(state) {
     show("browser-flash-write-failure");
     return;
   }
+  if (state.state === "settings_error") {
+    // Keep the form on screen so the owner can correct the setting and Flash again.
+    hide("browser-flash-error");
+    hide("browser-flash-write-failure");
+    hide("browser-flash-release");
+    show("browser-flash-mode-panel");
+    renderOutcomeView(state.outcome || callOutcome("refused", "", state.message || ""));
+    return;
+  }
   if (state.state === "error") {
     renderFlowOutcome(state);
     return;

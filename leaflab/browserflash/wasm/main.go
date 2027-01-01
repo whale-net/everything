@@ -751,6 +751,15 @@ func writeFlow(call flowCall, args []js.Value) map[string]any {
 		WiFiPassword: request.WiFiPassword,
 		Overrides:    request.Overrides,
 	})
+	var settingsErr *browserflash.SettingsError
+	if errors.As(err, &settingsErr) {
+		// Nothing is written yet; the page keeps the form so the owner can correct the setting.
+		return map[string]any{
+			"state":   "settings_error",
+			"message": settingsErr.Message,
+			"outcome": browserflash.SettingsOutcome(settingsErr.Message),
+		}
+	}
 	if err != nil {
 		return errorStateAt(browserflash.StepCheckBoard, "Check the Wi-Fi and override settings: " + err.Error())
 	}
