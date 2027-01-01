@@ -9,24 +9,40 @@ scad_library(
 
 scad_object(
     name = "hub_body",
+    visibility = [
+        "//leaflab/enclosures:__subpackages__",
+        "//leaflab/models:__pkg__",
+    ],
     srcs = ["hub_body.scad"],
     deps = [":hub_lib"],
 )
 
 scad_object(
     name = "hub_body_terminal",
+    visibility = [
+        "//leaflab/enclosures:__subpackages__",
+        "//leaflab/models:__pkg__",
+    ],
     srcs = ["hub_body_terminal.scad"],
     deps = [":hub_lib"],
 )
 
 scad_object(
     name = "hub_lid_mux",
+    visibility = [
+        "//leaflab/enclosures:__subpackages__",
+        "//leaflab/models:__pkg__",
+    ],
     srcs = ["hub_lid_mux.scad"],
     deps = [":hub_lib"],
 )
 
 scad_object(
     name = "hub_lid_humid",
+    visibility = [
+        "//leaflab/enclosures:__subpackages__",
+        "//leaflab/models:__pkg__",
+    ],
     srcs = ["hub_lid_humid.scad"],
     deps = [":hub_lib"],
 )
@@ -39,4 +55,9 @@ build_test(
         ":hub_lid_mux",
         ":hub_lid_humid",
     ],
+)
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//leaflab/models:__pkg__"],
 )

@@ -40,6 +40,25 @@ libraries in `scad_library` targets and list them in `deps`; OpenSCAD resolves
 relative paths in the sandbox.
 
 
+## Packaging models for a consumer
+
+`scad_object` exposes its rendered STL and its main plus transitive `.scad`
+sources through a provider. `scad_package` copies those outputs from the same
+targets into the consuming package, renaming each STL to `leaflab-<id>.stl`
+and placing `.scad` sources under `scripts/` with paths relative to `root`
+preserved so `include <../breakout_box/box_lib.scad>` resolves.
+
+```starlark
+load("//tools/openscad:openscad.bzl", "scad_package")
+
+scad_package(
+    name = "packaged",
+    objects = [
+        "//leaflab/enclosures/breakout_box:mux_box",
+    ],
+)
+```
+
 ## Simulation checks
 
 `scad_sim_test` in `//tools/openscad:sim.bzl` sweeps parameters and asserts

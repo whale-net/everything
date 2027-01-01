@@ -11,3 +11,8 @@ scad_library(
     ],
     visibility = ["//leaflab/enclosures:__subpackages__"],
 )
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//leaflab/models:__pkg__"],
+)

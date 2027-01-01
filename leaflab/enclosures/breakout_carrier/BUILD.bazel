@@ -9,23 +9,39 @@ scad_library(
 
 scad_object(
     name = "perfboard",
+    visibility = [
+        "//leaflab/enclosures:__subpackages__",
+        "//leaflab/models:__pkg__",
+    ],
     srcs = ["perfboard.scad"],
 )
 
 scad_object(
     name = "carrier_body",
+    visibility = [
+        "//leaflab/enclosures:__subpackages__",
+        "//leaflab/models:__pkg__",
+    ],
     srcs = ["carrier_body.scad"],
     deps = [":carrier_lib"],
 )
 
 scad_object(
     name = "carrier_lid",
+    visibility = [
+        "//leaflab/enclosures:__subpackages__",
+        "//leaflab/models:__pkg__",
+    ],
     srcs = ["carrier_lid.scad"],
     deps = [":carrier_lib"],
 )
 
 scad_object(
     name = "port_blank",
+    visibility = [
+        "//leaflab/enclosures:__subpackages__",
+        "//leaflab/models:__pkg__",
+    ],
     srcs = ["port_blank.scad"],
     deps = [":carrier_lib"],
 )
@@ -38,4 +54,9 @@ build_test(
         ":carrier_lid",
         ":port_blank",
     ],
+)
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//leaflab/models:__pkg__"],
 )

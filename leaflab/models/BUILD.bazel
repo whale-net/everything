@@ -1,0 +1,34 @@
+load("@rules_go//go:def.bzl", "go_library")
+load("//tools/openscad:openscad.bzl", "scad_package")
+
+scad_package(
+    name = "packaged",
+    objects = [
+        "//leaflab/enclosures/breakout_box:mux_box",
+        "//leaflab/enclosures/breakout_box:mux_lid",
+        "//leaflab/enclosures/breakout_box:sensor_box",
+        "//leaflab/enclosures/breakout_box:sensor_lid",
+        "//leaflab/enclosures/breakout_carrier:perfboard",
+        "//leaflab/enclosures/breakout_carrier:carrier_body",
+        "//leaflab/enclosures/breakout_carrier:carrier_lid",
+        "//leaflab/enclosures/breakout_carrier:port_blank",
+        "//leaflab/enclosures/sensor_hub:hub_body",
+        "//leaflab/enclosures/sensor_hub:hub_body_terminal",
+        "//leaflab/enclosures/sensor_hub:hub_lid_mux",
+        "//leaflab/enclosures/sensor_hub:hub_lid_humid",
+        "//leaflab/enclosures/smart_pot:smart_pot",
+        "//leaflab/enclosures/smart_pot:sensor_clip",
+        "//leaflab/enclosures/smart_pot:feet",
+    ],
+)
+
+go_library(
+    name = "models",
+    srcs = [
+        "catalog.go",
+        "embed.go",
+    ],
+    embedsrcs = [":packaged"],
+    importpath = "github.com/whale-net/everything/leaflab/models",
+    visibility = ["//leaflab:__subpackages__"],
+)
