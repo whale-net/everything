@@ -44,9 +44,10 @@ func (app *App) handleModelDetail(w http.ResponseWriter, r *http.Request) {
 		Username:       modelPageUsername(r),
 		Themes:         htmxui.Themes,
 		Model:          modelPagePartFromModel(model),
-		EnclosureName:  enclosure.Name,
-		EnclosureHolds: enclosure.Holds,
-		Siblings:       siblings,
+		EnclosureName:   enclosure.Name,
+		EnclosureHolds:  enclosure.Holds,
+		Siblings:        siblings,
+		ViewerScriptURL: modelassets.URL("model_viewer.js"),
 	}
 	if err := pages.ModelDetailPage(data).Render(r.Context(), w); err != nil {
 		app.log().Error("failed to render model detail page", "model_id", id, "err", err)

@@ -3,6 +3,7 @@ load("//tools/openscad:openscad.bzl", "scad_package")
 
 scad_package(
     name = "packaged",
+    visibility = ["//leaflab/ui/modelassets:__pkg__"],
     objects = [
         "//leaflab/enclosures/breakout_box:mux_box",
         "//leaflab/enclosures/breakout_box:mux_lid",

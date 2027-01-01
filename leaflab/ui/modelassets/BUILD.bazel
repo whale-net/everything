@@ -1,10 +1,16 @@
 load("@rules_go//go:def.bzl", "go_library", "go_test")
 
+exports_files(
+    ["model_viewer.js"],
+    visibility = ["//leaflab/ui/modelassets/repro:__pkg__"],
+)
+
 genrule(
     name = "daisyui_css",
     srcs = ["@leaflab_browserflash_daisyui_css//file"],
     outs = ["daisyui.css"],
     cmd = "cp $< $@",
+    visibility = ["//leaflab/ui/modelassets/repro:__pkg__"],
 )
 
 genrule(
@@ -12,6 +18,7 @@ genrule(
     srcs = ["@leaflab_models_three_module_min_js//file"],
     outs = ["three.module.min.js"],
     cmd = "cp $< $@",
+    visibility = ["//leaflab/ui/modelassets/repro:__pkg__"],
 )
 
 genrule(
@@ -19,6 +26,7 @@ genrule(
     srcs = ["@leaflab_models_three_core_min_js//file"],
     outs = ["three.core.min.js"],
     cmd = "cp $< $@",
+    visibility = ["//leaflab/ui/modelassets/repro:__pkg__"],
 )
 
 genrule(
@@ -45,6 +53,7 @@ grep -q "from 'three'" $< || { echo "STLLoader.js: bare three specifier not foun
 sed "s|from 'three'|from './three.module.min.js'|g" $< > $@
 if grep -q "from 'three'" $@; then echo "STLLoader.js: bare three specifier remains" >&2; exit 1; fi
 """,
+    visibility = ["//leaflab/ui/modelassets/repro:__pkg__"],
 )
 
 genrule(
@@ -57,6 +66,7 @@ grep -q "from 'three'" $< || { echo "OrbitControls.js: bare three specifier not 
 sed "s|from 'three'|from './three.module.min.js'|g" $< > $@
 if grep -q "from 'three'" $@; then echo "OrbitControls.js: bare three specifier remains" >&2; exit 1; fi
 """,
+    visibility = ["//leaflab/ui/modelassets/repro:__pkg__"],
 )
 
 genrule(
@@ -86,6 +96,7 @@ go_library(
         "daisyui.css",
         "licences/daisyui/LICENSE.txt",
         "licences/three/LICENSE.txt",
+        "model_viewer.js",
         "theme.js",
         "three.core.min.js",
         "three.module.min.js",
@@ -114,6 +125,22 @@ go_test(
         "//libs/go/htmxui",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
+    ],
+)
+
+sh_test(
+    name = "model_viewer_node_test",
+    size = "small",
+    srcs = ["model_viewer_node_test.sh"],
+    data = [
+        ":three_core_min_js",
+        ":three_module_min_js",
+        ":three_orbit_controls_js",
+        ":three_stl_loader_js",
+        "model_viewer.js",
+        "model_viewer_test.mjs",
+        "//leaflab/models:packaged",
+        "//tools/openscad:node_bin",
     ],
 )
 

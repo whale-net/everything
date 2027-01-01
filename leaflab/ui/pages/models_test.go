@@ -148,6 +148,7 @@ func TestModelDetailPageRendersDownloadViewerAndSiblings(t *testing.T) {
 		Siblings: []ModelPagePart{
 			{ID: "mux_lid", Name: "Mux lid", Href: "/models/mux_lid"},
 		},
+		ViewerScriptURL: "/models/assets/v1/model_viewer.js",
 	}
 
 	body := renderModelDetailPageForTest(t, data)
@@ -178,7 +179,74 @@ func TestModelDetailPageRendersDownloadViewerAndSiblings(t *testing.T) {
 	assert.Contains(t, viewer, "hidden", "viewer mount must be hidden until a script enables it")
 	assert.Contains(t, viewer, `data-stl-url="/models/assets/v1/mux_box.stl"`)
 	assert.Contains(t, viewer, `data-model-name="Mux box body"`)
+	assert.Contains(t, body, `<script type="module" src="/models/assets/v1/model_viewer.js"></script>`, "detail must load the viewer module")
+	for _, id := range []string{"model-viewer-status", "model-viewer-size", "model-viewer-reset", "model-viewer-error", "model-viewer-fallback"} {
+		assert.Contains(t, body, `id="`+id+`"`, "detail must include viewer element %s", id)
+	}
 	assert.NotContains(t, strings.ToLower(body), "customiz", "no customization controls in this phase")
+}
+
+func TestModelDetailPageDownloadStaysUsableWithoutViewerScript(t *testing.T) {
+	data := ModelDetailPageData{
+		Title:    "Mux box body · 3D models · LeafLab",
+		Username: "alice",
+		Themes:   htmxui.Themes,
+		Model: ModelPagePart{
+			ID:          "mux_box",
+			Name:        "Mux box body",
+			STLURL:      "/models/assets/v1/mux_box.stl",
+			STLFileName: "leaflab-mux_box.stl",
+		},
+		// ViewerScriptURL empty models a browser that blocks or cannot load the viewer.
+	}
+
+	body := renderModelDetailPageForTest(t, data)
+
+	download := regexp.MustCompile(`<a[^>]*>Download STL</a>`).FindString(body)
+	require.NotEmpty(t, download, "download action must stay server-rendered without scripts")
+	assert.Contains(t, download, `href="/models/assets/v1/mux_box.stl"`)
+	assert.Contains(t, download, `download="leaflab-mux_box.stl"`)
+	for _, forbidden := range []string{"hidden", "disabled", "aria-disabled", "onclick", "style="} {
+		assert.NotContains(t, strings.ToLower(download), forbidden, "download action must remain enabled")
+	}
+	assert.NotContains(t, body, `src="/models/assets/v1/model_viewer.js"`, "empty ViewerScriptURL must not load the viewer")
+	assert.Contains(t, body, `id="model-viewer-fallback"`, "server-rendered fallback must remain")
+	assert.Contains(t, body, "The interactive 3D preview could not load. The STL download above still works.")
+}
+
+func TestModelDetailPageViewerLoadsNoEngineOrWorkerAsset(t *testing.T) {
+	data := ModelDetailPageData{
+		Title:    "Mux box body · 3D models · LeafLab",
+		Username: "alice",
+		Themes:   htmxui.Themes,
+		Model: ModelPagePart{
+			ID:          "mux_box",
+			Name:        "Mux box body",
+			STLURL:      "/models/assets/v1/mux_box.stl",
+			STLFileName: "leaflab-mux_box.stl",
+		},
+		ViewerScriptURL: "/models/assets/v1/model_viewer.js",
+	}
+
+	body := renderModelDetailPageForTest(t, data)
+
+	assert.Contains(t, body, `<script type="module" src="/models/assets/v1/model_viewer.js"></script>`)
+	lower := strings.ToLower(body)
+	for _, forbidden := range []string{
+		".wasm",
+		"openscad",
+		"model_renderer",
+		"scad_bundle",
+		".worker",
+		"worker.js",
+		"new worker",
+		"sharedarraybuffer",
+	} {
+		assert.NotContains(t, lower, forbidden, "detail page must reference no engine, wasm or worker asset")
+	}
+	for _, tag := range regexp.MustCompile(`<script\b[^>]*>`).FindAllString(body, -1) {
+		assert.Contains(t, tag, "/models/assets/", "script %s must be a self-hosted model asset", tag)
+	}
 }
 
 func TestModelNotFoundPageRendersPlain404MessageAndBackLink(t *testing.T) {
