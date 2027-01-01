@@ -38,6 +38,8 @@ RabbitMQ runs `rabbitmq_auth_backend_oauth2` against the device API's JWKS);
 no shared broker user is configured. See
 [`emulator/README.md`](emulator/README.md).
 
+**Model pages render in the browser.** `GET /models/{id}` server-renders the model facts, size controls and default STL link. Customizing a model runs the OpenSCAD worker entirely in the signed-in user's browser and `leaflab-ui` keeps no render route, job or stored parameter state: the engine and script bundle are served as versioned assets and requested only on the first valid edit, and values never leave the page.
+
 ---
 
 ## Firmware Architecture

@@ -28,7 +28,10 @@ import (
 // fires for a genuine load failure (e.g. Internal, transport).
 templ AdminBoards(data components.LayoutData, boards []*leaflabapipb.OwnedBoard, users []*leaflabapipb.LeafLabUser, loadErr error) {
 	@components.Layout(data) {
-		<h1 class="text-2xl font-bold mb-4">Board Ownership</h1>
+		<div class="flex items-center justify-between mb-4">
+			<h1 class="text-2xl font-bold">Board Ownership</h1>
+			<a href="/admin/support" class="btn btn-ghost btn-sm">Support Access</a>
+		</div>
 		if loadErr != nil {
 			<div role="alert" class="alert alert-error shadow-md">
 				<span>Failed to load owned boards from leaflab-api: { loadErr.Error() }</span>

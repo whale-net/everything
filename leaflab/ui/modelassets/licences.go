@@ -11,8 +11,13 @@ type Component struct {
 	Copyright   string
 	LicenceName string
 	LicenceText string
-	SHA256      string
-	SourceLinks []SourceLink
+	// VersionBestKnown marks a Version upstream does not pin.
+	VersionBestKnown bool
+	// SHA256 hashes SHA256Subject; ServedWASMSHA256 hashes the served file.
+	SHA256           string
+	SHA256Subject    string
+	ServedWASMSHA256 string
+	SourceLinks      []SourceLink
 }
 
 //go:embed licences/three/LICENSE.txt

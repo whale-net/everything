@@ -541,6 +541,11 @@ func (app *App) setupRoutes(mux routeRegistrar) {
 	mux.HandleFunc("/admin/boards", app.auth.RequireAuthFunc(app.withAccessToken(app.handleAdminBoards)))
 	mux.HandleFunc("POST /admin/boards/{board_id}/reassign", app.auth.RequireAuthFunc(app.withAccessToken(app.handleReassignBoardOwner)))
 	mux.HandleFunc("POST /admin/boards/{board_id}/clear", app.auth.RequireAuthFunc(app.withAccessToken(app.handleClearBoardOwner)))
+	// Admin support access (M16-03): pick one user, enter a reason and start
+	// a 60-minute view-only access, and end an active one.
+	mux.HandleFunc("GET /admin/support", app.auth.RequireAuthFunc(app.withAccessToken(app.handleSupportAccessPage)))
+	mux.HandleFunc("POST /admin/support", app.auth.RequireAuthFunc(app.withAccessToken(app.handleSupportAccessStart)))
+	mux.HandleFunc("POST /admin/support/{id}/end", app.auth.RequireAuthFunc(app.withAccessToken(app.handleSupportAccessEnd)))
 	// handleRegions/handleRegionDetail (#2317: FR6) -- the regions screen:
 	// the whole forest at "/regions", one region's subtree at
 	// "/regions/{region_id}" (drill-down). Both renders are exactly what

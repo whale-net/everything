@@ -1,0 +1,126 @@
+package pages
+
+import (
+	"fmt"
+
+	leaflabapipb "github.com/whale-net/everything/leaflab/api/proto"
+	"github.com/whale-net/everything/leaflab/ui/components"
+)
+
+// SupportStartData is the admin support-access page's state.
+type SupportStartData struct {
+	Active         *leaflabapipb.SupportAccess
+	Query          string
+	Results        []*leaflabapipb.SupportUser
+	Searched       bool
+	LoadErr        error
+	ActionErr      string
+	Started        bool
+	SelectedUserID int64
+	Reason         string
+}
+
+func supportTargetName(a *leaflabapipb.SupportAccess) string {
+	if name := a.GetTargetDisplayName(); name != "" {
+		return name
+	}
+	return fmt.Sprintf("user %d", a.GetTargetUserId())
+}
+
+func supportUserName(u *leaflabapipb.SupportUser) string {
+	if name := u.GetDisplayName(); name != "" {
+		return name
+	}
+	return fmt.Sprintf("user %d", u.GetLeaflabUserId())
+}
+
+func supportUserEmailSuffix(u *leaflabapipb.SupportUser) string {
+	if email := u.GetEmail(); email != "" {
+		return " (" + email + ")"
+	}
+	return ""
+}
+
+// SupportStart is the admin-only page for picking one user to support,
+// entering a reason and confirming, and for ending an active support access.
+templ SupportStart(data components.LayoutData, d SupportStartData) {
+	@components.Layout(data) {
+		<div class="space-y-6">
+			<div class="flex items-center justify-between">
+				<h1 class="text-2xl font-bold">Support Access</h1>
+				<a href="/admin/boards" class="btn btn-ghost btn-sm">Board Ownership</a>
+			</div>
+			if d.Started {
+				<div role="alert" class="alert alert-success">
+					<span>Support access started. The user will see it at their next web sign-in.</span>
+				</div>
+			}
+			if d.ActionErr != "" {
+				<div role="alert" class="alert alert-error">
+					<span>{ d.ActionErr }</span>
+				</div>
+			}
+			if d.LoadErr != nil {
+				<div role="alert" class="alert alert-error">
+					<span>Failed to load support access: { d.LoadErr.Error() }</span>
+				</div>
+			}
+			if d.Active != nil {
+				<div class="card bg-base-100 border border-base-300 shadow-sm">
+					<div class="card-body">
+						<h2 class="card-title text-base">Active support access</h2>
+						<p>
+							You have view-only support access to <strong>{ supportTargetName(d.Active) }</strong>.
+							Nothing can be changed, and every item you view is recorded for the user.
+						</p>
+						<p class="text-sm"><span class="font-semibold">Reason:</span> { d.Active.GetReason() }</p>
+						<p class="text-sm text-base-content/70">
+							Started { d.Active.GetStartedAt().AsTime().UTC().Format("2006-01-02 15:04 UTC") } &middot;
+							Ends { d.Active.GetExpiresAt().AsTime().UTC().Format("2006-01-02 15:04 UTC") }
+						</p>
+						<form method="post" action={ templ.SafeURL(fmt.Sprintf("/admin/support/%d/end", d.Active.GetSupportAccessId())) }>
+							<button type="submit" class="btn btn-warning btn-sm">End support access</button>
+						</form>
+					</div>
+				</div>
+			} else {
+				<div class="card bg-base-100 border border-base-300 shadow-sm">
+					<div class="card-body">
+						<h2 class="card-title text-base">Start a support access</h2>
+						<p class="text-sm text-base-content/70">
+							Find one user by their name, email, board name or device id. Results show the user only,
+							never their boards or content. Search matches exactly.
+						</p>
+						<form method="get" action="/admin/support" class="flex flex-wrap gap-2">
+							<input type="text" name="q" value={ d.Query } class="input input-bordered w-full max-w-md" placeholder="Name, email, board name or device id" />
+							<button type="submit" class="btn">Search</button>
+						</form>
+						if d.Searched {
+							if len(d.Results) == 0 {
+								<p class="text-sm text-base-content/60">No user matched. Check the spelling; search matches exactly.</p>
+							} else {
+								<form method="post" action="/admin/support" class="space-y-3">
+									<fieldset class="space-y-2">
+										<legend class="font-semibold">Choose the user</legend>
+										for _, u := range d.Results {
+											<label class="flex items-center gap-2">
+												<input type="radio" name="target_user_id" value={ fmt.Sprintf("%d", u.GetLeaflabUserId()) } checked?={ u.GetLeaflabUserId() == d.SelectedUserID } required />
+												<span>{ supportUserName(u) }{ supportUserEmailSuffix(u) }</span>
+											</label>
+										}
+									</fieldset>
+									<textarea name="reason" class="textarea textarea-bordered w-full" placeholder="Reason (shown to the user)" required>{ d.Reason }</textarea>
+									<label class="flex items-center gap-2 text-sm">
+										<input type="checkbox" name="confirm" value="1" class="checkbox checkbox-sm" required />
+										<span>I understand the user will see this at their next web sign-in.</span>
+									</label>
+									<button type="submit" class="btn btn-primary">Start support access</button>
+								</form>
+							}
+						}
+					</div>
+				</div>
+			}
+		</div>
+	}
+}
