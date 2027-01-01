@@ -19,6 +19,7 @@ go_library(
         "response_settings.go",
         "session.go",
         "sessions.go",
+        "speech_usage.go",
         "transcript.go",
         "turn_commit.go",
         "usage.go",
