@@ -63,11 +63,27 @@ in the `#model-viewer` mount, showing the overall size in millimetres as page
 text. Three.js and its loaders are imported dynamically so a module failure
 leaves the server-rendered Download STL link and fallback message usable. No
 WebAssembly, worker or OpenSCAD request is made by the page itself. The
-detail page and the future `openscad_worker.js` response allow
+detail page and the `openscad_worker.js` response allow
 `'wasm-unsafe-eval'`; `/models` and `/models/licences` keep the stricter
 policy. `modelassets/repro` is the manual headless-Chrome harness for the
 viewer scenarios (`normal`, `no-webgl`, `module-load-fail`, `stale-version`,
 `switch-while-loading`, `phone-width`).
+
+## Customized render worker
+
+Each model also ships a `<id>.scad.json` script bundle (main script, its
+dependency sources under their relative paths, and its parameter
+declarations) under the versioned asset path. `model_renderer.js`
+(`createRenderer({modelId, assetBase, onState, workerFactory?})` returning
+`{render(values), cancel(), dispose()}`) runs at most one render worker at a
+time: a new render terminates the running worker and stale generations are
+dropped. `openscad_worker.js` loads the sibling `openscad.js`/`openscad.wasm`
+engine, re-validates every parameter against the bundle before building
+`-Dname=value` arguments from the numbers, renders with a fresh engine
+instance (`--export-format=stl`, never lowering `$fn`), and returns the STL
+bytes as a transferable. Failures report one of `download`, `outdated`,
+`memory` or `script` and the renderer recovers on the next render. No page
+wires this up yet.
 
 ## Screens
 
