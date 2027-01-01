@@ -1,0 +1,70 @@
+package pages
+
+import "github.com/whale-net/everything/libs/go/htmxui"
+
+// ModelPagePart is one catalogue model as rendered on the models list and
+// detail pages.
+type ModelPagePart struct {
+	ID           string
+	Name         string
+	Description  string
+	Quantity     string
+	QuantityNote string
+	Alternative  bool
+	Reference    bool
+	Orientation  string
+	Supports     string
+	Material     string
+	Hardware     []string
+	Href         string
+	STLURL       string
+	STLFileName  string
+}
+
+// ModelPageEnclosure groups the catalogue models for one enclosure.
+type ModelPageEnclosure struct {
+	ID     string
+	Name   string
+	Holds  string
+	Models []ModelPagePart
+}
+
+// ModelsPageData is what the models list page renders.
+type ModelsPageData struct {
+	Title      string
+	Username   string
+	Theme      string
+	Themes     []htmxui.Theme
+	Enclosures []ModelPageEnclosure
+}
+
+// ModelDetailPageData is what one model's page renders.
+type ModelDetailPageData struct {
+	Title          string
+	Username       string
+	Theme          string
+	Themes         []htmxui.Theme
+	Model          ModelPagePart
+	EnclosureName  string
+	EnclosureHolds string
+	Siblings       []ModelPagePart
+}
+
+// ModelsPage lists every catalogue model grouped by enclosure.
+templ ModelsPage(data ModelsPageData) {
+	@ModelsLayout(ModelsLayoutData{Title: data.Title, Username: data.Username, Theme: data.Theme, Themes: data.Themes}) {
+		<header class="space-y-2">
+			<h1 class="text-2xl font-bold">3D models</h1>
+		</header>
+	}
+}
+
+// ModelDetailPage shows one model with its download action and viewer mount.
+templ ModelDetailPage(data ModelDetailPageData) {
+	@ModelsLayout(ModelsLayoutData{Title: data.Title, Username: data.Username, Theme: data.Theme, Themes: data.Themes}) {
+		<header class="space-y-2">
+			<h1 class="text-2xl font-bold">{ data.Model.Name }</h1>
+		</header>
+		<div id="model-viewer" hidden data-stl-url={ data.Model.STLURL } data-model-name={ data.Model.Name }></div>
+	}
+}
