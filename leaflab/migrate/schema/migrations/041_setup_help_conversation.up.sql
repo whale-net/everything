@@ -8,6 +8,7 @@ CREATE TABLE setup_help_conversation (
     leaflab_user_id     BIGINT      PRIMARY KEY REFERENCES leaflab_user(leaflab_user_id) ON DELETE CASCADE,
     whagent_session_id  TEXT        NOT NULL,
     next_turn           INTEGER     NOT NULL DEFAULT 1,
+    session_replaced    BOOLEAN     NOT NULL DEFAULT FALSE,
     session_started_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
