@@ -1,0 +1,106 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="whale-net mascot: a smiling whale standing upright on his tail">
+  <defs>
+    <clipPath id="wn-bg-clip"><circle cx="256" cy="256" r="248"/></clipPath>
+    <!-- Continuous upright 3/4 whale body flowing into the tail stock and near fluke -->
+    <path id="wn-body" d="M 248 98
+             C 342 98 394 156 394 234
+             C 394 308 352 364 286 392
+             C 272 398 266 410 264 422
+             C 220 452 150 460 100 436
+             C 116 414 142 404 168 396
+             C 188 390 188 376 172 362
+             C 134 330 112 286 112 230
+             C 112 154 162 98 248 98 Z"/>
+    <clipPath id="wn-body-clip"><use href="#wn-body"/></clipPath>
+  </defs>
+
+  <circle cx="256" cy="256" r="248" fill="#0B2545"/>
+  <circle cx="256" cy="256" r="236" fill="none" stroke="#7FE3FA" stroke-opacity="0.28" stroke-width="4"/>
+
+  <g clip-path="url(#wn-bg-clip)">
+  <g transform="translate(6 0)">
+
+    <!-- water spout aligned to the 3/4 blowhole on the crown -->
+    <path d="M 212 104
+             C 210 80 184 62 152 72
+             C 162 40 210 38 226 70
+             C 238 46 276 48 284 74
+             C 260 66 242 80 238 102 Z"
+          fill="#7FE3FA" stroke="#0B2545" stroke-width="8" stroke-linejoin="round"/>
+
+    <!-- far flipper (right side, swept whale pectoral fin behind torso) -->
+    <path d="M 378 270
+             C 408 272 426 286 432 306
+             C 408 314 382 308 366 294 Z"
+          fill="#4FC3EC" stroke="#0B2545" stroke-width="9" stroke-linejoin="round"/>
+
+    <!-- far fluke (receding back-right on the ground plane, matching swept tip) -->
+    <path d="M 248 386
+             C 296 378 352 384 394 402
+             C 362 428 304 434 252 420 Z"
+          fill="#4FC3EC" stroke="#0B2545" stroke-width="9" stroke-linejoin="round"/>
+
+    <!-- main body + continuous tail stock + near fluke -->
+    <use href="#wn-body" fill="#5FD6F2"/>
+
+    <g clip-path="url(#wn-body-clip)">
+      <!-- recessed shading tapering smoothly along the back and tail underside -->
+      <path d="M 152 126
+               C 128 164 122 214 130 264
+               C 138 308 160 338 182 362
+               C 198 378 202 392 186 406
+               C 166 422 182 444 218 462
+               L 88 462 L 88 126 Z"
+            fill="#4FC3EC"/>
+
+      <!-- pale pleated belly wrapping the front-right 3/4 face, ending softly at the waist -->
+      <path d="M 190 222
+               C 242 272 344 266 396 212
+               L 424 224
+               L 422 368
+               C 360 398 306 404 264 398
+               C 228 378 198 338 188 282
+               C 184 256 186 236 190 222 Z"
+            fill="#EAF7FC"/>
+
+      <!-- curved longitudinal belly pleats following the convex 3/4 torso barrel -->
+      <g fill="none" stroke="#1B6CA8" stroke-width="7.5" stroke-linecap="round">
+        <path d="M 222 280 C 234 318 242 350 256 376"/>
+        <path d="M 264 288 C 282 322 286 350 284 378"/>
+        <path d="M 306 284 C 324 312 324 340 314 366"/>
+        <path d="M 342 270 C 356 294 354 320 340 346"/>
+      </g>
+
+      <!-- sweeping 3/4 smile dividing upper head/snout from pale belly -->
+      <path d="M 188 220 C 240 272 342 266 396 212"
+            fill="none" stroke="#0B2545" stroke-width="10" stroke-linecap="round"/>
+      <!-- cheek crease at mouth corner -->
+      <path d="M 182 229 Q 186 216 199 212"
+            fill="none" stroke="#0B2545" stroke-width="8" stroke-linecap="round"/>
+
+      <!-- crease separating belly/tail stock from near fluke plane -->
+      <path d="M 266 422 C 258 408 244 398 222 394"
+            fill="none" stroke="#0B2545" stroke-width="8" stroke-linecap="round"/>
+    </g>
+
+    <!-- outer contour -->
+    <use href="#wn-body" fill="none" stroke="#0B2545" stroke-width="9" stroke-linejoin="round"/>
+
+    <!-- eyes aligned on 3/4 curved brow line (near rounder, far foreshortened) -->
+    <ellipse cx="248" cy="184" rx="20" ry="22" fill="#FFFFFF" stroke="#0B2545" stroke-width="7"/>
+    <ellipse cx="254" cy="186" rx="11" ry="12" fill="#0B2545"/>
+    <circle cx="249" cy="180" r="3.5" fill="#EAF9FF"/>
+
+    <ellipse cx="334" cy="182" rx="14.5" ry="20" fill="#FFFFFF" stroke="#0B2545" stroke-width="7"/>
+    <ellipse cx="338" cy="184" rx="8" ry="10.5" fill="#0B2545"/>
+    <circle cx="335" cy="178" r="2.8" fill="#EAF9FF"/>
+
+    <!-- near flipper anchored seamlessly into the left flank, gentle whale-paddle sweep -->
+    <path d="M 176 266
+             C 140 278 112 302 98 332
+             C 138 342 178 326 196 300"
+          fill="#5FD6F2" stroke="#0B2545" stroke-width="9" stroke-linejoin="round" stroke-linecap="round"/>
+
+  </g>
+  </g>
+</svg>
