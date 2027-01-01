@@ -49,7 +49,7 @@ Direct write tools remain unavailable to claim callers, and no setup-change tool
 
 No change access is needed for these. A call naming an unknown tool fails.
 
-Every tool that returns board data or readings covers only what the caller's owner currently owns. History may start at the start of that ownership: readings and sensor history from before the owner took a board over are not returned.
+Every tool that returns board data or readings covers only what the caller's owner currently owns unless the request names a shared item or sets `include_shared`. Shared content is left out by default; results say when shared content was left out and name each owner they cover. History may start at the start of that ownership: readings and sensor history from before the owner took a board over are not returned.
 
 ### Readings and locations
 
@@ -66,11 +66,12 @@ Period resolution uses the fallback chain: explicit request zone → user's save
 
 ### Boards, sensor changes and enrolment codes
 
-These call `leaflab-api` with the agent's own credential, so they see only what its owner owns.
+These call `leaflab-api` with the agent's own credential, so they see what the owner owns by default; set `include_shared` on `list_boards`, `find_sensors`, `reading_summary` and `reading_series` to also cover boards shared view-only with the owner. Results name each owner they include.
 
 | Tool | Returns |
 | --- | --- |
-| `list_boards` | Your boards, whether each is online, reporting state and location. |
+| `list_boards` | Your boards, whether each is online, reporting state and location; set `include_shared` to also list shared boards. |
+| `list_shares` | What is shared with you and what you have shared, with owner or recipient names, whether view-only, and since when. |
 | `get_board` | One board's sensors, including inactive and retired: name, chip type, I2C address, mux position, location, state, last heard, disabled. |
 | `list_chip_types` | Chips that can be added, with measurements and known addresses. |
 | `list_sensor_changes` | A board's submitted adds and rewires with time, status and reason. |

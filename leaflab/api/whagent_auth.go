@@ -154,6 +154,7 @@ var claimReadMethods = map[string]bool{
 	claimMethodPrefix + "GetBoardSensorTimeline":   true,
 	claimMethodPrefix + "GetSetupChangeProposal":   true,
 	claimMethodPrefix + "ListSetupChangeProposals": true,
+	claimMethodPrefix + "ListShares":               true,
 }
 
 // claimSetupChangeMethods are the approval-gated write RPCs a claim caller may

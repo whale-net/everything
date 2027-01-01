@@ -19,6 +19,58 @@ const (
 	MaxSeriesMaxPoints uint32 = 1000
 )
 
+// sharedLeftOutNotice says shared content exists but was not included.
+const sharedLeftOutNotice = "Shared content was left out; set include_shared to true to include boards, sensors and readings shared with you."
+
+// sharedAvailableNotice tells a user who owns nothing that shared content is available.
+const sharedAvailableNotice = "You own nothing matching this request; shared content is available. Ask again with include_shared set to true."
+
+// OwnerItem names one owner whose content a result covers and the caller's access level.
+type OwnerItem struct {
+	OwnerDisplayName string `json:"owner_display_name"`
+	AccessLevel      string `json:"access_level,omitempty" jsonschema:"change for your own content, view for shared content"`
+}
+
+func ownersFromRows(rows []OwnerItem) []OwnerItem {
+	var out []OwnerItem
+	seen := map[string]bool{}
+	for _, row := range rows {
+		if strings.TrimSpace(row.OwnerDisplayName) == "" {
+			continue
+		}
+		key := row.OwnerDisplayName + "\x00" + row.AccessLevel
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, row)
+	}
+	return out
+}
+
+func ownersFromContentOwners(owners []*leaflabapipb.ContentOwner) []OwnerItem {
+	rows := make([]OwnerItem, 0, len(owners))
+	for _, o := range owners {
+		if o == nil {
+			continue
+		}
+		rows = append(rows, OwnerItem{OwnerDisplayName: o.GetOwnerDisplayName(), AccessLevel: o.GetAccessLevel()})
+	}
+	return ownersFromRows(rows)
+}
+
+func sharedNotices(sharedLeftOut, includedEmpty bool) []string {
+	var notices []string
+	if sharedLeftOut {
+		if includedEmpty {
+			notices = append(notices, sharedAvailableNotice)
+		} else {
+			notices = append(notices, sharedLeftOutNotice)
+		}
+	}
+	return notices
+}
+
 // FindLocationsInput is the input schema for find_locations.
 type FindLocationsInput struct {
 	RootRegionID int64  `json:"root_region_id,omitempty"`
@@ -43,10 +95,11 @@ type FindLocationsOutput struct {
 
 // FindSensorsInput is the input schema for find_sensors.
 type FindSensorsInput struct {
-	RegionID   *int64  `json:"region_id,omitempty"`
-	BoardID    *int64  `json:"board_id,omitempty"`
-	SensorType *string `json:"sensor_type,omitempty"`
-	NameQuery  *string `json:"name_query,omitempty"`
+	RegionID      *int64  `json:"region_id,omitempty"`
+	BoardID       *int64  `json:"board_id,omitempty"`
+	SensorType    *string `json:"sensor_type,omitempty"`
+	NameQuery     *string `json:"name_query,omitempty"`
+	IncludeShared bool    `json:"include_shared,omitempty" jsonschema:"also include sensors on boards shared view-only with you; default false covers your own only"`
 }
 
 // SensorItem is one sensor returned by find_sensors.
@@ -61,31 +114,38 @@ type SensorItem struct {
 	RegionID            *int64 `json:"region_id,omitempty"`
 	State               string `json:"state" jsonschema:"active, inactive (not in the board's latest sensor report) or retired"`
 	LastHeardAt         string `json:"last_heard_at,omitempty" jsonschema:"latest reading; absent if never read"`
+	OwnerDisplayName    string `json:"owner_display_name,omitempty"`
+	AccessLevel         string `json:"access_level,omitempty"`
 }
 
 // FindSensorsOutput is the output schema for find_sensors.
 type FindSensorsOutput struct {
-	Sensors []SensorItem `json:"sensors"`
+	Sensors       []SensorItem `json:"sensors"`
+	SharedLeftOut bool         `json:"shared_left_out,omitempty"`
+	Owners        []OwnerItem  `json:"owners,omitempty"`
+	Notices       []string     `json:"notices,omitempty"`
 }
 
 // ReadingSummaryInput is the input schema for reading_summary.
 type ReadingSummaryInput struct {
-	SensorIDs   []int64  `json:"sensor_ids,omitempty"`
-	RegionIDs   []int64  `json:"region_ids,omitempty"`
-	BoardIDs    []int64  `json:"board_ids,omitempty"`
-	SensorTypes []string `json:"sensor_types,omitempty"`
-	From        string   `json:"from,omitempty"`
-	To          string   `json:"to,omitempty"`
-	Period      string   `json:"period,omitempty"`
-	TimeZone    string   `json:"time_zone,omitempty"`
+	SensorIDs     []int64  `json:"sensor_ids,omitempty"`
+	RegionIDs     []int64  `json:"region_ids,omitempty"`
+	BoardIDs      []int64  `json:"board_ids,omitempty"`
+	SensorTypes   []string `json:"sensor_types,omitempty"`
+	From          string   `json:"from,omitempty"`
+	To            string   `json:"to,omitempty"`
+	Period        string   `json:"period,omitempty"`
+	TimeZone      string   `json:"time_zone,omitempty"`
+	IncludeShared bool     `json:"include_shared,omitempty" jsonschema:"also cover sensors on boards shared view-only with you; default false covers your own only"`
 }
 
 // Extremum describes a highest or lowest reading value with its time and sensor.
 type Extremum struct {
-	Value       float64 `json:"value"`
-	Time        string  `json:"time,omitempty"`
-	SensorID    int64   `json:"sensor_id,omitempty"`
-	SensorLabel string  `json:"sensor_label,omitempty"`
+	Value            float64 `json:"value"`
+	Time             string  `json:"time,omitempty"`
+	SensorID         int64   `json:"sensor_id,omitempty"`
+	SensorLabel      string  `json:"sensor_label,omitempty"`
+	OwnerDisplayName string  `json:"owner_display_name,omitempty"`
 }
 
 // SeriesSummary summarizes one series returned by reading_summary.
@@ -101,6 +161,8 @@ type SeriesSummary struct {
 	Lowest               *Extremum `json:"lowest,omitempty"`
 	ExcludedInvalidCount uint32    `json:"excluded_invalid_count"`
 	LocationPaths        []string  `json:"location_paths,omitempty"`
+	OwnerDisplayName     string    `json:"owner_display_name,omitempty"`
+	AccessLevel          string    `json:"access_level,omitempty"`
 }
 
 // ReadingSummaryOutput is the output schema for reading_summary.
@@ -114,20 +176,24 @@ type ReadingSummaryOutput struct {
 	HasData              bool            `json:"has_data"`
 	Statements           []string        `json:"statements,omitempty"`
 	Series               []SeriesSummary `json:"series"`
+	SharedLeftOut        bool            `json:"shared_left_out,omitempty"`
+	Owners               []OwnerItem     `json:"owners,omitempty"`
+	Notices              []string        `json:"notices,omitempty"`
 }
 
 // ReadingSeriesInput is the input schema for reading_series.
 type ReadingSeriesInput struct {
-	SensorIDs   []int64  `json:"sensor_ids,omitempty"`
-	RegionIDs   []int64  `json:"region_ids,omitempty"`
-	BoardIDs    []int64  `json:"board_ids,omitempty"`
-	SensorTypes []string `json:"sensor_types,omitempty"`
-	From        string   `json:"from,omitempty"`
-	To          string   `json:"to,omitempty"`
-	Period      string   `json:"period,omitempty"`
-	TimeZone    string   `json:"time_zone,omitempty"`
-	MaxPoints   uint32   `json:"max_points,omitempty"`
-	Grouping    string   `json:"grouping,omitempty"`
+	SensorIDs     []int64  `json:"sensor_ids,omitempty"`
+	RegionIDs     []int64  `json:"region_ids,omitempty"`
+	BoardIDs      []int64  `json:"board_ids,omitempty"`
+	SensorTypes   []string `json:"sensor_types,omitempty"`
+	From          string   `json:"from,omitempty"`
+	To            string   `json:"to,omitempty"`
+	Period        string   `json:"period,omitempty"`
+	TimeZone      string   `json:"time_zone,omitempty"`
+	MaxPoints     uint32   `json:"max_points,omitempty"`
+	Grouping      string   `json:"grouping,omitempty"`
+	IncludeShared bool     `json:"include_shared,omitempty" jsonschema:"also cover sensors on boards shared view-only with you; default false covers your own only"`
 }
 
 // SeriesPointItem is one point in a reading_series response.
@@ -153,6 +219,8 @@ type SeriesItem struct {
 	LocationPaths        []string          `json:"location_paths,omitempty"`
 	ExcludedInvalidCount uint32            `json:"excluded_invalid_count"`
 	Points               []SeriesPointItem `json:"points"`
+	OwnerDisplayName     string            `json:"owner_display_name,omitempty"`
+	AccessLevel          string            `json:"access_level,omitempty"`
 }
 
 // ReadingSeriesOutput is the output schema for reading_series.
@@ -168,11 +236,18 @@ type ReadingSeriesOutput struct {
 	HasData              bool         `json:"has_data"`
 	Statements           []string     `json:"statements,omitempty"`
 	Series               []SeriesItem `json:"series"`
+	SharedLeftOut        bool         `json:"shared_left_out,omitempty"`
+	Owners               []OwnerItem  `json:"owners,omitempty"`
+	Notices              []string     `json:"notices,omitempty"`
 }
 
-// ownershipScopeNote is appended to tool descriptions whose results cover only
-// what the caller owns, so agents know the history window applies.
-const ownershipScopeNote = "Covers only what you currently own; history may start at the start of your ownership."
+// ownershipScopeNote is appended to tool descriptions whose results are owned
+// by default, so agents know shared content is opt-in and the history window applies.
+const ownershipScopeNote = "Covers only what you currently own unless the request names a shared item or sets include_shared; history may start at the start of your ownership. Shared content names its owner."
+
+// writeScopeNote is appended to write tool descriptions so agents know shared
+// items are refused and asked about before a change.
+const writeScopeNote = "Changes apply only to what you own; a shared item belongs to its owner and LeafLab refuses changes to it. Say whose item it is and ask the user before changing anything."
 
 // ownershipScopedToolNames are the tools whose descriptions must carry ownershipScopeNote.
 var ownershipScopedToolNames = []string{
@@ -255,15 +330,17 @@ func flattenRegions(nodes []*leaflabapipb.RegionTreeNode, out *[]LocationItem) {
 
 func handleFindSensors(ctx context.Context, client LeafLabMCPClient, in FindSensorsInput) (FindSensorsOutput, error) {
 	resp, err := client.ListSensors(ctx, &leaflabapipb.ListSensorsRequest{
-		RegionId:   in.RegionID,
-		BoardId:    in.BoardID,
-		SensorType: in.SensorType,
-		NameQuery:  in.NameQuery,
+		RegionId:      in.RegionID,
+		BoardId:       in.BoardID,
+		SensorType:    in.SensorType,
+		NameQuery:     in.NameQuery,
+		IncludeShared: in.IncludeShared,
 	})
 	if err != nil {
 		return FindSensorsOutput{}, apiError("find_sensors", err)
 	}
 	items := make([]SensorItem, 0, len(resp.GetSensors()))
+	ownerRows := make([]OwnerItem, 0, len(resp.GetSensors()))
 	for _, s := range resp.GetSensors() {
 		if s == nil {
 			continue
@@ -279,9 +356,17 @@ func handleFindSensors(ctx context.Context, client LeafLabMCPClient, in FindSens
 			RegionID:            s.RegionId,
 			State:               sensorStateName(s.GetState()),
 			LastHeardAt:         formatPBTime(s.GetLastHeard()),
+			OwnerDisplayName:    s.GetOwnerDisplayName(),
+			AccessLevel:         s.GetAccessLevel(),
 		})
+		ownerRows = append(ownerRows, OwnerItem{OwnerDisplayName: s.GetOwnerDisplayName(), AccessLevel: s.GetAccessLevel()})
 	}
-	return FindSensorsOutput{Sensors: items}, nil
+	return FindSensorsOutput{
+		Sensors:       items,
+		SharedLeftOut: resp.GetSharedLeftOut(),
+		Owners:        ownersFromRows(ownerRows),
+		Notices:       sharedNotices(resp.GetSharedLeftOut(), len(items) == 0),
+	}, nil
 }
 
 func handleReadingSummary(ctx context.Context, client LeafLabMCPClient, in ReadingSummaryInput) (ReadingSummaryOutput, error) {
@@ -301,10 +386,11 @@ func handleReadingSummary(ctx context.Context, client LeafLabMCPClient, in Readi
 			BoardIds:    in.BoardIDs,
 			SensorTypes: in.SensorTypes,
 		},
-		TimeZone:    zone,
-		Grouping:    leaflabapipb.Grouping_GROUPING_AVERAGE,
-		WholePeriod: true,
-		Period:      period,
+		TimeZone:      zone,
+		Grouping:      leaflabapipb.Grouping_GROUPING_AVERAGE,
+		WholePeriod:   true,
+		Period:        period,
+		IncludeShared: in.IncludeShared,
 	}
 	if from != nil {
 		req.From = timestamppb.New(*from)
@@ -326,6 +412,8 @@ func handleReadingSummary(ctx context.Context, client LeafLabMCPClient, in Readi
 		PlacementInferred:    resp.GetPlacementInferred(),
 		KeptApart:            resp.GetKeptApart(),
 		Series:               make([]SeriesSummary, 0, len(resp.GetSeries())),
+		SharedLeftOut:        resp.GetSharedLeftOut(),
+		Owners:               ownersFromContentOwners(resp.GetOwners()),
 	}
 
 	for _, s := range resp.GetSeries() {
@@ -339,6 +427,8 @@ func handleReadingSummary(ctx context.Context, client LeafLabMCPClient, in Readi
 			Unit:                 s.GetUnit(),
 			ExcludedInvalidCount: s.GetExcludedInvalidCount(),
 			LocationPaths:        s.GetLocationPaths(),
+			OwnerDisplayName:     s.GetOwnerDisplayName(),
+			AccessLevel:          s.GetAccessLevel(),
 		}
 		if len(s.GetPoints()) > 0 {
 			p := s.GetPoints()[0]
@@ -348,16 +438,18 @@ func handleReadingSummary(ctx context.Context, client LeafLabMCPClient, in Readi
 				ss.Count = p.GetCount()
 				ss.Average = &avg
 				ss.Highest = &Extremum{
-					Value:       p.GetMax(),
-					Time:        formatPBTime(p.GetMaxTime()),
-					SensorID:    p.GetMaxSensorId(),
-					SensorLabel: p.GetMaxSensorLabel(),
+					Value:            p.GetMax(),
+					Time:             formatPBTime(p.GetMaxTime()),
+					SensorID:         p.GetMaxSensorId(),
+					SensorLabel:      p.GetMaxSensorLabel(),
+					OwnerDisplayName: p.GetMaxOwnerDisplayName(),
 				}
 				ss.Lowest = &Extremum{
-					Value:       p.GetMin(),
-					Time:        formatPBTime(p.GetMinTime()),
-					SensorID:    p.GetMinSensorId(),
-					SensorLabel: p.GetMinSensorLabel(),
+					Value:            p.GetMin(),
+					Time:             formatPBTime(p.GetMinTime()),
+					SensorID:         p.GetMinSensorId(),
+					SensorLabel:      p.GetMinSensorLabel(),
+					OwnerDisplayName: p.GetMinOwnerDisplayName(),
 				}
 				out.HasData = true
 			}
@@ -366,6 +458,7 @@ func handleReadingSummary(ctx context.Context, client LeafLabMCPClient, in Readi
 	}
 
 	out.Statements = buildCoverageStatements(out.HasData, out.ExcludedInvalidCount, out.PlacementInferred, out.KeptApart)
+	out.Notices = sharedNotices(out.SharedLeftOut, len(out.Series) == 0)
 	return out, nil
 }
 
@@ -404,10 +497,11 @@ func handleReadingSeries(ctx context.Context, client LeafLabMCPClient, in Readin
 			BoardIds:    in.BoardIDs,
 			SensorTypes: in.SensorTypes,
 		},
-		MaxPoints: maxPoints,
-		TimeZone:  zone,
-		Grouping:  grouping,
-		Period:    period,
+		MaxPoints:     maxPoints,
+		TimeZone:      zone,
+		Grouping:      grouping,
+		Period:        period,
+		IncludeShared: in.IncludeShared,
 	}
 	if from != nil {
 		req.From = timestamppb.New(*from)
@@ -436,6 +530,8 @@ func handleReadingSeries(ctx context.Context, client LeafLabMCPClient, in Readin
 		PlacementInferred:    resp.GetPlacementInferred(),
 		KeptApart:            resp.GetKeptApart(),
 		Series:               make([]SeriesItem, 0, len(resp.GetSeries())),
+		SharedLeftOut:        resp.GetSharedLeftOut(),
+		Owners:               ownersFromContentOwners(resp.GetOwners()),
 	}
 
 	for _, s := range resp.GetSeries() {
@@ -469,10 +565,13 @@ func handleReadingSeries(ctx context.Context, client LeafLabMCPClient, in Readin
 			LocationPaths:        s.GetLocationPaths(),
 			ExcludedInvalidCount: s.GetExcludedInvalidCount(),
 			Points:               pts,
+			OwnerDisplayName:     s.GetOwnerDisplayName(),
+			AccessLevel:          s.GetAccessLevel(),
 		})
 	}
 
 	out.Statements = buildCoverageStatements(out.HasData, out.ExcludedInvalidCount, out.PlacementInferred, out.KeptApart)
+	out.Notices = sharedNotices(out.SharedLeftOut, len(out.Series) == 0)
 	return out, nil
 }
 

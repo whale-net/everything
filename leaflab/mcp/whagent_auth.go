@@ -44,6 +44,7 @@ var claimToolAllowlist = map[string]bool{
 	"reading_summary":           true,
 	"reading_series":            true,
 	"list_boards":               true,
+	"list_shares":               true,
 	"get_board":                 true,
 	"list_chip_types":           true,
 	"list_sensor_changes":       true,

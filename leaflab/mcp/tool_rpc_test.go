@@ -245,6 +245,20 @@ func toolRPCReadCases() []toolRPCCase {
 				`"state":"inactive","last_heard_at":"2026-05-01T12:00:00Z","disabled":false}]}`,
 		},
 		{
+			tool: "list_shares", rpc: "ListShares", args: `{}`,
+			req: &leaflabapipb.ListSharesRequest{},
+			resp: &leaflabapipb.ListSharesResponse{
+				SharedWithMe: []*leaflabapipb.SharedWithMeShare{{
+					BoardShareId: 11, BoardId: 3, BoardName: "porch", OwnerDisplayName: "Alice", ViewOnly: true, Since: toolRPCTime,
+				}},
+				SharedByMe: []*leaflabapipb.SharedByMeShare{{
+					BoardShareId: 12, BoardId: 4, BoardName: "shed", RecipientDisplayName: "Bob", ViewOnly: true, Since: toolRPCTime,
+				}},
+			},
+			out: `{"shared_with_me":[{"board_share_id":11,"board_id":3,"board_name":"porch","owner_display_name":"Alice","view_only":true,"since":"2026-05-01T12:00:00Z"}],` +
+				`"shared_by_me":[{"board_share_id":12,"board_id":4,"board_name":"shed","recipient_display_name":"Bob","view_only":true,"since":"2026-05-01T12:00:00Z"}]}`,
+		},
+		{
 			tool: "list_chip_types", rpc: "ListChipTypes", args: `{}`,
 			req: &leaflabapipb.ListChipTypesRequest{},
 			resp: &leaflabapipb.ListChipTypesResponse{ChipTypes: []*leaflabapipb.ChipTypeInfo{{
