@@ -15,6 +15,7 @@ go_library(
         "response_events.go",
         "send.go",
         "session.go",
+        "speech.go",
         "start.go",
         "stop.go",
         "stream.go",

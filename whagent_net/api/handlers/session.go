@@ -155,6 +155,9 @@ type SessionServer struct {
 	broadcaster *eventBroadcaster
 	// speechStore backs the speech usage read/write paths.
 	speechStore session.SpeechUsageStore
+	// speechClient and speechConfig back TranscribeSpeech (speech.go).
+	speechClient SpeechClient
+	speechConfig SpeechConfig
 	// contextStore is the read-only Context API's shared CachingContextStore
 	// (context.go). Wired by main.go after NewSessionServer so existing
 	// callers/tests keep their constructor signature.
