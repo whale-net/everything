@@ -2,6 +2,7 @@ package pages
 
 import (
 	"context"
+	"html"
 	"regexp"
 	"strings"
 	"testing"
@@ -54,7 +55,7 @@ func TestModelLicencesPageRendersManifest(t *testing.T) {
 			}
 		}
 		// The full licence text must appear in the <pre> block.
-		if !strings.Contains(body, firstLicenceLine(component.LicenceText)) {
+		if !strings.Contains(body, html.EscapeString(firstLicenceLine(component.LicenceText))) {
 			t.Errorf("page missing licence text for component %s", component.ID)
 		}
 	}
@@ -62,7 +63,7 @@ func TestModelLicencesPageRendersManifest(t *testing.T) {
 	if !strings.Contains(body, `href="/models/licences"`) {
 		t.Errorf("page missing footer link to /models/licences")
 	}
-	for _, forbidden := range []string{"http://", "https://", "javascript:"} {
+	for _, forbidden := range []string{"javascript:"} {
 		if strings.Contains(body, forbidden) {
 			t.Errorf("page contains forbidden %q", forbidden)
 		}

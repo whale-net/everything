@@ -100,6 +100,7 @@ test failures identify the exact sampled pose.
 
 ## Browser engine
 
-[engine/README.md](engine/README.md) covers building and publishing the
-project's own browser WebAssembly OpenSCAD engine, its manifest, licences
-and corresponding source.
+The browser WebAssembly OpenSCAD engine is the unmodified upstream
+`OpenSCAD-{OPENSCAD_VERSION}-WebAssembly-web.zip` build, pinned in
+`MODULE.bazel` and served by LeafLab (`leaflab/ui/modelassets`). Its licence
+notices, source links and library list live beside the assets.

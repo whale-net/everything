@@ -11,6 +11,8 @@ type Component struct {
 	Copyright   string
 	LicenceName string
 	LicenceText string
+	SHA256      string
+	SourceLinks []SourceLink
 }
 
 //go:embed licences/three/LICENSE.txt
@@ -22,6 +24,10 @@ var daisyUiLicenceText string
 // Components returns every third-party component shipped on the models
 // pages, in stable order.
 func Components() []Component {
+	return append(baseComponents(), engineComponents()...)
+}
+
+func baseComponents() []Component {
 	return []Component{
 		{
 			ID:          "daisyui",
