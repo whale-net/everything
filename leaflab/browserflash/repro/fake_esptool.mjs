@@ -59,6 +59,10 @@ export class ESPLoader {
   }
   async writeFlash(opts) {
     for (let i = 0; i < opts.fileArray.length; i++) {
+      // window.__fake.failWrites makes every write fail, as a board write that errors after the erase.
+      if (window.__fake.failWrites) {
+        throw new Error("injected write failure");
+      }
       const file = opts.fileArray[i];
       const bytes = new Uint8Array(file.data.length);
       for (let j = 0; j < file.data.length; j++) {

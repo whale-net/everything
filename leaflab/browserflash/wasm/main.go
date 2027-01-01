@@ -371,6 +371,14 @@ func (c flowCall) flasher() browserflash.SerialFlasher {
 	return c.attempt().Flasher(c.rawFlasher())
 }
 
+// markErasedSticker tells the page that this write erased the board, so any
+// sticker password it still shows for the board is destroyed.
+func markErasedSticker(out map[string]any, erased bool) {
+	if erased {
+		out["sticker_password_erased"] = true
+	}
+}
+
 // abandonedState is the result of a flow whose attempt the page gave up on. The page ignores it.
 func abandonedState() map[string]any {
 	return map[string]any{
@@ -777,22 +785,26 @@ func writeFlow(call flowCall, args []js.Value) map[string]any {
 		}
 		opts.Identity = identityImage
 	}
-	if mode == browserflash.ModeReenrol {
-		// The erase destroys the old sticker password, so it must not be shown again.
-		sticker = ""
+	if attempt.Check() != nil {
+		return abandonedState()
+	}
+	// Once the whole-board erase begins, the old sticker password is destroyed and must not be shown again.
+	erased := false
+	eraseReport := browserflash.OnEraseStart(report, func() {
+		erased = true
 		sessionMu.Lock()
 		if sessionGen == gen {
 			session.stickerPassword = ""
 		}
 		sessionMu.Unlock()
-	}
-	if attempt.Check() != nil {
-		return abandonedState()
-	}
+	})
 	// The attempt gates every board call made by the guarded write.
-	result, err := attempt.RunGuardedFlash(ctx, call.rawFlasher(), guard, flashSet, opts, mode, confirmed, report)
+	result, err := attempt.RunGuardedFlash(ctx, call.rawFlasher(), guard, flashSet, opts, mode, confirmed, eraseReport)
 	if attempt.Check() != nil {
 		return abandonedState()
+	}
+	if erased {
+		sticker = ""
 	}
 	if err != nil {
 		message := err.Error()
@@ -805,6 +817,7 @@ func writeFlow(call flowCall, args []js.Value) map[string]any {
 			"verified":          false,
 			"board_may_not_run": result.BoardMayNotRun,
 		}
+		markErasedSticker(out, erased)
 		if sticker != "" {
 			out["sticker_password"] = sticker
 			out["sticker_password_available"] = true
@@ -829,6 +842,7 @@ func writeFlow(call flowCall, args []js.Value) map[string]any {
 			"detail":            result.Detail,
 			"device_id":         current.deviceID,
 		}
+		markErasedSticker(out, erased)
 		if sticker != "" {
 			out["sticker_password"] = sticker
 			out["sticker_password_available"] = true
@@ -843,6 +857,7 @@ func writeFlow(call flowCall, args []js.Value) map[string]any {
 		"build_number":      current.preview.BuildNumber,
 		"device_id":         current.deviceID,
 	}
+	markErasedSticker(out, erased)
 	if sticker != "" {
 		out["sticker_password"] = sticker
 		out["sticker_password_available"] = true
