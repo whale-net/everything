@@ -590,6 +590,10 @@ func (app *App) setupRoutes(mux routeRegistrar) {
 	mux.HandleFunc("GET /help/setup", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleSetupHelpPage)))
 	mux.HandleFunc("POST /help/setup/messages", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleSetupHelpSend)))
 	mux.HandleFunc("GET /help/setup/turn", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleSetupHelpTurn)))
+	// Setup change proposal approval page (handlers_setup_proposals.go).
+	mux.HandleFunc("GET /help/setup/changes/{id}", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleSetupProposalPage)))
+	mux.HandleFunc("POST /help/setup/changes/{id}/approve", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleApproveSetupProposal)))
+	mux.HandleFunc("POST /help/setup/changes/{id}/decline", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleDeclineSetupProposal)))
 }
 
 func handleAgentAccessUnavailable(w http.ResponseWriter, _ *http.Request) {

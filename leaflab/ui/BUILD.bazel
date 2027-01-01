@@ -64,6 +64,7 @@ go_library(
         "handlers_retire.go",
         "handlers_sensors.go",
         "handlers_setup_help.go",
+        "handlers_setup_proposals.go",
         "handlers_settings.go",
         "handlers_timeline.go",
         "main.go",

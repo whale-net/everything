@@ -360,6 +360,43 @@ func (c *LeafLabClient) SetSetupAgentChanges(ctx context.Context, enabled bool) 
 	return resp, nil
 }
 
+// GetSetupChangeProposal fetches one stored setup-agent change proposal for
+// the signed-in user; another user's or an unknown proposal is NotFound.
+func (c *LeafLabClient) GetSetupChangeProposal(ctx context.Context, proposalID int64) (*leaflabapipb.GetSetupChangeProposalResponse, error) {
+	resp, err := c.api.GetSetupChangeProposal(ctx, &leaflabapipb.GetSetupChangeProposalRequest{ProposalId: proposalID})
+	if err != nil {
+		return nil, fmt.Errorf("failed to get setup change proposal %d: %w", proposalID, err)
+	}
+	return resp, nil
+}
+
+// ListSetupChangeProposals lists the signed-in user's setup-agent change proposals.
+func (c *LeafLabClient) ListSetupChangeProposals(ctx context.Context) (*leaflabapipb.ListSetupChangeProposalsResponse, error) {
+	resp, err := c.api.ListSetupChangeProposals(ctx, &leaflabapipb.ListSetupChangeProposalsRequest{})
+	if err != nil {
+		return nil, fmt.Errorf("failed to list setup change proposals: %w", err)
+	}
+	return resp, nil
+}
+
+// ApproveSetupChange asks LeafLab to apply a stored proposal once.
+func (c *LeafLabClient) ApproveSetupChange(ctx context.Context, proposalID int64) (*leaflabapipb.ApproveSetupChangeResponse, error) {
+	resp, err := c.api.ApproveSetupChange(ctx, &leaflabapipb.ApproveSetupChangeRequest{ProposalId: proposalID})
+	if err != nil {
+		return nil, fmt.Errorf("failed to approve setup change proposal %d: %w", proposalID, err)
+	}
+	return resp, nil
+}
+
+// DeclineSetupChange marks a stored proposal declined.
+func (c *LeafLabClient) DeclineSetupChange(ctx context.Context, proposalID int64) (*leaflabapipb.DeclineSetupChangeResponse, error) {
+	resp, err := c.api.DeclineSetupChange(ctx, &leaflabapipb.DeclineSetupChangeRequest{ProposalId: proposalID})
+	if err != nil {
+		return nil, fmt.Errorf("failed to decline setup change proposal %d: %w", proposalID, err)
+	}
+	return resp, nil
+}
+
 // ListSensorTypes lists distinct sensor type names visible to the calling user.
 func (c *LeafLabClient) ListSensorTypes(ctx context.Context) (*leaflabapipb.ListSensorTypesResponse, error) {
 	resp, err := c.api.ListSensorTypes(ctx, &leaflabapipb.ListSensorTypesRequest{})

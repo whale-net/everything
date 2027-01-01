@@ -1,0 +1,114 @@
+package pages
+
+import (
+	"strconv"
+
+	leaflabapipb "github.com/whale-net/everything/leaflab/api/proto"
+	"github.com/whale-net/everything/leaflab/ui/components"
+	"github.com/whale-net/everything/libs/go/htmxui"
+)
+
+// SetupProposalPageData is what the setup change proposal approval page renders.
+type SetupProposalPageData struct {
+	Title      string
+	User       *components.LayoutData
+	Proposal   *leaflabapipb.SetupChangeProposal
+	SettingOff bool
+	Error      string
+}
+
+// SetupProposalKindLabel is the plain-words name of a proposed change.
+func SetupProposalKindLabel(k leaflabapipb.SetupChangeProposalKind) string {
+	switch k {
+	case leaflabapipb.SetupChangeProposalKind_SETUP_CHANGE_PROPOSAL_KIND_RENAME_BOARD:
+		return "Rename the board"
+	case leaflabapipb.SetupChangeProposalKind_SETUP_CHANGE_PROPOSAL_KIND_RENAME_SENSOR:
+		return "Rename a sensor"
+	case leaflabapipb.SetupChangeProposalKind_SETUP_CHANGE_PROPOSAL_KIND_SET_BOARD_LOCATION:
+		return "Change the board's location"
+	case leaflabapipb.SetupChangeProposalKind_SETUP_CHANGE_PROPOSAL_KIND_PLACE_SENSOR:
+		return "Move a sensor to a location"
+	case leaflabapipb.SetupChangeProposalKind_SETUP_CHANGE_PROPOSAL_KIND_ADD_SENSOR_CHIP:
+		return "Add a sensor chip"
+	case leaflabapipb.SetupChangeProposalKind_SETUP_CHANGE_PROPOSAL_KIND_REWIRE_CHIP:
+		return "Rewire a sensor chip"
+	case leaflabapipb.SetupChangeProposalKind_SETUP_CHANGE_PROPOSAL_KIND_RETIRE_SENSOR:
+		return "Retire a sensor"
+	default:
+		return "Proposed change"
+	}
+}
+
+// SetupProposalStateLabel is the plain-words form of a proposal's state.
+func SetupProposalStateLabel(s leaflabapipb.SetupChangeProposalState) string {
+	switch s {
+	case leaflabapipb.SetupChangeProposalState_SETUP_CHANGE_PROPOSAL_STATE_PENDING:
+		return "Waiting for your decision"
+	case leaflabapipb.SetupChangeProposalState_SETUP_CHANGE_PROPOSAL_STATE_APPROVED:
+		return "Approved"
+	case leaflabapipb.SetupChangeProposalState_SETUP_CHANGE_PROPOSAL_STATE_DECLINED:
+		return "Declined"
+	case leaflabapipb.SetupChangeProposalState_SETUP_CHANGE_PROPOSAL_STATE_REFUSED:
+		return "Refused"
+	default:
+		return "Unknown"
+	}
+}
+
+// SetupProposalStateVariant maps a proposal's state to its badge colour.
+func SetupProposalStateVariant(s leaflabapipb.SetupChangeProposalState) htmxui.BadgeVariant {
+	switch s {
+	case leaflabapipb.SetupChangeProposalState_SETUP_CHANGE_PROPOSAL_STATE_PENDING:
+		return htmxui.BadgeWarning
+	case leaflabapipb.SetupChangeProposalState_SETUP_CHANGE_PROPOSAL_STATE_APPROVED:
+		return htmxui.BadgeSuccess
+	case leaflabapipb.SetupChangeProposalState_SETUP_CHANGE_PROPOSAL_STATE_DECLINED:
+		return htmxui.BadgeNeutral
+	case leaflabapipb.SetupChangeProposalState_SETUP_CHANGE_PROPOSAL_STATE_REFUSED:
+		return htmxui.BadgeError
+	default:
+		return htmxui.BadgeNeutral
+	}
+}
+
+// SetupProposalPath is the approval page URL for one proposal.
+func SetupProposalPath(proposalID int64) string {
+	return "/help/setup/changes/" + strconv.FormatInt(proposalID, 10)
+}
+
+// SetupProposalStateBadge is a proposal's state badge.
+templ SetupProposalStateBadge(p *leaflabapipb.SetupChangeProposal) {
+	@htmxui.Badge(SetupProposalStateLabel(p.GetState()), SetupProposalStateVariant(p.GetState()), htmxui.BadgeSizeSM, true, nil)
+}
+
+// SetupProposalPage renders one stored setup-agent change proposal.
+templ SetupProposalPage(data SetupProposalPageData) {
+	@components.Layout(*data.User) {
+		<div class="mx-auto w-full max-w-2xl flex flex-col gap-4">
+			<div class="flex flex-wrap items-center gap-2">
+				<h1 class="text-2xl font-bold">Proposed change</h1>
+				if data.Proposal != nil {
+					@SetupProposalStateBadge(data.Proposal)
+				}
+			</div>
+			if data.Error != "" {
+				<div id="setup-proposal-error" role="alert" class="alert alert-error">
+					<span>{ data.Error }</span>
+				</div>
+			}
+			if data.SettingOff {
+				<div id="setup-proposal-setting-off" role="alert" class="alert alert-warning">
+					<span>Setup agent changes are switched off for your account. Turn on "Allow the setup agent to change my configuration" on your <a class="link" href="/settings">Settings page</a> to allow changes.</span>
+				</div>
+			}
+			if data.Proposal != nil {
+				<div class="card bg-base-100 border border-base-300 shadow-sm">
+					<div class="card-body">
+						<h2 class="card-title text-lg">{ SetupProposalKindLabel(data.Proposal.GetKind()) }</h2>
+						<p class="text-sm text-base-content/70">The stored change is shown here before you decide.</p>
+					</div>
+				</div>
+			}
+		</div>
+	}
+}
