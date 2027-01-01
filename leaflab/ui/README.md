@@ -46,6 +46,21 @@ is missing, and `modelassets` refuses assets that do not match the pinned
 version. The third-party licence manifest (`modelassets/licences.go`) lists the
 components the models pages load and drives `/models/licences`.
 
+## Interactive 3D viewer
+
+`GET /models/{id}` loads the first-party ES module
+`modelassets/model_viewer.js` (`mountViewer(element, deps?)` returns
+`{load(urlOrBytes), resetView(), dispose()}`) as the only script on the detail
+page. It fetches the page's default STL, validates it with three.js
+`STLLoader`, and renders it with `OrbitControls` (orbit, zoom, pan, Reset view)
+in the `#model-viewer` mount, showing the overall size in millimetres as page
+text. Three.js and its loaders are imported dynamically so a module failure
+leaves the server-rendered Download STL link and fallback message usable. No
+WebAssembly, worker or OpenSCAD request is made, and the models CSP is
+unchanged. `modelassets/repro` is the manual headless-Chrome harness for the
+viewer scenarios (`normal`, `no-webgl`, `module-load-fail`, `stale-version`,
+`switch-while-loading`, `phone-width`).
+
 ## Screens
 
 | Route | Page | Notes |

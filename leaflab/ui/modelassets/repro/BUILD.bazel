@@ -1,0 +1,28 @@
+# Headless-Chrome repro for the interactive 3D viewer (manual; not a Bazel test).
+# Run one scenario with:
+#   bazel run //leaflab/ui/modelassets/repro:repro -- normal
+# Scenarios: normal, no-webgl, module-load-fail, stale-version,
+# switch-while-loading, phone-width. Needs Chrome at /usr/bin/google-chrome
+# (or CHROME_BIN) and node 22 or newer.
+sh_binary(
+    name = "repro",
+    srcs = ["run_repro.sh"],
+    args = [
+        "$(rlocationpath :harness.mjs)",
+        "$(rlocationpath //leaflab/ui/modelassets:model_viewer.js)",
+        "$(rlocationpath //leaflab/ui/modelassets:three_module_min_js)",
+        "$(rlocationpath //leaflab/ui/modelassets:three_core_min_js)",
+        "$(rlocationpath //leaflab/ui/modelassets:three_stl_loader_js)",
+        "$(rlocationpath //leaflab/ui/modelassets:three_orbit_controls_js)",
+    ],
+    data = [
+        ":harness.mjs",
+        ":page.html",
+        "//leaflab/ui/modelassets:model_viewer.js",
+        "//leaflab/ui/modelassets:three_core_min_js",
+        "//leaflab/ui/modelassets:three_module_min_js",
+        "//leaflab/ui/modelassets:three_orbit_controls_js",
+        "//leaflab/ui/modelassets:three_stl_loader_js",
+    ],
+    tags = ["manual"],
+)

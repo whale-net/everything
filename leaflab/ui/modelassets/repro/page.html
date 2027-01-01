@@ -1,0 +1,26 @@
+<!doctype html>
+<!-- Hand-mirrored shell of pages/models.templ's ModelDetailPage viewer section.
+     It carries every element id the viewer module reads or writes; keep it in
+     step with the templ. -->
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <title>Model preview · LeafLab (repro)</title>
+</head>
+<body>
+  <main>
+    <h1>Model preview</h1>
+    <a id="model-download" href="#" download>Download STL</a>
+    <div id="model-viewer" hidden data-stl-url="#" data-model-name="Repro model">
+      <p id="model-viewer-status" role="status">Loading 3D preview…</p>
+      <div id="model-viewer-canvas"></div>
+      <div>
+        <p id="model-viewer-size" hidden></p>
+        <button id="model-viewer-reset" type="button" hidden>Reset view</button>
+      </div>
+      <div id="model-viewer-error" role="alert" hidden></div>
+    </div>
+    <div id="model-viewer-fallback">The interactive 3D preview could not load. The STL download above still works.</div>
+  </main>
+</body>
+</html>

@@ -148,6 +148,7 @@ func TestModelDetailPageRendersDownloadViewerAndSiblings(t *testing.T) {
 		Siblings: []ModelPagePart{
 			{ID: "mux_lid", Name: "Mux lid", Href: "/models/mux_lid"},
 		},
+		ViewerScriptURL: "/models/assets/v1/model_viewer.js",
 	}
 
 	body := renderModelDetailPageForTest(t, data)
@@ -178,6 +179,10 @@ func TestModelDetailPageRendersDownloadViewerAndSiblings(t *testing.T) {
 	assert.Contains(t, viewer, "hidden", "viewer mount must be hidden until a script enables it")
 	assert.Contains(t, viewer, `data-stl-url="/models/assets/v1/mux_box.stl"`)
 	assert.Contains(t, viewer, `data-model-name="Mux box body"`)
+	assert.Contains(t, body, `<script type="module" src="/models/assets/v1/model_viewer.js"></script>`, "detail must load the viewer module")
+	for _, id := range []string{"model-viewer-status", "model-viewer-size", "model-viewer-reset", "model-viewer-error", "model-viewer-fallback"} {
+		assert.Contains(t, body, `id="`+id+`"`, "detail must include viewer element %s", id)
+	}
 	assert.NotContains(t, strings.ToLower(body), "customiz", "no customization controls in this phase")
 }
 

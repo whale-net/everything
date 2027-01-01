@@ -30,6 +30,9 @@ var daisyUICSS []byte
 //go:embed theme.js
 var themeJS []byte
 
+//go:embed model_viewer.js
+var modelViewerJS []byte
+
 //go:embed three.module.min.js
 var threeModuleJS []byte
 
@@ -115,6 +118,7 @@ func buildAssets() []Asset {
 		{Name: "daisyui.css", ContentType: contentTypeCSS, Component: "daisyui", Data: daisyUICSS},
 		{Name: "themes.css", ContentType: contentTypeCSS, Data: []byte(htmxui.ThemesCSS)},
 		{Name: "theme.js", ContentType: contentTypeJS, Data: themeJS},
+		{Name: "model_viewer.js", ContentType: contentTypeJS, Data: modelViewerJS},
 		{Name: "three.module.min.js", ContentType: contentTypeJS, Component: "three", Data: threeModuleJS},
 		{Name: "three.core.min.js", ContentType: contentTypeJS, Component: "three", Data: threeCoreJS},
 		{Name: "STLLoader.js", ContentType: contentTypeJS, Component: "three", Data: threeSTLLoaderJS},
