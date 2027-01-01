@@ -421,14 +421,23 @@ entry in `apiAccessRules` (`leaflab/api/access_inventory_test.go`), grouped as
 current, history, board-write or ownership-write, and declaring both a
 shared-content rule and what an honoured support-access request does on it
 (served, refused or unaffected); every web UI route has a rule in
-`webAccessRules` (`leaflab/ui/access_inventory_test.go`), every agent tool in
-`toolAccessRules` (`leaflab/mcp/access_inventory_test.go`), and every export
-format in `exportAccessRules` (`leaflab/ui/access_inventory_test.go`). The
-registry tests fail when a method, route, tool or export path has no rule, a
-rule names nothing registered, or a rule's shared-content or support-access
-column is missing or unknown. New grant kinds and caller kinds are named once
-in `leaflab/callermatrix` so M16 admin support and M17 household/location
-shares extend the same lists.
+`webAccessRules` and a support-access rule in `webSupportRules`, every agent
+tool in `toolAccessRules`, and every export format in `exportAccessRules`
+(`leaflab/ui/access_inventory_test.go`), all with a declared support-access
+rule. The registry tests fail when a method, route, tool or export path has no
+rule, a rule names nothing registered, or a rule's shared-content or
+support-access column is missing or unknown. New grant kinds and caller kinds
+are named once in `leaflab/callermatrix` so M16 admin support
+(`SupportCallers`: active, ended, for a different user, none) and M17
+household/location shares extend the same lists. Every API method, web UI
+route, agent tool and export path is checked as a signed-in admin with an
+active support access, an ended one, one for a different user and none: an
+honoured support request follows the declared rule, and every request not
+made for the support view (ordinary pages, direct reads, lists, agent results,
+export files, and token, agent, notebook or grant callers even when they send
+the metadata) answers identically to having none. Support access is available
+in the web UI only: no agent tool offers, starts, ends or uses it, and MCP
+server instructions, tool help and `leaflab/mcp/README.md` say so.
 
 The two-owner suite (`leaflab/api/two_owner_*_integration_test.go`, fixture in
 `two_owner_fixture_integration_test.go`) runs one case per method in

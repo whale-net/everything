@@ -128,6 +128,10 @@ Enrolment and re-pair codes are returned once, in the tool result only; never lo
 
 A caller with no current consent (including one whose grant predates the separate grant client) gets a 401 saying to consent again in the web UI.
 
+## Support Access
+
+Support access is available in the web UI only. An admin starts and ends it on the LeafLab web UI, and only the web UI's own sign-in lets the admin view another user's content view-only. No agent tool offers, starts, ends or gains access through support access: agent credentials, API tokens, notebook credentials and export credentials never carry it, the MCP server sends no support-access metadata, and every tool answers as if no support access existed.
+
 ## Revoking Credentials
 
 Signed-in users can view and revoke their own agent (`sign_in`) credentials in `leaflab-ui` at **`/agents`**. Revoking a credential immediately rejects its next call while leaving other credentials working.

@@ -12,6 +12,7 @@ package main
 import (
 	"fmt"
 	"io"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
@@ -831,5 +832,286 @@ func matrixAssertCaller(t *testing.T, method string, rule apiSharedRule, kind ca
 			require.NoError(t, obs.err)
 			assert.NotContains(t, obs.text, "Matrix Owner A Board", "%s is not the owner", who)
 		}
+	}
+}
+
+// matrixOtherMarkers identify ownerB's content; a support view of ownerA must
+// never return any of them.
+var matrixOtherMarkers = []string{"two-owner-b-board", "b-probe", "two-owner-b-room", "Two Owner B"}
+
+// supportManagementMethods are the admin support-access RPCs themselves; an
+// existing active support-access row legitimately changes their state, so the
+// matrix checks they are never turned into support-view refusals.
+var supportManagementMethods = map[string]bool{
+	"StartSupportAccess":     true,
+	"EndSupportAccess":       true,
+	"GetActiveSupportAccess": true,
+	"FindSupportUsers":       true,
+	"ListSupportTrail":       true,
+	"GetSupportNotice":       true,
+	"MarkSupportTrailOpened": true,
+}
+
+// supportVolatileMethods are the probes whose success answer carries a value
+// or state change that differs between two equivalent calls.
+var supportVolatileMethods = map[string]bool{
+	"CreateEnrolmentCode":     true,
+	"ReassignBoardOwner":      true,
+	"ClearBoardOwner":         true,
+	"EndBoardShare":           true,
+	"WithdrawFirmwareRelease": true,
+	"ImportFirmwareRelease":   true,
+}
+
+// supportAdminGlobalMethods are admin-only lists whose own answers cover every
+// user's boards or every user, not just the target's content.
+var supportAdminGlobalMethods = map[string]bool{
+	"ListOwnedBoards": true,
+	"ListUsers":       true,
+}
+
+var supportTimestampRE = regexp.MustCompile(`\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z`)
+
+func supportMatrixNormalize(s string) string {
+	return supportTimestampRE.ReplaceAllString(s, "<ts>")
+}
+
+func supportMatrixNoThirdParty(t *testing.T, method, who, text string) {
+	t.Helper()
+	if supportAdminGlobalMethods[method] {
+		return
+	}
+	for _, marker := range matrixOtherMarkers {
+		assert.NotContainsf(t, text, marker, "%s leaks third-party content", who)
+	}
+}
+
+// supportMatrixAssertSame checks that two answers are access-wise identical:
+// the same code and error message, the same presence of ownerA content, and
+// the same body apart from timestamps (and generated values on write probes).
+func supportMatrixAssertSame(t *testing.T, who string, want, got matrixObservation, ignoreText bool) {
+	t.Helper()
+	require.Equalf(t, want.code(), got.code(), "%s: status differs: want %v, got %v", who, want.err, got.err)
+	if want.err != nil {
+		require.Equalf(t, status.Convert(want.err).Message(), status.Convert(got.err).Message(), "%s: error message differs", who)
+		return
+	}
+	require.Equalf(t, matrixContainsMarker(want.text), matrixContainsMarker(got.text), "%s: owner content presence differs", who)
+	if !ignoreText {
+		require.Equalf(t, supportMatrixNormalize(want.text), supportMatrixNormalize(got.text), "%s: answer differs", who)
+	}
+}
+
+func supportMatrixFixture(t *testing.T, probe apiMatrixProbe) *twoOwnerFixture {
+	t.Helper()
+	f := newTwoOwnerFixture(t)
+	matrixSeedFixture(t, f)
+	twoOwnerSupportAccessWebEnv(t)
+	if probe.setup != nil {
+		probe.setup(t, f)
+	}
+	return f
+}
+
+type supportMatrixAccesses struct {
+	activeID int64
+	endedID  int64
+	otherID  int64
+}
+
+func supportMatrixSeedAccesses(t *testing.T, f *twoOwnerFixture) supportMatrixAccesses {
+	t.Helper()
+	active, err := f.repo.Create(f.ctx, f.adminID, f.ownerAID, "support matrix active")
+	require.NoError(t, err)
+	ended, err := f.repo.Create(f.ctx, f.adminID, f.ownerAID, "support matrix ended")
+	require.NoError(t, err)
+	require.NoError(t, f.repo.End(f.ctx, ended.SupportAccessID, f.adminID))
+	// A support access for a different user/admin: its id must not widen this admin.
+	other, err := f.repo.Create(f.ctx, f.friendID, f.ownerAID, "support matrix other user")
+	require.NoError(t, err)
+	return supportMatrixAccesses{activeID: active.SupportAccessID, endedID: ended.SupportAccessID, otherID: other.SupportAccessID}
+}
+
+func supportMatrixCaller(base twoOwnerCaller, accessID int64) twoOwnerCaller {
+	base.supportAccessID = accessID
+	return base
+}
+
+// TestTwoOwner_SupportAccessMatrix checks every API method as a signed-in web
+// admin with an active support access, an ended one, one for a different user,
+// and none, against the method's declared support-access rule.
+func TestTwoOwner_SupportAccessMatrix(t *testing.T) {
+	names := make([]string, 0, len(apiAccessRules))
+	for name := range apiAccessRules {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		probe, ok := apiSharedMatrixProbes[name]
+		if !ok {
+			t.Errorf("API method %s has no support-access caller-matrix probe", name)
+			continue
+		}
+		rule := apiAccessRules[name].Support
+		if rule == "" {
+			t.Errorf("API method %s has no declared support-access rule", name)
+			continue
+		}
+		t.Run(name, func(t *testing.T) {
+			if supportManagementMethods[name] {
+				testSupportManagementMethod(t, name, probe)
+				return
+			}
+			ignoreText := supportVolatileMethods[name]
+			if ignoreText {
+				testSupportMatrixVolatile(t, name, probe, rule)
+				return
+			}
+
+			// Baseline: the same admin with no support access and no metadata.
+			fNone := supportMatrixFixture(t, probe)
+			obsNone := probe.call(t, fNone, fNone.admin, false)
+			supportMatrixNoThirdParty(t, name, name+"/none", obsNone.text)
+
+			// Active support access present: ordinary requests answer as if none existed.
+			fActive := supportMatrixFixture(t, probe)
+			accesses := supportMatrixSeedAccesses(t, fActive)
+			obsOrdinary := probe.call(t, fActive, fActive.admin, false)
+			supportMatrixAssertSame(t, name+"/active-ordinary", obsNone, obsOrdinary, ignoreText)
+
+			// Ended access metadata is ignored and answers as ordinary.
+			obsEnded := probe.call(t, fActive, supportMatrixCaller(fActive.admin, accesses.endedID), false)
+			supportMatrixAssertSame(t, name+"/ended", obsOrdinary, obsEnded, ignoreText)
+
+			// Another user's active access metadata is ignored and answers as ordinary.
+			obsOther := probe.call(t, fActive, supportMatrixCaller(fActive.admin, accesses.otherID), false)
+			supportMatrixAssertSame(t, name+"/other-user", obsOrdinary, obsOther, ignoreText)
+
+			// The support-view request follows the declared rule.
+			before := credentialScopeSnapshot(t, fActive.pool)
+			obsSupport := probe.call(t, fActive, supportMatrixCaller(fActive.admin, accesses.activeID), false)
+			switch rule {
+			case apiSupportServed:
+				require.Equalf(t, codes.OK, obsSupport.code(), "active support view %s: %v", name, obsSupport.err)
+				supportMatrixNoThirdParty(t, name, name+"/support", obsSupport.text)
+			case apiSupportRefused:
+				require.Equalf(t, codes.PermissionDenied, obsSupport.code(), "refused support call %s: %v", name, obsSupport.err)
+				matrixLeakCheck(t, "support refused "+name, obsSupport.text)
+				after := credentialScopeSnapshot(t, fActive.pool)
+				require.Equal(t, before, after, "refused support call %s changed the database", name)
+			case apiSupportUnaffected:
+				supportMatrixAssertSame(t, name+"/support-unaffected", obsOrdinary, obsSupport, ignoreText)
+			default:
+				t.Fatalf("method %s has unknown support rule %q", name, rule)
+			}
+
+			// Token, notebook, agent and grant callers ignore the metadata even when they send it.
+			testSupportMatrixCredentials(t, name, probe, fActive, accesses)
+		})
+	}
+}
+
+func supportMatrixScenario(t *testing.T, probe apiMatrixProbe, state string) (matrixObservation, *twoOwnerFixture) {
+	t.Helper()
+	f := supportMatrixFixture(t, probe)
+	c := f.admin
+	if state != "none" {
+		accesses := supportMatrixSeedAccesses(t, f)
+		switch state {
+		case "ended":
+			c.supportAccessID = accesses.endedID
+		case "other":
+			c.supportAccessID = accesses.otherID
+		case "support":
+			c.supportAccessID = accesses.activeID
+		}
+	}
+	return probe.call(t, f, c, false), f
+}
+
+// testSupportMatrixVolatile covers methods whose own admin call changes state
+// or returns a generated value, so each state runs on its own fresh fixture.
+func testSupportMatrixVolatile(t *testing.T, name string, probe apiMatrixProbe, rule string) {
+	t.Helper()
+	obsNone, _ := supportMatrixScenario(t, probe, "none")
+	supportMatrixNoThirdParty(t, name, name+"/none", obsNone.text)
+	obsOrdinary, _ := supportMatrixScenario(t, probe, "ordinary")
+	supportMatrixAssertSame(t, name+"/active-ordinary", obsNone, obsOrdinary, true)
+	obsEnded, _ := supportMatrixScenario(t, probe, "ended")
+	supportMatrixAssertSame(t, name+"/ended", obsOrdinary, obsEnded, true)
+	obsOther, _ := supportMatrixScenario(t, probe, "other-user")
+	supportMatrixAssertSame(t, name+"/other-user", obsOrdinary, obsOther, true)
+
+	fCred := supportMatrixFixture(t, probe)
+	accesses := supportMatrixSeedAccesses(t, fCred)
+	before := credentialScopeSnapshot(t, fCred.pool)
+	obsSupport := probe.call(t, fCred, supportMatrixCaller(fCred.admin, accesses.activeID), false)
+	switch rule {
+	case apiSupportServed:
+		require.Equalf(t, codes.OK, obsSupport.code(), "active support view %s: %v", name, obsSupport.err)
+	case apiSupportRefused:
+		require.Equalf(t, codes.PermissionDenied, obsSupport.code(), "refused support call %s: %v", name, obsSupport.err)
+		matrixLeakCheck(t, "support refused "+name, obsSupport.text)
+		after := credentialScopeSnapshot(t, fCred.pool)
+		require.Equal(t, before, after, "refused support call %s changed the database", name)
+	case apiSupportUnaffected:
+		supportMatrixAssertSame(t, name+"/support-unaffected", obsNone, obsSupport, true)
+	default:
+		t.Fatalf("method %s has unknown support rule %q", name, rule)
+	}
+	testSupportMatrixCredentials(t, name, probe, fCred, accesses)
+}
+
+func testSupportManagementMethod(t *testing.T, name string, probe apiMatrixProbe) {
+	t.Helper()
+	if apiAccessRules[name].Support != apiSupportUnaffected {
+		t.Fatalf("support-management method %s must declare its support rule unaffected", name)
+	}
+	f := supportMatrixFixture(t, probe)
+	accesses := supportMatrixSeedAccesses(t, f)
+	for _, state := range []struct {
+		name     string
+		accessID int64
+	}{
+		{"none", 0},
+		{"ended", accesses.endedID},
+		{"other-user", accesses.otherID},
+		{"active", accesses.activeID},
+	} {
+		obs := probe.call(t, f, supportMatrixCaller(f.admin, state.accessID), false)
+		assert.NotEqualf(t, codes.PermissionDenied, obs.code(),
+			"%s under %s support state must be unaffected, not a view-only refusal: %v", name, state.name, obs.err)
+	}
+}
+
+func testSupportMatrixCredentials(t *testing.T, name string, probe apiMatrixProbe, f *twoOwnerFixture, accesses supportMatrixAccesses) {
+	t.Helper()
+	rawToken, _, err := f.tokens.MintTokensPage(f.ctx, f.admin.sub, "support-admin-token", true)
+	require.NoError(t, err)
+	rawNotebook, _, err := f.tokens.MintNamed(f.ctx, f.admin.sub, "support-admin-notebook")
+	require.NoError(t, err)
+	rawAgent, _, err := f.tokens.Mint(f.ctx, f.admin.sub)
+	require.NoError(t, err)
+	transports := []struct {
+		name   string
+		caller twoOwnerCaller
+	}{
+		{"token", twoOwnerCaller{bearer: rawToken}},
+		{"notebook", twoOwnerCaller{bearer: rawNotebook}},
+		{"agent", twoOwnerCaller{bearer: rawAgent}},
+		{"grant", twoOwnerCaller{sub: f.admin.sub, azp: twoOwnerGrantClient}},
+	}
+	fCred := f
+	credAccesses := accesses
+	if supportManagementMethods[name] {
+		fCred = supportMatrixFixture(t, probe)
+		credAccesses = supportMatrixSeedAccesses(t, fCred)
+	}
+	ignoreText := supportVolatileMethods[name]
+	for _, tc := range transports {
+		plain := probe.call(t, fCred, tc.caller, false)
+		withMD := probe.call(t, fCred, supportMatrixCaller(tc.caller, credAccesses.activeID), false)
+		supportMatrixAssertSame(t, name+"/"+tc.name+"-metadata", plain, withMD, ignoreText)
+		supportMatrixNoThirdParty(t, name, name+"/"+tc.name, withMD.text)
 	}
 }

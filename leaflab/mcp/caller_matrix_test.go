@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -87,6 +88,7 @@ type sharedMatrixConn struct {
 	resp         proto.Message
 	rule         toolSharedRule
 	ownerByToken map[string]string
+	supportMDs   []string
 }
 
 func sharedMatrixTouchesAlice(req proto.Message) bool {
@@ -119,6 +121,9 @@ func (c *sharedMatrixConn) Invoke(ctx context.Context, method string, args, repl
 	token, _ := ctx.Value(writeGateTokenKey{}).(string)
 	req := args.(proto.Message)
 	c.calls = append(c.calls, toolRPCCall{method: method, req: proto.Clone(req), token: token})
+	if md, ok := metadata.FromOutgoingContext(ctx); ok {
+		c.supportMDs = append(c.supportMDs, md.Get("x-leaflab-support-access")...)
+	}
 	owner, known := c.ownerByToken[token]
 	if !known {
 		return status.Error(codes.Unauthenticated, "unknown credential")
@@ -388,5 +393,60 @@ func sharedMatrixAssert(t *testing.T, name string, rule toolAccessRule, kind cal
 			assert.Falsef(t, sharedMatrixLeaksAlice(text), "%s write leaked owner data: %q", who, text)
 		}
 		return
+	}
+}
+
+// TestAccessInventory_SupportAccessMatrix runs every agent tool as an admin in
+// each support-access state: active, ended, for a different user, and none.
+// Support access is available in the web UI only, so agent tools never send
+// support metadata and all four states answer identically.
+func TestAccessInventory_SupportAccessMatrix(t *testing.T) {
+	fixtures := accessInventoryFixtures()
+	ownerByToken := sharedMatrixOwnerByToken()
+	for _, token := range []string{
+		"ll_admin", "ll_admin_token", "ll_admin_nb", "ll_admin_agent", "grant-admin-sub",
+	} {
+		ownerByToken[token] = "admin"
+	}
+	adminSignIn := sharedMatrixCaller{name: "admin sign-in", owner: "admin", identity: "admin-sub", raw: "ll_admin", origin: apitoken.OriginSignIn, changeAccess: true}
+	supportCallers := map[callermatrix.CallerKind][]sharedMatrixCaller{
+		callermatrix.SupportActive:    {adminSignIn},
+		callermatrix.SupportEnded:     {adminSignIn},
+		callermatrix.SupportOtherUser: {adminSignIn},
+		callermatrix.SupportNone:      {adminSignIn},
+	}
+
+	for _, name := range slices.Sorted(maps.Keys(toolAccessRules)) {
+		fx, ok := fixtures[name]
+		if !ok {
+			t.Errorf("tool %s has no support-access caller-matrix fixture", name)
+			continue
+		}
+		rule := toolAccessRules[name]
+		t.Run(name, func(t *testing.T) {
+			var wantErr bool
+			var wantText string
+			haveWant := false
+			for _, kind := range callermatrix.SupportCallers() {
+				for _, caller := range supportCallers[kind] {
+					t.Run(string(kind)+"/"+caller.name, func(t *testing.T) {
+						conn := &sharedMatrixConn{resp: fx.resp, rule: rule.shared, ownerByToken: ownerByToken}
+						session := newSharedMatrixSession(t, conn, caller)
+						res, text := toolRPCCallTool(t, session, name, fx.args)
+						assert.Empty(t, conn.supportMDs, "agent tool must never send support metadata")
+						for _, c := range conn.calls {
+							assert.NotContains(t, c.method, "Support", "agent tool must never call a support-access RPC")
+						}
+						assert.False(t, sharedMatrixLeaksAlice(text), "admin support state leaked owner data: %q", text)
+						if !haveWant {
+							wantErr, wantText, haveWant = res.IsError, text, true
+							return
+						}
+						assert.Equalf(t, wantErr, res.IsError, "support state must not change an agent tool answer: %s", text)
+						assert.Equal(t, wantText, text, "support state must not change an agent tool answer")
+					})
+				}
+			}
+		})
 	}
 }

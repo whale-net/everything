@@ -10,9 +10,14 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/whale-net/everything/leaflab/callermatrix"
 )
@@ -231,6 +236,125 @@ func TestWebCallerMatrix_SharedReadRoutes(t *testing.T) {
 			})
 		}
 	}
+}
+
+// supportViewRouteRequests are the path values for every support-view route
+// pattern. Every webSupportView route must have one so a new support-view
+// route cannot skip the support-access matrix.
+var supportViewRouteRequests = map[string]string{
+	"GET /support/{access_id}":                                  "/support/7",
+	"GET /support/{access_id}/boards":                           "/support/7/boards",
+	"GET /support/{access_id}/boards/{board_id}":                "/support/7/boards/11",
+	"GET /support/{access_id}/boards/{board_id}/events":         "/support/7/boards/11/events",
+	"GET /support/{access_id}/boards/{board_id}/dashboard":      "/support/7/boards/11/dashboard",
+	"GET /support/{access_id}/boards/{board_id}/timeline":       "/support/7/boards/11/timeline",
+	"GET /support/{access_id}/sensors/{sensor_id}/history":      "/support/7/sensors/12/history",
+	"GET /support/{access_id}/sensors/{sensor_id}/history/data": "/support/7/sensors/12/history/data",
+	"GET /support/{access_id}/regions":                          "/support/7/regions",
+	"GET /support/{access_id}/regions/{region_id}":              "/support/7/regions/21",
+	"GET /support/{access_id}/regions/{region_id}/dashboard":    "/support/7/regions/21/dashboard",
+	"GET /support/{access_id}/dashboards/types":                 "/support/7/dashboards/types",
+	"GET /support/{access_id}/dashboards/types/{sensor_type}":   "/support/7/dashboards/types/temperature",
+}
+
+func supportViewRoutePathValues(pattern string) map[string]string {
+	values := map[string]string{"access_id": "7"}
+	if strings.Contains(pattern, "{board_id}") {
+		values["board_id"] = "11"
+	}
+	if strings.Contains(pattern, "{sensor_id}") {
+		values["sensor_id"] = "12"
+	}
+	if strings.Contains(pattern, "{region_id}") {
+		values["region_id"] = "21"
+	}
+	if strings.Contains(pattern, "{sensor_type}") {
+		values["sensor_type"] = "temperature"
+	}
+	return values
+}
+
+// TestWebSupportAccess_SupportViewRouteMatrix exercises every support-view
+// route as an admin with an active support access, an ended/expired one, one
+// for a different user or access id, and none.
+func TestWebSupportAccess_SupportViewRouteMatrix(t *testing.T) {
+	for pattern, rule := range webSupportRules {
+		if rule != webSupportView {
+			continue
+		}
+		if _, ok := supportViewRouteRequests[pattern]; !ok {
+			t.Errorf("support-view route %q has no support-access matrix request", pattern)
+		}
+	}
+	for pattern := range supportViewRouteRequests {
+		if webSupportRules[pattern] != webSupportView {
+			t.Errorf("support matrix request %q is not declared a support-view route", pattern)
+		}
+	}
+	now := time.Now().UTC()
+	endedAt := now.Add(-time.Minute)
+	inactive := map[string]func(*supportViewFake){
+		string(callermatrix.SupportEnded): func(f *supportViewFake) {
+			a := supportViewActiveAccess(7, "Bob Jones")
+			a.EndedAt = timestamppb.New(endedAt)
+			f.active = a
+		},
+		"expired": func(f *supportViewFake) {
+			a := supportViewActiveAccess(7, "Bob Jones")
+			a.ExpiresAt = timestamppb.New(endedAt)
+			f.active = a
+		},
+		string(callermatrix.SupportOtherUser): func(f *supportViewFake) {
+			f.active = supportViewActiveAccess(8, "Someone Else")
+		},
+		"role lost": func(f *supportViewFake) {
+			f.activeErr = status.Error(codes.PermissionDenied, "caller does not hold the admin role")
+		},
+		string(callermatrix.SupportNone): func(f *supportViewFake) { f.active = nil },
+	}
+	for pattern, path := range supportViewRouteRequests {
+		t.Run(pattern, func(t *testing.T) {
+			t.Run(string(callermatrix.SupportActive), func(t *testing.T) {
+				fake := newSupportViewFake()
+				app := newSupportViewApp(fake)
+				req := supportViewRequestFor(path, supportViewRoutePathValues(pattern))
+				r, sv, ok := app.supportViewRequest(httptest.NewRecorder(), req)
+				require.True(t, ok, "active support access must allow %s", pattern)
+				require.NotNil(t, sv)
+				md, _ := metadata.FromOutgoingContext(r.Context())
+				assert.Equal(t, []string{"7"}, md.Get(supportAccessMetadataKey),
+					"support view request must carry its access id for %s", pattern)
+			})
+			for name, setup := range inactive {
+				t.Run(name, func(t *testing.T) {
+					fake := newSupportViewFake()
+					setup(fake)
+					app := newSupportViewApp(fake)
+					rec := httptest.NewRecorder()
+					req := supportViewRequestFor(path, supportViewRoutePathValues(pattern))
+					r, sv, ok := app.supportViewRequest(rec, req)
+					require.False(t, ok, "%s must not open %s", name, pattern)
+					require.Nil(t, sv)
+					assert.Equal(t, http.StatusNotFound, rec.Code)
+					assert.NotContains(t, rec.Body.String(), "Bob Jones")
+					assert.Empty(t, fake.recordedMDs(), "no content read may run for an inactive support access")
+					assert.Nil(t, r)
+				})
+			}
+		})
+	}
+}
+
+// TestWebSupportAccess_OrdinaryRoutesNeverAttachMetadata checks every
+// ordinary route keeps answering as if no support access existed: the only
+// handlers that attach support-access metadata are the support-view handlers.
+func TestWebSupportAccess_OrdinaryRoutesNeverAttachMetadata(t *testing.T) {
+	for pattern, rule := range webSupportRules {
+		if strings.HasPrefix(pattern, "GET /support/") && rule != webSupportView {
+			t.Errorf("support-view route %q is not declared webSupportView", pattern)
+		}
+	}
+	assertCommonSupportMetadataSources(t)
 }
 
 // TestWebCallerMatrix_EverySharedRouteDeclaresRule: every route whose shared

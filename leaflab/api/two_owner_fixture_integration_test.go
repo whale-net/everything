@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net"
 	"sort"
+	"strconv"
 	"testing"
 	"time"
 
@@ -47,6 +48,8 @@ type twoOwnerCaller struct {
 	sub    string
 	azp    string
 	bearer string
+	// supportAccessID, when non-zero, attaches x-leaflab-support-access metadata.
+	supportAccessID int64
 }
 
 // twoOwnerFixture holds two owners, an admin, a sign-in with no user row, and
@@ -127,6 +130,9 @@ func (f *twoOwnerFixture) as(c twoOwnerCaller) context.Context {
 	} else {
 		md.Set(twoOwnerSubHeader, c.sub)
 		md.Set(twoOwnerAZPHeader, c.azp)
+	}
+	if c.supportAccessID > 0 {
+		md.Set(SupportMetadataKey, strconv.FormatInt(c.supportAccessID, 10))
 	}
 	return metadata.NewOutgoingContext(f.ctx, md)
 }
