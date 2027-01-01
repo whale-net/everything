@@ -1,0 +1,20 @@
+# One board type's knowledge. Every section is authored content served as data:
+# a new file matching data/*.yaml is listed and served without Go changes.
+type: elegoo_esp32
+name: Elegoo ESP32
+
+identifying_features: []
+
+pins: []
+
+button_led: []
+
+modes: []
+
+flashing: []
+
+provisioning: []
+
+troubleshooting: []
+
+wiring: []

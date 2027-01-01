@@ -1,0 +1,10 @@
+load("@rules_go//go:def.bzl", "go_library")
+
+go_library(
+    name = "boards",
+    srcs = ["boards.go"],
+    embedsrcs = glob(["data/*.yaml"]),
+    importpath = "github.com/whale-net/everything/leaflab/boards",
+    visibility = ["//leaflab:__subpackages__"],
+    deps = ["@in_gopkg_yaml_v3//:yaml_v3"],
+)
