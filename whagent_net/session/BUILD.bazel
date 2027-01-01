@@ -101,6 +101,7 @@ go_test(
         "response_outcome_integration_test.go",
         "response_settings_integration_test.go",
         "sessions_integration_test.go",
+        "speech_usage_integration_test.go",
         "store_integration_test.go",
         "transcript_archive_integration_test.go",
         "transcript_integration_test.go",
