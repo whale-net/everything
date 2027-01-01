@@ -1,0 +1,14 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "callermatrix",
+    srcs = ["callermatrix.go"],
+    importpath = "github.com/whale-net/everything/leaflab/callermatrix",
+    visibility = ["//leaflab:__subpackages__"],
+)
+
+go_test(
+    name = "callermatrix_test",
+    srcs = ["callermatrix_test.go"],
+    embed = [":callermatrix"],
+)

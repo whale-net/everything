@@ -615,7 +615,8 @@ func TestBoardLaneOrderIsTheTaskReadsOwnOrder(t *testing.T) {
 //     container and the board holds one page of it.
 //   - Counting only the cards the filters left would give the same.
 //   - Subtracting Cancelled from Total would give "2 of 4", and
-//     CancelledTaskCounting says a cancelled task counts in the total.
+//     CancelledTaskCounting says cancelled tasks are already excluded from
+//     the per-lane counts and the total.
 //
 // The read's own answer is "2 of 6", and only handing Done() and Total()
 // over untouched produces it.
@@ -624,10 +625,10 @@ func TestBoardHeaderFiguresAreTheProgressReadsOwn(t *testing.T) {
 		boardRow(productTaskNewestMilestone, "Newest milestone", "a card", store.LaneScaffold),
 		boardRow(productTaskNewestMilestone, "Newest milestone", "another card", store.LaneScaffold),
 	}
-	// Two of the six tasks are cancelled. The store counts them in the
-	// total and in the lane they were left in, never in Done unless they
-	// had already completed -- so a view that subtracted them would read
-	// "3 of 4" and be wrong by its own rule.
+	// Two of the six outstanding tasks were cancelled and are reported only
+	// in Cancelled -- already excluded from PerLane and the total -- so a
+	// view that subtracted them again would read "2 of 4" and be wrong by
+	// its own rule.
 	container := boardProgressRow(productTaskNewestMilestone, "Newest milestone",
 		store.MilestoneStatusInProgress, store.TaskLaneCounts{Scaffold: 4, Done: 2})
 	container.Cancelled = 2
@@ -636,7 +637,7 @@ func TestBoardHeaderFiguresAreTheProgressReadsOwn(t *testing.T) {
 	lane := swimlaneOf(t, boardBody(t, mux, ""), productTaskNewestMilestone.String())
 
 	assert.Contains(t, lane, `data-krill="swimlane-progress">2 of 6 done`,
-		"the read's own Done()/Total(), including its cancelled-task counting")
+		"the read's own Done()/Total(), already excluding cancelled tasks")
 	// The board's own column counts are a different number and stay
 	// different -- that is the point: the header describes the container,
 	// the columns describe what this render put on the board.

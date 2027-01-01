@@ -89,9 +89,10 @@ render as an empty queue.
 ## The arithmetic a per-lane breakdown can rely on
 
 - The five per-lane counts — Scaffold, Implementation, Testing, Validation,
-  Done — always partition `Total`, whichever lane a task was last left in.
-  `Total` is their sum by definition rather than a separately counted number
-  that could drift from them.
+  Done — always partition `Total`. `Total` is their sum by definition rather
+  than a separately counted number that could drift from them. Cancelled
+  tasks that never reached Done are excluded from the incomplete lanes and
+  from `Total`; they are reported in `Cancelled` alone.
 - `Done` **is** the Done lane's own count, not a second count of the same
   thing. A per-lane breakdown therefore cannot disagree with the progress bar
   rendered beside it.
@@ -105,15 +106,15 @@ render as an empty queue.
 of how a cancelled task counts, rendered identically by every progress
 display:
 
-- It counts in the container's `Total`, in the lane it was left in, and in
-  `Cancelled`. It is work the container was given and will never be done;
-  hiding it would make a container look emptier than it was.
+- A cancelled task that never reached Done counts in `Cancelled` only — not
+  in `Total` and not in its incomplete lane count. It is not outstanding
+  work, so counting it would make a finished container look incomplete.
 - Cancelling never moves a task — `task_cancel.go` leaves `current_lane`
-  exactly where it was, since a cancelled task is not "in" any lane. So a
-  cancelled task is `Done` only if it had already completed when it was
-  cancelled; dead-lettering finished work does not un-complete it.
-- The corollary: the five per-lane counts still sum to `Total` exactly,
-  whether or not any of those tasks is cancelled.
+  exactly where it was. A cancelled task is `Done` only if it had already
+  completed when it was cancelled; dead-lettering finished work does not
+  un-complete it, so it stays in Done and in `Total`.
+- The corollary: the five per-lane counts still sum to `Total` exactly, with
+  cancelled tasks excluded unless they are Done.
 
 ## The two non-additivity hazards
 

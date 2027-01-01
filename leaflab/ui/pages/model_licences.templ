@@ -40,41 +40,70 @@ type ModelLicencesPageData struct {
 // pages with their version, copyright notice and full licence text.
 templ ModelLicencesPage(data ModelLicencesPageData) {
 	@ModelsLayout(ModelsLayoutData{Title: data.Title, Username: data.Username, Themes: data.Themes, Theme: data.Theme}) {
-		<h1 class="text-2xl font-semibold">Third-party licences</h1>
+		<header class="space-y-2">
+			<h1 class="text-3xl font-bold tracking-tight">Third-party licences</h1>
+			<p class="max-w-2xl text-base-content/70">Components shipped with the LeafLab 3D model pages, with their version, copyright notice and licence text.</p>
+		</header>
 		if len(data.Licences) == 0 {
-			<p>No third-party components listed.</p>
+			<div role="status" class="alert">
+				<span>No third-party components listed.</span>
+			</div>
 		}
 		for _, licence := range data.Licences {
-			<section id={ "licence-" + licence.ID } class="card bg-base-100 shadow-sm">
-				<div class="card-body space-y-2">
-					<h2 class="card-title">{ licence.Name }</h2>
-					<p>
-						Version { licence.Version }
-						if licence.VersionBestKnown {
-							<span class="badge badge-ghost badge-sm">best-known</span>
-						}
-					</p>
-					<p>{ licence.Copyright }</p>
-					if licence.SHA256 != "" {
-						<p>
-							sha256 { licence.SHA256 }
-							if licence.SHA256Subject != "" {
-								<span>({ licence.SHA256Subject })</span>
+			<section id={ "licence-" + licence.ID } class="card bg-base-100 border border-base-300 shadow-sm">
+				<div class="card-body gap-4">
+					<header class="flex flex-wrap items-baseline justify-between gap-2">
+						<h2 class="card-title text-xl">{ licence.Name }</h2>
+						<p class="text-sm text-base-content/70">
+							Version { licence.Version }
+							if licence.VersionBestKnown {
+								<span class="badge badge-ghost badge-sm">best-known</span>
 							}
 						</p>
-					}
-					if licence.ServedWASMSHA256 != "" {
-						<p>served openscad.wasm sha256 { licence.ServedWASMSHA256 }</p>
-					}
-					<p>{ licence.LicenceName }</p>
+					</header>
+					<dl class="grid gap-x-6 gap-y-3 text-sm sm:grid-cols-2">
+						<div>
+							<dt class="text-xs text-base-content/60">Licence</dt>
+							<dd>{ licence.LicenceName }</dd>
+						</div>
+						if licence.Copyright != "" {
+							<div class="sm:col-span-2">
+								<dt class="text-xs text-base-content/60">Copyright</dt>
+								<dd>{ licence.Copyright }</dd>
+							</div>
+						}
+						if licence.SHA256 != "" {
+							<div>
+								<dt class="text-xs text-base-content/60">sha256</dt>
+								<dd class="break-all font-mono text-xs">
+									{ licence.SHA256 }
+									if licence.SHA256Subject != "" {
+										<span class="font-sans text-base-content/70">({ licence.SHA256Subject })</span>
+									}
+								</dd>
+							</div>
+						}
+						if licence.ServedWASMSHA256 != "" {
+							<div>
+								<dt class="text-xs text-base-content/60">Served openscad.wasm</dt>
+								<dd class="break-all font-mono text-xs">served openscad.wasm sha256 { licence.ServedWASMSHA256 }</dd>
+							</div>
+						}
+					</dl>
 					if len(licence.SourceLinks) > 0 {
-						<ul class="list-disc list-inside">
-							for _, link := range licence.SourceLinks {
-								<li><a class="link" href={ link.URL }>{ link.Label }</a></li>
-							}
-						</ul>
+						<div>
+							<h3 class="text-sm font-medium">Source links</h3>
+							<ul class="mt-1 list-disc space-y-1 pl-5 text-sm">
+								for _, link := range licence.SourceLinks {
+									<li><a class="link link-hover" href={ link.URL }>{ link.Label }</a></li>
+								}
+							</ul>
+						</div>
 					}
-					<pre class="whitespace-pre-wrap text-sm">{ licence.LicenceText }</pre>
+					<details class="rounded-box border border-base-300 bg-base-200/50 p-3">
+						<summary class="cursor-pointer text-sm font-medium">Licence text</summary>
+						<pre class="mt-3 whitespace-pre-wrap break-words text-xs leading-relaxed">{ licence.LicenceText }</pre>
+					</details>
 				</div>
 			</section>
 		}

@@ -8,6 +8,7 @@ import (
 	"context"
 	"log/slog"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
@@ -113,4 +114,57 @@ func TestTwoOwner_BrokerMessagesWriteOnlyTheirBoard_Integration(t *testing.T) {
 		assert.Empty(t, snap["sensor"])
 		assert.Equal(t, beforeB, twoOwnerSnapshot(t, pool, boardB), "B's rows are unchanged")
 	})
+}
+
+// TestTwoOwner_BrokerIngestionUnaffectedByShare_Integration: an open friend
+// share on a board does not change broker ingestion; readings and manifests
+// still write the board's own rows, and the share stays open.
+func TestTwoOwner_BrokerIngestionUnaffectedByShare_Integration(t *testing.T) {
+	repo, pool := newProcessorIntegrationTestDB(t)
+	ctx := context.Background()
+	_, err := pool.Exec(ctx, `INSERT INTO sensor_chip (name) VALUES ('BH1750') ON CONFLICT (name) DO NOTHING`)
+	require.NoError(t, err)
+	h := NewMessageHandler(slog.Default(), repo, NewSensorCache(), &autoSendCapture{})
+	send := func(suffix string, msg proto.Message) {
+		t.Helper()
+		body, err := proto.Marshal(msg)
+		require.NoError(t, err)
+		require.NoError(t, h.Handle(ctx, rmq.Message{RoutingKey: "leaflab.share-ingest-a." + suffix, Body: body}))
+	}
+	send("manifest", &firmwarepb.DeviceManifest{DeviceId: "share-ingest-a", Sensors: []*firmwarepb.SensorDescriptor{
+		{Name: "lux-a", Type: firmwarepb.SensorType_SENSOR_TYPE_ILLUMINANCE, Unit: "lx", I2CAddress: 0x23, ChipModel: "BH1750"},
+	}})
+	board := twoOwnerBoardID(t, pool, "share-ingest-a")
+	require.NotZero(t, board)
+	var ownerID, friendID int64
+	require.NoError(t, pool.QueryRow(ctx, `INSERT INTO leaflab_user (oidc_sub) VALUES ('share-ingest-owner') RETURNING leaflab_user_id`).Scan(&ownerID))
+	require.NoError(t, pool.QueryRow(ctx, `INSERT INTO leaflab_user (oidc_sub) VALUES ('share-ingest-friend') RETURNING leaflab_user_id`).Scan(&friendID))
+	var historyID int64
+	require.NoError(t, pool.QueryRow(ctx, `INSERT INTO board_owner_history (board_id, leaflab_user_id)
+		VALUES ($1, $2) RETURNING board_owner_history_id`, board, ownerID).Scan(&historyID))
+	var shareID int64
+	require.NoError(t, pool.QueryRow(ctx, `INSERT INTO board_share
+		(board_id, recipient_leaflab_user_id, board_owner_history_id, created_by_leaflab_user_id)
+		VALUES ($1, $2, $3, $4) RETURNING board_share_id`, board, friendID, historyID, ownerID).Scan(&shareID))
+	beforeOpen, beforeTotal := 0, 0
+	require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE valid_to IS NULL), count(*) FROM board_share
+		WHERE board_id = $1`, board).Scan(&beforeOpen, &beforeTotal))
+
+	// Send a reading and a rename after sharing.
+	send("sensor.lux-a", &firmwarepb.SensorReading{Value: 42, UptimeMs: 1000})
+	send("manifest", &firmwarepb.DeviceManifest{DeviceId: "share-ingest-a", Sensors: []*firmwarepb.SensorDescriptor{
+		{Name: "lux-a-renamed", Type: firmwarepb.SensorType_SENSOR_TYPE_ILLUMINANCE, Unit: "lx", I2CAddress: 0x23, ChipModel: "BH1750"},
+	}})
+
+	snap := twoOwnerSnapshot(t, pool, board)
+	assert.NotEmpty(t, snap["reading"], "reading still ingested while shared")
+	assert.Len(t, snap["sensor"], 1, "rename still reaches the sensor while shared")
+	afterOpen, afterTotal := 0, 0
+	require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE valid_to IS NULL), count(*) FROM board_share
+		WHERE board_id = $1`, board).Scan(&afterOpen, &afterTotal))
+	assert.Equal(t, beforeOpen, afterOpen, "ingestion does not end the share")
+	assert.Equal(t, beforeTotal, afterTotal, "ingestion adds no share rows")
+	var validTo *time.Time
+	require.NoError(t, pool.QueryRow(ctx, `SELECT valid_to FROM board_share WHERE board_share_id = $1`, shareID).Scan(&validTo))
+	assert.Nil(t, validTo, "the open share is untouched")
 }
