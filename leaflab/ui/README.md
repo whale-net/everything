@@ -60,6 +60,8 @@ The page's Go flow (`leaflab/browserflash`, compiled to wasm) talks to the board
 
 **Release requirement.** Browser flashing needs a release published with a complete USB flash set (bootloader, partitions, otadata and app, each with its digest) and promoted in that environment. A release recorded without the complete set stays over-the-air only. With no such release, or with an incompatible chip type or flash size, nothing is written and the page explains why.
 
+**Stored sticker password.** Connecting a board reads `identity/sticker_pw` from the board (`GET` of the `sticker` wasm export, which calls `browserflash.DecideSticker`) and shows it without a release. It is shown for a board with no owner, an unowned board, or one the caller owns; for another owner, an unknown ownership, or a failed `/flash/board` check it is withheld with the reason. The password is read from the board on each connect, reload, retry and before a re-flash; a re-enrol erase clears the cached password. LeafLab keeps no copy.
+
 **Secrets stay local.** The Wi-Fi password, sticker password and device credential stay between the browser and the board: the page sends them to no LeafLab request and LeafLab neither stores nor logs them. An enrolment code is stored only as a hash and never logged. `browser_flash_secrets_test.go` runs the whole flow (new-board, routine and re-enrol) against the real handlers with a fake serial flasher and in-process API, capturing every page request and server log.
 
 ## Auth (FR1, FR3, NFR3)

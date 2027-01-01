@@ -345,6 +345,23 @@ function hideStickerPassword() {
   setText("browser-flash-sticker-password-value", "");
 }
 
+// renderStickerView shows the stored sticker password or the reason it is withheld.
+function renderStickerView(view) {
+  hideStickerPassword();
+  hide("browser-flash-sticker-withheld");
+  if (!view || view.state !== "sticker") {
+    return;
+  }
+  if (view.shown && view.sticker_password) {
+    setText("browser-flash-sticker-password-value", view.sticker_password);
+    show("browser-flash-sticker-password");
+    return;
+  }
+  setText("browser-flash-sticker-withheld-message", view.message || "");
+  setText("browser-flash-sticker-withheld-try", view.what_to_try || "");
+  show("browser-flash-sticker-withheld");
+}
+
 function showStickerPassword(state) {
   if (state && state.sticker_password_available && state.sticker_password) {
     setText("browser-flash-sticker-password-value", state.sticker_password);
@@ -616,6 +633,7 @@ async function handleConnect() {
       activeDeviceID = preview.device_id;
     }
     renderState(preview);
+    renderStickerView(await callFlash("sticker"));
     if (preview.state === "preview") {
       const verified = await callFlash("download");
       renderState(verified);
