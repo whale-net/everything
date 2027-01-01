@@ -247,6 +247,11 @@ whagent_api_admin_role = os.environ.get('WHAGENT_API_ADMIN_ROLE', '')
 # with AUTH_MODE=none exercises the editor instead of 403ing.
 whagent_agent_admin_role = os.environ.get('WHAGENT_AGENT_ADMIN_ROLE', 'whagent-agents-admin')
 
+# Transcription model and provider restriction for api's TranscribeSpeech
+# (ENV.md "LLM provider"). Empty/invalid values are api's startup decision.
+whagent_speech_transcription_model = os.environ.get('WHAGENT_SPEECH_TRANSCRIPTION_MODEL', 'openai/whisper-large-v3-turbo')
+whagent_speech_restrict_providers = os.environ.get('WHAGENT_SPEECH_RESTRICT_PROVIDERS', 'false')
+
 # ===========================
 # ASS link-acceptance URL (issue #2646, FR1 "Link ASS identity")
 # ===========================
@@ -418,6 +423,10 @@ spec:
           value: "{whagent_on_behalf_of_allowed_client_ids}"
         - name: WHAGENT_API_ADMIN_ROLE
           value: "{whagent_api_admin_role}"
+        - name: WHAGENT_SPEECH_TRANSCRIPTION_MODEL
+          value: "{whagent_speech_transcription_model}"
+        - name: WHAGENT_SPEECH_RESTRICT_PROVIDERS
+          value: "{whagent_speech_restrict_providers}"
         - name: OTEL_EXPORTER_OTLP_ENDPOINT
           value: "{otel_endpoint}"
 """.format(
@@ -434,6 +443,8 @@ spec:
         whagent_issuer=whagent_issuer,
         whagent_on_behalf_of_allowed_client_ids=whagent_on_behalf_of_allowed_client_ids,
         whagent_api_admin_role=whagent_api_admin_role,
+        whagent_speech_transcription_model=whagent_speech_transcription_model,
+        whagent_speech_restrict_providers=whagent_speech_restrict_providers,
         otel_endpoint=otel_endpoint,
     )))
 
