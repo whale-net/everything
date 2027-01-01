@@ -89,7 +89,7 @@ bazel build //leaflab/enclosures/smart_pot:all
 ```
 
 Or open the `.scad` files directly in OpenSCAD, render (F6), and export. Print
-the pot and clip upright with PETG or PLA, three walls, 0.2 mm layers. Nothing
+the pot and clip upright with PLA or PETG, three walls, 0.2 mm layers. Nothing
 needs supports. If you want extra height off wet surfaces, print the four pegs
 in `feet.scad` and glue them into the underside sockets.
 

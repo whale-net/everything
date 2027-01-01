@@ -15,6 +15,10 @@ scad_library(
 
 scad_object(
     name = "smart_pot",
+    visibility = [
+        "//leaflab/enclosures:__subpackages__",
+        "//leaflab/models:__pkg__",
+    ],
     srcs = ["smart_pot.scad"],
     out = "smart_pot.stl",
     deps = [":mount"],
@@ -22,6 +26,10 @@ scad_object(
 
 scad_object(
     name = "sensor_clip",
+    visibility = [
+        "//leaflab/enclosures:__subpackages__",
+        "//leaflab/models:__pkg__",
+    ],
     srcs = ["sensor_clip.scad"],
     out = "sensor_clip.stl",
     deps = [":mount"],
@@ -29,6 +37,10 @@ scad_object(
 
 scad_object(
     name = "feet",
+    visibility = [
+        "//leaflab/enclosures:__subpackages__",
+        "//leaflab/models:__pkg__",
+    ],
     srcs = ["feet.scad"],
     out = "feet.stl",
 )
@@ -48,4 +60,16 @@ scad_sim_test(
         "liner_top_d": ["105", "120", "145"],
         "liner_h": ["80", "100", "130"],
     },
+)
+
+
+filegroup(
+    name = "models_catalog_test_sources",
+    srcs = glob(["*.scad"]) + glob(["*.stl"], allow_empty = True) + ["BUILD.bazel"],
+    visibility = ["//leaflab/models:__pkg__"],
+)
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//leaflab/models:__pkg__"],
 )

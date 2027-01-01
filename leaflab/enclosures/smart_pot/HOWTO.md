@@ -28,7 +28,7 @@ sensor housing. Read it once before printing, then follow the steps in order.
 
 ![The printed smart-pot shell with fluted sides, mux bay, and rim mount rails](smart-pot.png)
 
-Print everything upright in PETG or PLA at 0.2 mm layers with three walls. No
+Print everything upright in PLA or PETG at 0.2 mm layers with three walls. No
 supports are needed: the dished underside slopes up toward the center, and the
 clip's dovetail channel is open top and bottom.
 

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"net"
 	"sync"
 	"testing"
 	"time"
@@ -140,15 +139,10 @@ func (r *promotionRegistry) ListPromotions(_ context.Context, req *arpb.ListProm
 }
 
 func TestListFirmwarePromotions_PagesTheEnvironmentHistory(t *testing.T) {
-	lis, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	server := grpc.NewServer()
 	registry := &promotionRegistry{}
-	arpb.RegisterPromotionRegistryServer(server, registry)
-	go server.Serve(lis) //nolint:errcheck
-	t.Cleanup(server.Stop)
+	addr := startFwrelGRPCServer(t, func(s *grpc.Server) { arpb.RegisterPromotionRegistryServer(s, registry) })
 
-	client := newAppRegistryFirmware(lis.Addr().String(), "leaflab/sensorboard",
+	client := newAppRegistryFirmware(addr, "leaflab/sensorboard",
 		grpc.WithTransportCredentials(insecure.NewCredentials()))
 	got, err := client.ListFirmwarePromotions(context.Background(), "dev")
 	require.NoError(t, err)

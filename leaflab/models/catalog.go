@@ -1,0 +1,329 @@
+// Package models exposes LeafLab's printable enclosure catalogue with its
+// packaged OpenSCAD scripts and default STLs.
+package models
+
+import "fmt"
+
+// Model is one printable part in the enclosure catalogue.
+type Model struct {
+	ID           string   `json:"id"`
+	Name         string   `json:"name"`
+	Description  string   `json:"description"`
+	Enclosure    string   `json:"enclosure"`
+	Quantity     string   `json:"quantity"`
+	QuantityNote string   `json:"quantity_note,omitempty"`
+	Alternative  bool     `json:"alternative,omitempty"`
+	Orientation  string   `json:"orientation"`
+	Supports     string   `json:"supports"`
+	Material     string   `json:"material"`
+	Hardware     []string `json:"hardware,omitempty"`
+	Reference    bool     `json:"reference,omitempty"`
+	ScriptPath   string   `json:"script_path"`
+	ScriptDeps   []string `json:"script_deps,omitempty"`
+}
+
+// Enclosure groups the models for one enclosure design.
+type Enclosure struct {
+	ID     string  `json:"id"`
+	Name   string  `json:"name"`
+	Holds  string  `json:"holds"`
+	Models []Model `json:"models"`
+}
+
+const (
+	boxLibDep     = "breakout_box/box_lib.scad"
+	carrierLibDep = "breakout_carrier/carrier_lib.scad"
+	hubLibDep     = "sensor_hub/hub_lib.scad"
+	mountDep      = "smart_pot/mount.scad"
+
+	materialPLAOrPETG = "PLA or PETG"
+	supportsNone      = "None"
+)
+
+var catalog = []Enclosure{
+	{
+		ID:    "breakout_box",
+		Name:  "Breakout boxes",
+		Holds: "TCA9548A multiplexer and individual SHT31-D or BH1750 sensor breakouts",
+		Models: []Model{
+			{
+				ID:          "mux_box",
+				Name:        "Mux box body",
+				Description: "Mux enclosure body, 36 × 26 × 16 mm inside, with four bosses for the TCA9548A M3 holes, a Ø6 main-bus exit and four Ø4.2 channel exits.",
+				Enclosure:   "breakout_box",
+				Quantity:    "1 per mux build",
+				Orientation: "Bottom down",
+				Supports:    supportsNone,
+				Material:    materialPLAOrPETG,
+				Hardware: []string{
+					"TCA9548A I2C mux (HW-617)",
+					"4 × M3 self-tapping screws",
+					"Duct tape or a 3M Command strip for the mounting ears",
+				},
+				ScriptPath: "breakout_box/mux_box.scad",
+				ScriptDeps: []string{boxLibDep},
+			},
+			{
+				ID:          "mux_lid",
+				Name:        "Mux lid",
+				Description: "Plain friction-fit lid for the mux box.",
+				Enclosure:   "breakout_box",
+				Quantity:    "1 per mux box",
+				Orientation: "Plug up",
+				Supports:    supportsNone,
+				Material:    materialPLAOrPETG,
+				Hardware:    []string{"None"},
+				ScriptPath:  "breakout_box/mux_lid.scad",
+				ScriptDeps:  []string{boxLibDep},
+			},
+			{
+				ID:          "sensor_box",
+				Name:        "Sensor box body",
+				Description: "Sensor enclosure body, 22 × 16 × 14 mm inside, with one Ø4.5 cable exit; fits an SHT31-D or BH1750.",
+				Enclosure:   "breakout_box",
+				Quantity:    "1 per sensor",
+				Orientation: "Bottom down",
+				Supports:    supportsNone,
+				Material:    materialPLAOrPETG,
+				Hardware: []string{
+					"SHT31-D or BH1750 sensor breakout",
+					"Duct tape or a 3M Command strip for the mounting ears",
+				},
+				ScriptPath: "breakout_box/sensor_box.scad",
+				ScriptDeps: []string{boxLibDep},
+			},
+			{
+				ID:          "sensor_lid",
+				Name:        "Sensor lid",
+				Description: "Sensor friction-fit lid with four vent slots for air and light.",
+				Enclosure:   "breakout_box",
+				Quantity:    "1 per sensor",
+				Orientation: "Plug up",
+				Supports:    supportsNone,
+				Material:    materialPLAOrPETG,
+				Hardware:    []string{"None"},
+				ScriptPath:  "breakout_box/sensor_lid.scad",
+				ScriptDeps:  []string{boxLibDep},
+			},
+		},
+	},
+	{
+		ID:    "breakout_carrier",
+		Name:  "Perfboard breakout carrier",
+		Holds: "Four I2C sensor ports on a 2 × 8 cm strip perfboard fed by an ESP32 lead",
+		Models: []Model{
+			{
+				ID:           "perfboard",
+				Name:         "Strip perfboard reference model",
+				Description:  "Parametric generator for the 2 × 8 cm strip perfboard: six drilled rows, 26 drilled columns plus one pad column at each short end, 2.54 mm pitch.",
+				Enclosure:    "breakout_carrier",
+				Quantity:     "Not printed (reference)",
+				QuantityNote: "Fit and reference model of a bought 2 × 8 cm strip perfboard, not a part to print.",
+				Orientation:  "Flat, pad face up",
+				Supports:     supportsNone,
+				Material:     materialPLAOrPETG,
+				Hardware:     []string{"None"},
+				Reference:    true,
+				ScriptPath:   "breakout_carrier/perfboard.scad",
+			},
+			{
+				ID:          "carrier_body",
+				Name:        "Carrier body",
+				Description: "Carrier enclosure body, 92 × 40 × 22 mm inside, with four board posts, corner guides, four 18 × 8 mm cable ports and a Ø6 ESP32 lead entry.",
+				Enclosure:   "breakout_carrier",
+				Quantity:    "1",
+				Orientation: "Bottom down",
+				Supports:    supportsNone,
+				Material:    materialPLAOrPETG,
+				Hardware: []string{
+					"2 × 8 cm strip perfboard",
+					"4 × KF301 4-way 5.08 mm screw blocks",
+					"ESP32 lead",
+				},
+				ScriptPath: "breakout_carrier/carrier_body.scad",
+				ScriptDeps: []string{carrierLibDep, boxLibDep},
+			},
+			{
+				ID:          "carrier_lid",
+				Name:        "Carrier lid",
+				Description: "Plain friction-fit lid for the carrier body; print plug up.",
+				Enclosure:   "breakout_carrier",
+				Quantity:    "1",
+				Orientation: "Plug up",
+				Supports:    supportsNone,
+				Material:    materialPLAOrPETG,
+				Hardware:    []string{"None"},
+				ScriptPath:  "breakout_carrier/carrier_lid.scad",
+				ScriptDeps:  []string{carrierLibDep, boxLibDep},
+			},
+			{
+				ID:           "port_blank",
+				Name:         "Cable-port blanking lid",
+				Description:  "Friction-fit blanking lid for an unused 18 × 8 mm cable port.",
+				Enclosure:    "breakout_carrier",
+				Quantity:     "1 per unused port (0–4)",
+				QuantityNote: "Print one blank for each unused cable port.",
+				Orientation:  "Plug up",
+				Supports:     supportsNone,
+				Material:     materialPLAOrPETG,
+				Hardware:     []string{"None"},
+				ScriptPath:   "breakout_carrier/port_blank.scad",
+				ScriptDeps:   []string{carrierLibDep, boxLibDep},
+			},
+		},
+	},
+	{
+		ID:    "sensor_hub",
+		Name:  "Sensor hub",
+		Holds: "TCA9548A multiplexer plus SHT31-D and BH1750 sensors in one fused enclosure",
+		Models: []Model{
+			{
+				ID:           "hub_body",
+				Name:         "Sensor hub body (Ø6 bus hole)",
+				Description:  "Fused body with a mux bay (36 × 26 × 16 mm), two sensor pods and two open-topped wire slots; Ø6 main-bus exit in the -X wall.",
+				Enclosure:    "sensor_hub",
+				Quantity:     "1",
+				QuantityNote: "Alternative to hub_body_terminal — print one of the two.",
+				Alternative:  true,
+				Orientation:  "Bottom down",
+				Supports:     supportsNone,
+				Material:     materialPLAOrPETG,
+				Hardware: []string{
+					"TCA9548A I2C mux (HW-617)",
+					"4 × M3 self-tapping screws",
+					"SHT31-D sensor breakout",
+					"BH1750 sensor breakout",
+					"Duct tape or a 3M Command strip for the mounting ears",
+				},
+				ScriptPath: "sensor_hub/hub_body.scad",
+				ScriptDeps: []string{hubLibDep, boxLibDep},
+			},
+			{
+				ID:           "hub_body_terminal",
+				Name:         "Sensor hub body (terminal block)",
+				Description:  "Fused body variant that swaps the Ø6 bus hole for an open-top tower seating a 4-way 5.08 mm KF301-style screw block, with a pin chase into the mux bay.",
+				Enclosure:    "sensor_hub",
+				Quantity:     "1",
+				QuantityNote: "Alternative to hub_body — print one of the two.",
+				Alternative:  true,
+				Orientation:  "Bottom down",
+				Supports:     supportsNone,
+				Material:     materialPLAOrPETG,
+				Hardware: []string{
+					"TCA9548A I2C mux (HW-617)",
+					"4 × M3 self-tapping screws",
+					"4-way 5.08 mm KF301-style screw block",
+					"SHT31-D sensor breakout",
+					"BH1750 sensor breakout",
+					"Duct tape or a 3M Command strip for the mounting ears",
+				},
+				ScriptPath: "sensor_hub/hub_body_terminal.scad",
+				ScriptDeps: []string{hubLibDep, boxLibDep},
+			},
+			{
+				ID:          "hub_lid_mux",
+				Name:        "Sensor hub mux lid",
+				Description: "Plain friction-fit lid for the sensor hub mux bay.",
+				Enclosure:   "sensor_hub",
+				Quantity:    "1",
+				Orientation: "Plug up",
+				Supports:    supportsNone,
+				Material:    materialPLAOrPETG,
+				Hardware:    []string{"None"},
+				ScriptPath:  "sensor_hub/hub_lid_mux.scad",
+				ScriptDeps:  []string{hubLibDep, boxLibDep},
+			},
+			{
+				ID:          "hub_lid_humid",
+				Name:        "Sensor hub humidity pod lid",
+				Description: "Friction-fit lid for the SHT31-D pod with three louver slots starting over the DFN aperture.",
+				Enclosure:   "sensor_hub",
+				Quantity:    "1",
+				Orientation: "Plug up",
+				Supports:    supportsNone,
+				Material:    materialPLAOrPETG,
+				Hardware:    []string{"None"},
+				ScriptPath:  "sensor_hub/hub_lid_humid.scad",
+				ScriptDeps:  []string{hubLibDep, boxLibDep},
+			},
+		},
+	},
+	{
+		ID:    "smart_pot",
+		Name:  "Smart pot",
+		Holds: "90/120 mm nursery pot liner, TCA9548A mux and clip-mounted SHT31-D, BH1750 and optional soil probe",
+		Models: []Model{
+			{
+				ID:          "smart_pot",
+				Name:        "Smart-pot outer shell",
+				Description: "Fluted pot shell with a round liner cavity, side mux bay for a TCA9548A, dished drain base and two shared dovetail rim rails.",
+				Enclosure:   "smart_pot",
+				Quantity:    "1",
+				Orientation: "Upright",
+				Supports:    supportsNone,
+				Material:    materialPLAOrPETG,
+				Hardware: []string{
+					"TCA9548A I2C mux (HW-617)",
+					"4 × M3 self-tapping screws",
+					"90/120 mm tapered nursery pot liner",
+				},
+				ScriptPath: "smart_pot/smart_pot.scad",
+				ScriptDeps: []string{mountDep},
+			},
+			{
+				ID:          "sensor_clip",
+				Name:        "Clip-on sensor housing",
+				Description: "Clip-on housing that slides onto either pot rim rail, with open-front nooks for the SHT31-D and BH1750 and a centre soil-probe exit.",
+				Enclosure:   "smart_pot",
+				Quantity:    "1",
+				Orientation: "Upright",
+				Supports:    supportsNone,
+				Material:    materialPLAOrPETG,
+				Hardware: []string{
+					"SHT31-D sensor breakout",
+					"BH1750 sensor breakout",
+					"Optional capacitive soil-moisture probe",
+				},
+				ScriptPath: "smart_pot/sensor_clip.scad",
+				ScriptDeps: []string{mountDep},
+			},
+			{
+				ID:           "feet",
+				Name:         "Glue-in feet",
+				Description:  "Optional glue-in pegs for the four sockets in the dished base; the file contains all four feet.",
+				Enclosure:    "smart_pot",
+				Quantity:     "1 print (4 pegs)",
+				QuantityNote: "Optional; print the file once, it already contains all four feet.",
+				Orientation:  "Upright",
+				Supports:     supportsNone,
+				Material:     materialPLAOrPETG,
+				Hardware:     []string{"None"},
+				ScriptPath:   "smart_pot/feet.scad",
+			},
+		},
+	},
+}
+
+// Enclosures returns every enclosure and its models in stable order.
+func Enclosures() []Enclosure {
+	out := make([]Enclosure, len(catalog))
+	copy(out, catalog)
+	return out
+}
+
+// ByID returns the model with the given id.
+func ByID(id string) (Model, bool) {
+	for _, enc := range catalog {
+		for _, m := range enc.Models {
+			if m.ID == id {
+				return m, true
+			}
+		}
+	}
+	return Model{}, false
+}
+
+// STLFileName returns the packaged default STL file name for id.
+func STLFileName(id string) string {
+	return fmt.Sprintf("leaflab-%s.stl", id)
+}
