@@ -130,13 +130,13 @@ var apiAccessRules = map[string]apiAccessRule{
 	"WithdrawFirmwareRelease": {apiRuleOwnershipWrite, "unchanged (release identity or admin, no CRED)", apiSharedRoleOnly, apiSupportRefused},
 
 	// Support access (M16)
-	"StartSupportAccess":     {apiRuleOwnershipWrite, "admin, web sign-in only; no CRED", apiSharedOwnerOnly, apiSupportUnaffected},
-	"EndSupportAccess":       {apiRuleOwnershipWrite, "admin, web sign-in only; no CRED", apiSharedOwnerOnly, apiSupportUnaffected},
-	"GetActiveSupportAccess": {apiRuleCurrent, "admin, own active access; web sign-in only; no CRED", apiSharedOwnerOnly, apiSupportUnaffected},
-	"FindSupportUsers":       {apiRuleCurrent, "admin, matching users only; web sign-in only; no CRED", apiSharedOwnerOnly, apiSupportUnaffected},
-	"ListSupportTrail":       {apiRuleCurrent, "target user's own trail only; web sign-in only; no CRED", apiSharedOwnerOnly, apiSupportUnaffected},
-	"GetSupportNotice":       {apiRuleCurrent, "target user's own notice only; web sign-in only; no CRED", apiSharedOwnerOnly, apiSupportUnaffected},
-	"MarkSupportTrailOpened": {apiRuleOwnershipWrite, "target user's own trail only; web sign-in only; no CRED", apiSharedOwnerOnly, apiSupportUnaffected},
+	"StartSupportAccess":     {apiRuleOwnershipWrite, "admin, web sign-in only; no CRED", apiSharedRoleOnly, apiSupportUnaffected},
+	"EndSupportAccess":       {apiRuleOwnershipWrite, "admin, web sign-in only; no CRED", apiSharedRoleOnly, apiSupportUnaffected},
+	"GetActiveSupportAccess": {apiRuleCurrent, "admin, own active access; web sign-in only; no CRED", apiSharedRoleOnly, apiSupportUnaffected},
+	"FindSupportUsers":       {apiRuleCurrent, "admin, matching users only; web sign-in only; no CRED", apiSharedRoleOnly, apiSupportUnaffected},
+	"ListSupportTrail":       {apiRuleCurrent, "target user's own trail only; web sign-in only; no CRED", apiSharedRoleOnly, apiSupportUnaffected},
+	"GetSupportNotice":       {apiRuleCurrent, "target user's own notice only; web sign-in only; no CRED", apiSharedRoleOnly, apiSupportUnaffected},
+	"MarkSupportTrailOpened": {apiRuleOwnershipWrite, "target user's own trail only; web sign-in only; no CRED", apiSharedRoleOnly, apiSupportUnaffected},
 }
 
 // apiReflectionServices are the only non-LeafLabAPI services allowed: gRPC

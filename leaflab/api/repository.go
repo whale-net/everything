@@ -2712,3 +2712,49 @@ func (r *Repository) BrowserFlashCheckIn(ctx context.Context, deviceID string, s
 	}
 	return row, true, nil
 }
+
+// FindSupportUsers matches users by exact, case-insensitive name, email or a
+// board they currently own (board name or device id), returning user
+// identity only.
+func (r *Repository) FindSupportUsers(ctx context.Context, query string) ([]SupportUser, error) {
+	query = strings.TrimSpace(query)
+	if query == "" {
+		return nil, nil
+	}
+	rows, err := r.db.Query(ctx, `
+		SELECT u.leaflab_user_id,
+		       COALESCE(NULLIF(u.display_name, ''), NULLIF(u.preferred_username, ''), ''),
+		       COALESCE(u.email, '')
+		FROM leaflab_user u
+		WHERE lower(COALESCE(u.display_name, '')) = lower($1)
+		   OR lower(COALESCE(u.preferred_username, '')) = lower($1)
+		   OR lower(COALESCE(u.email, '')) = lower($1)
+		   OR EXISTS (
+		       SELECT 1
+		       FROM board_owner_history boh
+		       JOIN board b ON b.board_id = boh.board_id
+		       WHERE boh.leaflab_user_id = u.leaflab_user_id
+		         AND boh.valid_to IS NULL
+		         AND (lower(COALESCE(b.name, '')) = lower($1)
+		              OR lower(b.device_id) = lower($1))
+		   )
+		ORDER BY u.leaflab_user_id
+	`, query)
+	if err != nil {
+		return nil, fmt.Errorf("find support users: %w", err)
+	}
+	defer rows.Close()
+
+	var users []SupportUser
+	for rows.Next() {
+		var u SupportUser
+		if err := rows.Scan(&u.UserID, &u.DisplayName, &u.Email); err != nil {
+			return nil, fmt.Errorf("scan support user: %w", err)
+		}
+		users = append(users, u)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate support users: %w", err)
+	}
+	return users, nil
+}

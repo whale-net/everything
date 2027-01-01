@@ -539,6 +539,48 @@ var apiSharedMatrixProbes = map[string]apiMatrixProbe{
 			},
 		}
 	}(),
+
+	// support access
+	"StartSupportAccess": {
+		setup: func(t *testing.T, f *twoOwnerFixture) { twoOwnerSupportAccessWebEnv(t) },
+		call: func(t *testing.T, f *twoOwnerFixture, c twoOwnerCaller, shared bool) matrixObservation {
+			m, err := f.client.StartSupportAccess(f.as(c), &pb.StartSupportAccessRequest{TargetUserId: f.ownerBID, Reason: "matrix"})
+			return matrixUnary(m, err)
+		},
+	},
+	"EndSupportAccess": {
+		setup: func(t *testing.T, f *twoOwnerFixture) { twoOwnerSupportAccessWebEnv(t) },
+		call: func(t *testing.T, f *twoOwnerFixture, c twoOwnerCaller, shared bool) matrixObservation {
+			m, err := f.client.EndSupportAccess(f.as(c), &pb.EndSupportAccessRequest{SupportAccessId: 1})
+			return matrixUnary(m, err)
+		},
+	},
+	"GetActiveSupportAccess": {
+		setup: func(t *testing.T, f *twoOwnerFixture) { twoOwnerSupportAccessWebEnv(t) },
+		call: func(t *testing.T, f *twoOwnerFixture, c twoOwnerCaller, shared bool) matrixObservation {
+			m, err := f.client.GetActiveSupportAccess(f.as(c), &pb.GetActiveSupportAccessRequest{})
+			return matrixUnary(m, err)
+		},
+	},
+	"FindSupportUsers": {
+		setup: func(t *testing.T, f *twoOwnerFixture) { twoOwnerSupportAccessWebEnv(t) },
+		call: func(t *testing.T, f *twoOwnerFixture, c twoOwnerCaller, shared bool) matrixObservation {
+			m, err := f.client.FindSupportUsers(f.as(c), &pb.FindSupportUsersRequest{Query: "two-owner"})
+			return matrixUnary(m, err)
+		},
+	},
+	"ListSupportTrail": {call: func(t *testing.T, f *twoOwnerFixture, c twoOwnerCaller, shared bool) matrixObservation {
+		m, err := f.client.ListSupportTrail(f.as(c), &pb.ListSupportTrailRequest{})
+		return matrixUnary(m, err)
+	}},
+	"GetSupportNotice": {call: func(t *testing.T, f *twoOwnerFixture, c twoOwnerCaller, shared bool) matrixObservation {
+		m, err := f.client.GetSupportNotice(f.as(c), &pb.GetSupportNoticeRequest{})
+		return matrixUnary(m, err)
+	}},
+	"MarkSupportTrailOpened": {call: func(t *testing.T, f *twoOwnerFixture, c twoOwnerCaller, shared bool) matrixObservation {
+		m, err := f.client.MarkSupportTrailOpened(f.as(c), &pb.MarkSupportTrailOpenedRequest{})
+		return matrixUnary(m, err)
+	}},
 }
 
 // TestTwoOwner_SharedCallerMatrix runs every API method as the owner, an
