@@ -26,6 +26,26 @@ func TestModelsCSPDeclared(t *testing.T) {
 	}
 }
 
+func TestModelDetailCSPAllowsOnlyWasm(t *testing.T) {
+	assert.Contains(t, modelDetailCSP, "'wasm-unsafe-eval'")
+	for _, forbidden := range []string{"'unsafe-eval'", "unsafe-inline", "http:", "https:"} {
+		assert.NotContains(t, modelDetailCSP, forbidden)
+	}
+}
+
+func TestModelAssetCSPWorkerOnly(t *testing.T) {
+	assert.Equal(t, modelDetailCSP, modelAssetCSP("openscad_worker.js"))
+	for _, name := range []string{"daisyui.css", "theme.js", "perfboard.stl", "openscad.js", "openscad.wasm"} {
+		assert.Equal(t, modelsCSP, modelAssetCSP(name), name)
+	}
+}
+
+func TestModelAssets_WorkerResponseGetsWasmCSP(t *testing.T) {
+	app := &App{}
+	rec := serveModelAsset(app, modelassets.Version(), "openscad_worker.js")
+	assert.Equal(t, modelDetailCSP, rec.Header().Get("Content-Security-Policy"))
+}
+
 func serveModelAsset(app *App, version, name string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(http.MethodGet, "/models/assets/"+version+"/"+name, nil)
 	req.SetPathValue("version", version)

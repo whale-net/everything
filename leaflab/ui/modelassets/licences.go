@@ -22,6 +22,10 @@ var daisyUiLicenceText string
 // Components returns every third-party component shipped on the models
 // pages, in stable order.
 func Components() []Component {
+	return append(baseComponents(), engineComponents()...)
+}
+
+func baseComponents() []Component {
 	return []Component{
 		{
 			ID:          "daisyui",

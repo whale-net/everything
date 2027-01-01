@@ -86,6 +86,7 @@ genrule(
 go_library(
     name = "modelassets",
     srcs = [
+        "engine.go",
         "licences.go",
         "modelassets.go",
         "versions_gen.go",

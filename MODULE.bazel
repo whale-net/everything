@@ -397,6 +397,15 @@ http_archive(
     urls = ["https://github.com/openscad/openscad/releases/download/openscad-{v}/OpenSCAD-{v}-WebAssembly-node.zip".format(v = OPENSCAD_VERSION)],
 )
 
+# Browser engine served to signed-in users; openscad.js and openscad.wasm are at
+# the zip root and are registered unmodified in leaflab/ui/modelassets.
+http_archive(
+    name = "openscad_web_wasm",
+    build_file_content = """exports_files(["openscad.js", "openscad.wasm"])""",
+    sha256 = "fc9ffeed7e48dcd8aed3b0de89f93a7a1b375c22387b6dfeac8987aa73a8f387",
+    urls = ["https://github.com/openscad/openscad/releases/download/openscad-{v}/OpenSCAD-{v}-WebAssembly-web.zip".format(v = OPENSCAD_VERSION)],
+)
+
 # renovate: datasource=node-version depName=node
 NODE_VERSION = "24.9.0"
 

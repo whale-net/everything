@@ -37,6 +37,7 @@ func TestModelLicences_PageShowsEveryComponent(t *testing.T) {
 	rec := serveModelLicences(app)
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.Equal(t, "text/html; charset=utf-8", rec.Header().Get("Content-Type"))
+	assert.Equal(t, modelsCSP, rec.Header().Get("Content-Security-Policy"))
 
 	body := rec.Body.String()
 	for _, component := range modelassets.Components() {

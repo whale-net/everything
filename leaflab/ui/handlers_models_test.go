@@ -294,11 +294,18 @@ func TestModelsRoute_SecurityHeadersAndNoExternalOrInlineAssets(t *testing.T) {
 	mux := newModelsPageTestMux(t)
 	cookie := modelsPageTestCookie(t, "alice")
 
-	for _, path := range []string{"/models", "/models/mux_box", "/models/no_such_model"} {
-		rec := modelsPageTestGet(mux, path, cookie)
-		assert.Equal(t, "no-store", rec.Header().Get("Cache-Control"), path)
-		assert.Equal(t, modelsCSP, rec.Header().Get("Content-Security-Policy"), path)
-		assert.Equal(t, "nosniff", rec.Header().Get("X-Content-Type-Options"), path)
-		modelsPageTestAssertNoExternalOrInline(t, path, rec.Body.String())
+	for _, tc := range []struct {
+		path string
+		csp  string
+	}{
+		{"/models", modelsCSP},
+		{"/models/mux_box", modelDetailCSP},
+		{"/models/no_such_model", modelDetailCSP},
+	} {
+		rec := modelsPageTestGet(mux, tc.path, cookie)
+		assert.Equal(t, "no-store", rec.Header().Get("Cache-Control"), tc.path)
+		assert.Equal(t, tc.csp, rec.Header().Get("Content-Security-Policy"), tc.path)
+		assert.Equal(t, "nosniff", rec.Header().Get("X-Content-Type-Options"), tc.path)
+		modelsPageTestAssertNoExternalOrInline(t, tc.path, rec.Body.String())
 	}
 }
