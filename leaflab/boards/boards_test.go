@@ -41,10 +41,17 @@ func boardKnowledgeReturnedContent(desc Description) []string {
 		add(ts.NextStep)
 	}
 	for _, wiring := range desc.Wiring {
-		for _, v := range wiring {
-			if s, ok := v.(string); ok {
-				add(s)
-			}
+		add(wiring.Part)
+		out = append(out, wiring.Aliases...)
+		add(wiring.UnplugFirst)
+		add(wiring.SupplyVoltage)
+		add(wiring.I2CAddress)
+		add(wiring.AddressSelect)
+		add(wiring.PullUps)
+		for _, pin := range append(wiring.Pins, wiring.ChipSpecificPins...) {
+			add(pin.SensorPin)
+			add(pin.BoardPin)
+			add(pin.Note)
 		}
 	}
 	add(NoWiringAnswer)
@@ -318,7 +325,7 @@ func TestWiringWithNoEntriesReturnsExplicitNoWiringAnswer(t *testing.T) {
 		t.Errorf("NoWiringAnswer does not say LeafLab has no wiring: %q", NoWiringAnswer)
 	}
 
-	withWiring := Description{Wiring: []map[string]any{{"part": "SHT31-D", "sda": "GPIO21"}}}
+	withWiring := Description{Wiring: []WiringEntry{{Part: "SHT31-D"}}}
 	entries, answer = withWiring.WiringEntries()
 	if len(entries) != 1 || answer != "" {
 		t.Errorf("wiring entries not representable: entries=%v answer=%q", entries, answer)

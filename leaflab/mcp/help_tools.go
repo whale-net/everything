@@ -44,9 +44,24 @@ type GetBoardDescriptionOutput struct {
 	Flashing            []boards.Entry           `json:"flashing,omitempty"`
 	Provisioning        []boards.Entry           `json:"provisioning,omitempty"`
 	Troubleshooting     []boards.Troubleshooting `json:"troubleshooting,omitempty"`
-	Wiring              []map[string]any         `json:"wiring,omitempty"`
+	Wiring              []boards.WiringEntry     `json:"wiring,omitempty"`
 	WiringAnswer        string                   `json:"wiring_answer,omitempty"`
 	MuxPlanningAnswer   string                   `json:"mux_planning_answer,omitempty"`
+}
+
+// GetWiringInput is the input schema for get_wiring.
+type GetWiringInput struct {
+	BoardType string `json:"board_type" jsonschema:"key of a supported board type from list_board_types"`
+	Part      string `json:"part" jsonschema:"sensor or part name, such as SHT31-D, BH1750, CCS811 or TCA9548A"`
+}
+
+// GetWiringOutput is the output schema for get_wiring.
+type GetWiringOutput struct {
+	BoardType         string              `json:"board_type"`
+	Part              string              `json:"part"`
+	Wiring            *boards.WiringEntry `json:"wiring,omitempty"`
+	WiringAnswer      string              `json:"wiring_answer,omitempty"`
+	MuxPlanningAnswer string              `json:"mux_planning_answer,omitempty"`
 }
 
 // TroubleshootBoardInput is the input schema for troubleshoot_board.
@@ -86,6 +101,8 @@ func registerHelpTools(srv *mcp.Server) {
 
 // registerHelpToolsWithCatalog registers the same tools over catalog; a nil
 // catalog serves the embedded board descriptions.
+var errGetWiringNotImplemented = errors.New("get_wiring: not implemented")
+
 func registerHelpToolsWithCatalog(srv *mcp.Server, catalog *boards.Catalog) {
 	loadCatalog := func() (*boards.Catalog, error) {
 		if catalog != nil {
@@ -184,6 +201,14 @@ func registerHelpToolsWithCatalog(srv *mcp.Server, catalog *boards.Catalog) {
 			out.MuxPlanningAnswer = boards.MuxPlanningAnswer
 		}
 		return nil, out, nil
+	})
+
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        "get_wiring",
+		Description: "Give the pin-by-pin wiring table for one part on a supported board type: unplug first, supply voltage, each sensor pin and its board pin, I2C address and address-select pin, pull-ups, and chip-specific pins. A part with no entry says LeafLab has no wiring for this and assigns no pins; a multiplexer layout request is answered as not yet offered, none proposed." + helpStepGuidance,
+		Annotations: readOnly,
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in GetWiringInput) (*mcp.CallToolResult, GetWiringOutput, error) {
+		return nil, GetWiringOutput{}, errGetWiringNotImplemented
 	})
 
 	mcp.AddTool(srv, &mcp.Tool{

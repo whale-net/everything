@@ -60,7 +60,7 @@ type Description struct {
 	Flashing            []Entry           `yaml:"flashing"`
 	Provisioning        []Entry           `yaml:"provisioning"`
 	Troubleshooting     []Troubleshooting `yaml:"troubleshooting"`
-	Wiring              []map[string]any  `yaml:"wiring,omitempty"`
+	Wiring              []WiringEntry     `yaml:"wiring,omitempty"`
 }
 
 // NoWiringAnswer is the explicit answer for a board with no wiring entries.
@@ -90,7 +90,7 @@ func (e *UnsupportedBoardTypeError) Is(target error) bool {
 
 // WiringEntries returns the board's wiring entries, or NoWiringAnswer when the
 // board has none.
-func (d Description) WiringEntries() ([]map[string]any, string) {
+func (d Description) WiringEntries() ([]WiringEntry, string) {
 	if len(d.Wiring) == 0 {
 		return nil, NoWiringAnswer
 	}
