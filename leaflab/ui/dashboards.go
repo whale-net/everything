@@ -166,17 +166,18 @@ func FetchAllSeries(ctx context.Context, client dashboardReadingsClient, req *le
 
 	for {
 		pageReq := &leaflabapipb.QueryReadingsRequest{
-			Filter:      req.GetFilter(),
-			From:        req.GetFrom(),
-			To:          req.GetTo(),
-			MaxPoints:   req.GetMaxPoints(),
-			BucketWidth: req.GetBucketWidth(),
-			TimeZone:    req.GetTimeZone(),
-			Grouping:    req.GetGrouping(),
-			WholePeriod: req.GetWholePeriod(),
-			Period:      req.GetPeriod(),
-			PageSize:    pageSize,
-			PageToken:   pageToken,
+			Filter:        req.GetFilter(),
+			From:          req.GetFrom(),
+			To:            req.GetTo(),
+			MaxPoints:     req.GetMaxPoints(),
+			BucketWidth:   req.GetBucketWidth(),
+			TimeZone:      req.GetTimeZone(),
+			Grouping:      req.GetGrouping(),
+			WholePeriod:   req.GetWholePeriod(),
+			Period:        req.GetPeriod(),
+			IncludeShared: true,
+			PageSize:      pageSize,
+			PageToken:     pageToken,
 		}
 		resp, err := client.QueryReadings(ctx, pageReq)
 		if err != nil {
@@ -248,11 +249,26 @@ func FormatSeriesLabel(s *leaflabapipb.ReadingSeries) string {
 	if len(locs) > 0 {
 		parts = append(parts, strings.Join(locs, ", "))
 	}
+	if mark := sharedOwnerMark(s); mark != "" {
+		parts = append(parts, mark)
+	}
 
 	if len(parts) > 0 {
 		return strings.Join(parts, " · ")
 	}
 	return s.GetLabel()
+}
+
+// sharedOwnerMark names the owner of a view-only shared series so it stands
+// apart from the caller's own content.
+func sharedOwnerMark(s *leaflabapipb.ReadingSeries) string {
+	if s == nil || s.GetAccessLevel() != "view" {
+		return ""
+	}
+	if owner := strings.TrimSpace(s.GetOwnerDisplayName()); owner != "" {
+		return "shared by " + owner
+	}
+	return "shared"
 }
 
 func distinctNonEmpty(values []string) []string {
@@ -476,6 +492,8 @@ func ToSilentSensorViews(members []*leaflabapipb.SensorSummary) []pages.SilentSe
 			SensorType:          m.GetSensorType(),
 			Unit:                m.GetUnit(),
 			CurrentLocationPath: m.GetCurrentLocationPath(),
+			OwnerDisplayName:    m.GetOwnerDisplayName(),
+			Shared:              m.GetAccessLevel() == "view",
 		})
 	}
 	return out

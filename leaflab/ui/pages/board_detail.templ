@@ -161,8 +161,8 @@ templ boardPageHeader(page BoardPageData) {
 				if d.GetOwnedByCaller() && page.Firmware.GetDevBuild() {
 					@devBuildBadge(htmxui.BadgeSizeMD)
 				}
-				@boardOwnerCell(d.GetBoardId(), d.GetOwnedByCaller(), d.GetOwner())
-				if d.RecordedRegionId != nil {
+				@boardOwnerCell(d.GetBoardId(), d.GetOwnedByCaller(), d.GetOwner(), d.GetOwnerDisplayName())
+				if d.GetAccessLevel() != "view" && d.RecordedRegionId != nil {
 					<span class="text-base-content/70">{ "In " + d.GetRecordedRegionName() }</span>
 				}
 			</div>
@@ -284,19 +284,19 @@ templ boardOverviewTab(page BoardPageData) {
 			}
 			<ul>
 				for _, sensor := range listed {
-					@sensorSummary(page.Detail.GetBoardId(), page.Detail.GetDeviceId(), sensor, page.Figures, page.FiguresErr, loc)
+					@sensorSummary(page.Detail.GetBoardId(), page.Detail.GetDeviceId(), sensor, page.Figures, page.FiguresErr, loc, page.Detail.GetAccessLevel() == "view")
 				}
 			</ul>
 		</div>
 	}
 }
 
-templ sensorSummary(boardID int64, deviceID string, sensor *leaflabapipb.SensorDetail, figures *leaflabapipb.QueryReadingsResponse, figuresErr error, loc *time.Location) {
+templ sensorSummary(boardID int64, deviceID string, sensor *leaflabapipb.SensorDetail, figures *leaflabapipb.QueryReadingsResponse, figuresErr error, loc *time.Location, shared bool) {
 	<li class="grid gap-3 border-b border-base-300 p-4 last:border-b-0 lg:grid-cols-[minmax(0,1fr)_11rem_minmax(0,2fr)_auto] lg:items-center">
 		<div class="min-w-0">
 			<h3 class="font-medium break-words">{ sensor.GetSensorName() }</h3>
 			<p class="text-sm text-base-content/70">{ sensor.GetSensorTypeName() }</p>
-			if sensor.RegionId != nil {
+			if !shared && sensor.RegionId != nil {
 				<p class="text-sm text-base-content/70">{ sensor.GetRegionName() }</p>
 			}
 			<div class="flex flex-wrap gap-1">

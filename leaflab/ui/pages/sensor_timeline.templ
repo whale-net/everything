@@ -19,6 +19,8 @@ type SensorTimelinePage struct {
 	Location *time.Location
 	TimeZone string
 	Now      time.Time
+	// Shared is a view-only board share, so location and wiring are hidden.
+	Shared bool
 }
 
 // rows are the listed sensors and how many are hidden.
@@ -88,6 +90,9 @@ func timelineLocationText(region string) string {
 }
 
 func (p SensorTimelinePage) barTitle(period *leaflabapipb.SensorTimelinePeriod) string {
+	if p.Shared {
+		return fmt.Sprintf("%s: %s to %s", period.GetSensorName(), p.formatTime(period.GetStart().AsTime()), p.endText(period))
+	}
 	return fmt.Sprintf("%s, %s, %s: %s to %s", period.GetSensorName(), timelineWiringText(period),
 		timelineLocationText(period.GetRegionName()), p.formatTime(period.GetStart().AsTime()), p.endText(period))
 }
@@ -116,6 +121,9 @@ templ sensorTimelineBody(page SensorTimelinePage) {
 			<h1 class="text-2xl font-bold">Sensor timeline</h1>
 			<p class="text-sm text-base-content/70">
 				{ boardDisplayName(page.Timeline.GetBoardName(), page.Timeline.GetDeviceId()) }. Times are in { displayTimeZone(page.TimeZone) }.
+				if page.Shared {
+					<span class="ml-2">Shared by { page.Timeline.GetOwnerDisplayName() }.</span>
+				}
 			</p>
 		</div>
 		<div class="flex flex-wrap items-center gap-2">
@@ -146,7 +154,9 @@ templ sensorTimelineRow(page SensorTimelinePage, row *leaflabapipb.SensorTimelin
 			<div class="flex flex-wrap items-center justify-between gap-2">
 				<div class="flex flex-wrap items-center gap-2">
 					<h2 class="font-medium break-words">{ row.GetSensorName() }</h2>
-					<span class="text-sm text-base-content/70">{ timelineLocationText(row.GetRegionName()) }</span>
+					if !page.Shared {
+						<span class="text-sm text-base-content/70">{ timelineLocationText(row.GetRegionName()) }</span>
+					}
 					if row.GetState() != leaflabapipb.SensorState_SENSOR_STATE_ACTIVE {
 						@htmxui.Badge(sensorStateLabel(row.GetState()), sensorStateVariant(row.GetState()), htmxui.BadgeSizeSM, true, nil)
 					}
@@ -179,8 +189,10 @@ templ sensorTimelineRow(page SensorTimelinePage, row *leaflabapipb.SensorTimelin
 						<thead>
 							<tr>
 								<th>Name</th>
-								<th>Wiring</th>
-								<th>Location</th>
+								if !page.Shared {
+									<th>Wiring</th>
+									<th>Location</th>
+								}
 								<th>Start</th>
 								<th>End</th>
 							</tr>
@@ -189,8 +201,10 @@ templ sensorTimelineRow(page SensorTimelinePage, row *leaflabapipb.SensorTimelin
 							for _, period := range row.GetPeriods() {
 								<tr>
 									<td>{ period.GetSensorName() }</td>
-									<td>{ timelineWiringText(period) }</td>
-									<td>{ timelineLocationText(period.GetRegionName()) }</td>
+									if !page.Shared {
+										<td>{ timelineWiringText(period) }</td>
+										<td>{ timelineLocationText(period.GetRegionName()) }</td>
+									}
 									<td>{ page.formatTime(period.GetStart().AsTime()) }</td>
 									<td>{ page.endText(period) }</td>
 								</tr>
