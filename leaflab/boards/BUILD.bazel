@@ -1,4 +1,4 @@
-load("@rules_go//go:def.bzl", "go_library")
+load("@rules_go//go:def.bzl", "go_library", "go_test")
 
 go_library(
     name = "boards",
@@ -7,4 +7,11 @@ go_library(
     importpath = "github.com/whale-net/everything/leaflab/boards",
     visibility = ["//leaflab:__subpackages__"],
     deps = ["@in_gopkg_yaml_v3//:yaml_v3"],
+)
+
+go_test(
+    name = "boards_test",
+    size = "small",
+    srcs = ["boards_test.go"],
+    embed = [":boards"],
 )
