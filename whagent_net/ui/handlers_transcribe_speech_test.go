@@ -38,11 +38,11 @@ import (
 type fakeTranscribeSessionServer struct {
 	whagentpb.UnimplementedSessionServiceServer
 
-	mu        sync.Mutex
-	session   *whagentpb.Session
-	text      string
-	err       error
-	delay     time.Duration
+	mu          sync.Mutex
+	session     *whagentpb.Session
+	text        string
+	err         error
+	delay       time.Duration
 	sendTurnErr error
 
 	transcribeCalls int
@@ -437,4 +437,59 @@ func TestHandleTranscribeSpeech_NoAudioOrTranscriptInLogsSpansOrTempFiles(t *tes
 	entries, err := os.ReadDir(tmpDir)
 	require.NoError(t, err)
 	require.Empty(t, entries)
+}
+
+// TestHandleTranscribeSpeech_EmptyTextIsNoSpeech proves an empty transcript
+// is a 200 with empty text, which the client shows as "no speech heard".
+func TestHandleTranscribeSpeech_EmptyTextIsNoSpeech(t *testing.T) {
+	session := newTranscribeFixtureSession()
+	server := &fakeTranscribeSessionServer{session: session, text: ""}
+	app := newTranscribeApp(t, server)
+
+	w := postTranscribeRecorder(t, app, session.SessionId, "audio/webm", bytes.NewReader([]byte("audio")))
+	require.Equal(t, http.StatusOK, w.Code)
+	var got struct {
+		Text  string `json:"text"`
+		Error string `json:"error"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
+	require.Equal(t, "", got.Text)
+	require.Equal(t, "", got.Error)
+	require.Equal(t, 1, server.transcribeCallCount())
+}
+
+// TestHandleTranscribeSpeech_APIFailureStatuses proves the five distinct
+// failure classes reach the client with separate HTTP statuses and the
+// JSON {"error": "<plain sentence>"} body from mapAPIError.
+func TestHandleTranscribeSpeech_APIFailureStatuses(t *testing.T) {
+	cases := []struct {
+		name       string
+		code       codes.Code
+		apiMessage string
+		wantStatus int
+		wantError  string
+	}{
+		{"not allowed", codes.PermissionDenied, "you do not control this session", http.StatusForbidden, "you do not control this session"},
+		{"session ended", codes.FailedPrecondition, "session is ended", http.StatusConflict, "session is ended"},
+		{"too large", codes.ResourceExhausted, "recording too large", http.StatusRequestEntityTooLarge, "Something went wrong. Please try again."},
+		{"provider unavailable", codes.Unavailable, "provider down", http.StatusServiceUnavailable, "Something went wrong. Please try again."},
+		{"timeout", codes.DeadlineExceeded, "transcription timed out", http.StatusGatewayTimeout, "Something went wrong. Please try again."},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			session := newTranscribeFixtureSession()
+			server := &fakeTranscribeSessionServer{session: session, err: status.Error(tc.code, tc.apiMessage)}
+			app := newTranscribeApp(t, server)
+
+			w := postTranscribeRecorder(t, app, session.SessionId, "audio/webm", bytes.NewReader([]byte("audio")))
+			require.Equal(t, tc.wantStatus, w.Code)
+			require.Equal(t, "application/json", w.Header().Get("Content-Type"))
+			var got struct {
+				Error string `json:"error"`
+			}
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
+			require.Equal(t, tc.wantError, got.Error)
+			require.NotEmpty(t, got.Error)
+		})
+	}
 }
