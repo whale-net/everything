@@ -51,6 +51,7 @@ var methodAccess = map[string]accessKind{
 	"/leaflab.api.v1.LeafLabAPI/QueryReadings":            accessRead,
 	"/leaflab.api.v1.LeafLabAPI/ExportReadings":           accessRead,
 	"/leaflab.api.v1.LeafLabAPI/GetUserSettings":          accessRead,
+	"/leaflab.api.v1.LeafLabAPI/ListShares":               accessRead,
 	"/leaflab.api.v1.LeafLabAPI/GetSetupAgentSettings":    accessRead,
 	"/leaflab.api.v1.LeafLabAPI/GetSetupChangeProposal":   accessRead,
 	"/leaflab.api.v1.LeafLabAPI/ListSetupChangeProposals": accessRead,
@@ -93,6 +94,8 @@ var methodAccess = map[string]accessKind{
 	"/leaflab.api.v1.LeafLabAPI/ImportFirmwareRelease":   accessWrite,
 	"/leaflab.api.v1.LeafLabAPI/WithdrawFirmwareRelease": accessWrite,
 	"/leaflab.api.v1.LeafLabAPI/ApproveRelease":          accessWrite,
+	"/leaflab.api.v1.LeafLabAPI/ShareBoard":              accessWrite,
+	"/leaflab.api.v1.LeafLabAPI/EndBoardShare":           accessWrite,
 }
 
 // isWriteMethod reports whether fullMethod requires a write-capable client.
@@ -174,6 +177,7 @@ func credentialMethods() map[string]bool {
 		"/leaflab.api.v1.LeafLabAPI/ListChipTypes":          true,
 		"/leaflab.api.v1.LeafLabAPI/GetSensorWiringHistory": true,
 		"/leaflab.api.v1.LeafLabAPI/GetEnrolmentCodeStatus": true,
+		"/leaflab.api.v1.LeafLabAPI/ListShares":             true,
 	}
 	maps.Copy(methods, apitoken.CredentialWrites)
 	return methods
@@ -260,6 +264,10 @@ var authenticatedMethods = map[string]bool{
 	"/leaflab.api.v1.LeafLabAPI/GetBrowserFlashPart":    true,
 	"/leaflab.api.v1.LeafLabAPI/CheckBrowserFlashBoard": true,
 	"/leaflab.api.v1.LeafLabAPI/GetBrowserFlashCheckIn": true,
+	// Board sharing (M15-04): web sign-in only writes, read open to credentials.
+	"/leaflab.api.v1.LeafLabAPI/ShareBoard":    true,
+	"/leaflab.api.v1.LeafLabAPI/EndBoardShare": true,
+	"/leaflab.api.v1.LeafLabAPI/ListShares":    true,
 }
 
 // selectiveUnaryInterceptor enforces closed-by-default authentication and
