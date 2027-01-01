@@ -12,7 +12,8 @@ func componentsByID(t *testing.T) map[string]Component {
 	t.Helper()
 	out := map[string]Component{}
 	for _, component := range Components() {
-		require.False(t, out[component.ID] != Component{}, "duplicate component id %q", component.ID)
+		_, exists := out[component.ID]
+		require.False(t, exists, "duplicate component id %q", component.ID)
 		out[component.ID] = component
 	}
 	return out
@@ -29,7 +30,37 @@ func TestComponentsMatchRegistryComponents(t *testing.T) {
 	for _, component := range Components() {
 		fromManifest[component.ID] = true
 	}
-	assert.Equal(t, fromManifest, fromAssets, "manifest ids and asset component tags must match in both directions")
+	for id := range fromAssets {
+		assert.True(t, fromManifest[id], "asset component tag %q missing from manifest", id)
+	}
+	assert.True(t, fromManifest[engineComponentID], "manifest missing engine component")
+}
+
+func TestEngineLibraryListMatchesPinAndLicences(t *testing.T) {
+	manifest := mustEngineManifest()
+	if manifest.OpenSCADVersion != openscadVersionPinned {
+		t.Fatalf("engine_libraries.json openscad_version %q does not match OPENSCAD_VERSION %q; update the pin sha256 and the list", manifest.OpenSCADVersion, openscadVersionPinned)
+	}
+	for _, library := range manifest.Libraries {
+		if strings.TrimSpace(engineLicenceText(library.ID)) == "" {
+			t.Errorf("engine library %q has no licence text; update the pin sha256 and the list", library.ID)
+		}
+	}
+}
+
+func TestEngineNoticeNamesLicenceAndSources(t *testing.T) {
+	byID := componentsByID(t)
+	engine, ok := byID[engineComponentID]
+	require.True(t, ok, "manifest missing engine")
+	assert.Contains(t, engine.Name, "OpenSCAD, unmodified upstream build")
+	assert.Contains(t, engine.LicenceText, "NO WARRANTY")
+	assert.Contains(t, engine.LicenceText, "GNU GENERAL PUBLIC LICENSE")
+	require.NotEmpty(t, engine.SourceLinks)
+	assert.NotEmpty(t, engine.SHA256)
+	openscad, ok := byID["openscad"]
+	require.True(t, ok, "manifest missing openscad")
+	assert.Contains(t, openscad.LicenceText, "CGAL")
+	assert.Contains(t, openscad.LicenceText, "GNU GENERAL PUBLIC LICENSE")
 }
 
 func TestComponentsFieldsNonEmpty(t *testing.T) {

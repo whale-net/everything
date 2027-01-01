@@ -1,0 +1,16 @@
+OpenSCAD browser engine source
+==============================
+
+OpenSCAD, unmodified upstream build, version 2026.11-RC1.
+Upstream web build archive: https://github.com/openscad/openscad/releases/download/openscad-2026.11-RC1/OpenSCAD-2026.11-RC1-WebAssembly-web.zip
+sha256: fc9ffeed7e48dcd8aed3b0de89f93a7a1b375c22387b6dfeac8987aa73a8f387
+
+Source links:
+- OpenSCAD 2026.11-RC1 source: https://github.com/openscad/openscad/releases/download/openscad-2026.11-RC1/openscad-2026.11-RC1.src.tar.gz
+- openscad-wasm Makefile at 225b86a01: https://github.com/openscad/openscad-wasm/blob/225b86a01/Makefile
+- openscad-wasm Dockerfile.base at 225b86a01: https://github.com/openscad/openscad-wasm/blob/225b86a01/Dockerfile.base
+
+The engine is distributed under GPL-3.0-or-later with NO WARRANTY. The
+OpenSCAD program is licensed under GPL-2.0-or-later with the CGAL linking
+exception. The notices and licences of the libraries in the upstream build
+are in the sibling licence files.

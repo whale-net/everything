@@ -37,6 +37,7 @@ func TestModelLicences_PageShowsEveryComponent(t *testing.T) {
 	rec := serveModelLicences(app)
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.Equal(t, "text/html; charset=utf-8", rec.Header().Get("Content-Type"))
+	assert.Equal(t, modelsCSP, rec.Header().Get("Content-Security-Policy"))
 
 	body := rec.Body.String()
 	for _, component := range modelassets.Components() {
@@ -49,9 +50,24 @@ func TestModelLicences_PageShowsEveryComponent(t *testing.T) {
 		}
 	}
 
-	for _, forbidden := range []string{"http://", "https://", "javascript:"} {
-		assert.NotContains(t, body, forbidden)
+	assert.Contains(t, body, "GPL-3.0-or-later")
+	assert.Contains(t, body, "NO WARRANTY")
+	assert.Contains(t, body, "CGAL")
+	assert.Contains(t, body, "OpenSCAD, unmodified upstream build")
+	var engine modelassets.Component
+	for _, component := range modelassets.Components() {
+		if component.ID == "openscad-engine" {
+			engine = component
+		}
+		for _, link := range component.SourceLinks {
+			assert.Contains(t, body, link.URL, "page missing source link for %s", component.ID)
+		}
 	}
+	require.NotEmpty(t, engine.ID)
+	assert.Contains(t, body, engine.Version)
+	assert.Contains(t, body, engine.SHA256)
+
+	assert.NotContains(t, body, "javascript:")
 	for _, inline := range []*regexp.Regexp{
 		regexp.MustCompile(`(?i)<style\b`),
 		regexp.MustCompile(`(?i)\sstyle\s*=`),
@@ -67,30 +83,34 @@ func TestThirdPartyLicenceTarMatchesManifest(t *testing.T) {
 	require.NotEmpty(t, srcdir, "TEST_SRCDIR must be set; run with bazel test")
 	require.NotEmpty(t, workspace, "TEST_WORKSPACE must be set; run with bazel test")
 
-	path := filepath.Join(srcdir, workspace, "leaflab", "ui", "third_party_licences_tar.tar")
-	f, err := os.Open(path)
-	require.NoError(t, err)
-	defer f.Close()
-
 	entries := map[string]string{}
-	tr := tar.NewReader(f)
-	for {
-		hdr, err := tr.Next()
-		if err == io.EOF {
-			break
-		}
+	sourceFound := false
+	for _, tarName := range []string{"third_party_licences_tar.tar", "engine_licences_tar.tar"} {
+		path := filepath.Join(srcdir, workspace, "leaflab", "ui", tarName)
+		f, err := os.Open(path)
 		require.NoError(t, err)
-		if hdr.Typeflag != tar.TypeReg {
-			continue
+		tr := tar.NewReader(f)
+		for {
+			hdr, err := tr.Next()
+			if err == io.EOF {
+				break
+			}
+			require.NoError(t, err)
+			if hdr.Typeflag != tar.TypeReg {
+				continue
+			}
+			data, err := io.ReadAll(tr)
+			require.NoError(t, err)
+			entries[hdr.Name] = string(data)
+			if strings.HasSuffix(hdr.Name, "/SOURCE") {
+				sourceFound = true
+			}
 		}
-		data, err := io.ReadAll(tr)
-		require.NoError(t, err)
-		entries[hdr.Name] = string(data)
+		require.NoError(t, f.Close())
 	}
+	require.True(t, sourceFound, "image tar has no SOURCE file")
 
 	components := modelassets.Components()
-	require.Len(t, entries, len(components), "image tar must hold exactly one licence file per component")
-
 	for _, component := range components {
 		found := false
 		for name, text := range entries {
@@ -100,5 +120,21 @@ func TestThirdPartyLicenceTarMatchesManifest(t *testing.T) {
 			}
 		}
 		assert.True(t, found, "image tar has no licence file for %s", component.ID)
+	}
+	assert.Len(t, entries, len(components)+1, "image tar must hold one licence file per component plus SOURCE")
+
+	source := ""
+	for name, text := range entries {
+		if strings.HasSuffix(name, "/SOURCE") {
+			source = text
+		}
+	}
+	for _, want := range []string{"GPL-3.0-or-later", "NO WARRANTY", "CGAL", "openscad-2026.11-RC1.src.tar.gz", "225b86a01"} {
+		assert.Contains(t, source, want, "image tar SOURCE missing %q", want)
+	}
+	for _, component := range components {
+		for _, link := range component.SourceLinks {
+			assert.Contains(t, source, link.URL, "image tar SOURCE missing link for %s", component.ID)
+		}
 	}
 }

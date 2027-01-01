@@ -1,0 +1,196 @@
+{
+  "openscad_version": "2026.11-RC1",
+  "engine_sha256": "fc9ffeed7e48dcd8aed3b0de89f93a7a1b375c22387b6dfeac8987aa73a8f387",
+  "notice": "OpenSCAD, unmodified upstream build",
+  "source_links": [
+    {
+      "label": "OpenSCAD 2026.11-RC1 source",
+      "url": "https://github.com/openscad/openscad/releases/download/openscad-2026.11-RC1/openscad-2026.11-RC1.src.tar.gz"
+    },
+    {
+      "label": "openscad-wasm Makefile at 225b86a01",
+      "url": "https://github.com/openscad/openscad-wasm/blob/225b86a01/Makefile"
+    },
+    {
+      "label": "openscad-wasm Dockerfile.base at 225b86a01",
+      "url": "https://github.com/openscad/openscad-wasm/blob/225b86a01/Dockerfile.base"
+    }
+  ],
+  "libraries": [
+    {
+      "id": "openscad",
+      "name": "OpenSCAD",
+      "version": "2026.11-RC1",
+      "copyright": "Copyright (C) OpenSCAD authors",
+      "licence_name": "GPL-2.0-or-later with CGAL linking exception"
+    },
+    {
+      "id": "boost",
+      "name": "Boost",
+      "version": "1.87.0",
+      "copyright": "Copyright Beman Dawes, David Abrahams, and Boost contributors",
+      "licence_name": "Boost Software License 1.0"
+    },
+    {
+      "id": "zlib",
+      "name": "zlib",
+      "version": "1.3.1",
+      "copyright": "Copyright (C) 1995-2024 Jean-loup Gailly and Mark Adler",
+      "licence_name": "zlib License"
+    },
+    {
+      "id": "gmp",
+      "name": "GMP",
+      "version": "6.3.0",
+      "copyright": "Copyright Free Software Foundation, Inc.",
+      "licence_name": "LGPL-3.0-or-later"
+    },
+    {
+      "id": "mpfr",
+      "name": "MPFR",
+      "version": "4.2.1",
+      "copyright": "Copyright Free Software Foundation, Inc.",
+      "licence_name": "LGPL-3.0-or-later"
+    },
+    {
+      "id": "cgal",
+      "name": "CGAL",
+      "version": "6.0.1",
+      "copyright": "Copyright CGAL contributors and GeometryFactory",
+      "licence_name": "LGPL-3.0-or-later"
+    },
+    {
+      "id": "eigen",
+      "name": "Eigen",
+      "version": "3.4.0",
+      "copyright": "Copyright Eigen contributors",
+      "licence_name": "MPL-2.0"
+    },
+    {
+      "id": "libffi",
+      "name": "libffi",
+      "version": "3.4.8",
+      "copyright": "Copyright (C) 1996-2024 Anthony Green, Red Hat, Inc. and others",
+      "licence_name": "MIT License"
+    },
+    {
+      "id": "glib",
+      "name": "GLib",
+      "version": "2.83.2",
+      "copyright": "Copyright (C) GNOME contributors",
+      "licence_name": "LGPL-2.1-or-later"
+    },
+    {
+      "id": "libzip",
+      "name": "libzip",
+      "version": "1.11.4",
+      "copyright": "Copyright (C) Dieter Baron and Thomas Klausner",
+      "licence_name": "BSD-3-Clause"
+    },
+    {
+      "id": "freetype",
+      "name": "FreeType",
+      "version": "2.13.3",
+      "copyright": "Copyright (C) FreeType Project contributors",
+      "licence_name": "FreeType License (FTL)"
+    },
+    {
+      "id": "libxml2",
+      "name": "libxml2",
+      "version": "2.14.4",
+      "copyright": "Copyright (C) GNOME contributors",
+      "licence_name": "MIT License"
+    },
+    {
+      "id": "fontconfig",
+      "name": "Fontconfig",
+      "version": "2.16.0",
+      "copyright": "Copyright (C) Keith Packard and Fontconfig contributors",
+      "licence_name": "MIT License"
+    },
+    {
+      "id": "harfbuzz",
+      "name": "HarfBuzz",
+      "version": "11.2.1",
+      "copyright": "Copyright (C) HarfBuzz contributors",
+      "licence_name": "MIT License"
+    },
+    {
+      "id": "doubleconversion",
+      "name": "double-conversion",
+      "version": "3.3.0",
+      "copyright": "Copyright 2006-2011 the V8 project authors",
+      "licence_name": "BSD-3-Clause"
+    },
+    {
+      "id": "lib3mf",
+      "name": "lib3mf",
+      "version": "2.3.2",
+      "copyright": "Copyright (C) 2019 3MF Consortium",
+      "licence_name": "BSD-2-Clause"
+    },
+    {
+      "id": "cairo",
+      "name": "Cairo",
+      "version": "1.18.4",
+      "copyright": "Copyright (C) Cairo contributors",
+      "licence_name": "LGPL-2.1-or-later or MPL-1.1"
+    },
+    {
+      "id": "libexpat",
+      "name": "Expat",
+      "version": "2.7.1",
+      "copyright": "Copyright (C) 1998-2000 Thai Open Source Software Center Ltd and Clark Cooper",
+      "licence_name": "MIT License"
+    },
+    {
+      "id": "liblzma",
+      "name": "liblzma",
+      "version": "5.8.1",
+      "copyright": "Copyright (C) Lasse Collin and XZ Utils contributors",
+      "licence_name": "Public Domain"
+    },
+    {
+      "id": "emscripten",
+      "name": "Emscripten",
+      "version": "4.0.10",
+      "copyright": "Copyright (C) Emscripten contributors",
+      "licence_name": "MIT License"
+    },
+    {
+      "id": "musl",
+      "name": "musl",
+      "version": "1.2.5",
+      "copyright": "Copyright (C) 2005-2020 Rich Felker and musl contributors",
+      "licence_name": "MIT License"
+    },
+    {
+      "id": "compiler-rt",
+      "name": "compiler-rt",
+      "version": "21.1.0",
+      "copyright": "Copyright LLVM Project contributors",
+      "licence_name": "Apache-2.0 WITH LLVM-exception"
+    },
+    {
+      "id": "libcxx",
+      "name": "libc++",
+      "version": "21.1.0",
+      "copyright": "Copyright LLVM Project contributors",
+      "licence_name": "Apache-2.0 WITH LLVM-exception"
+    },
+    {
+      "id": "libcxxabi",
+      "name": "libc++abi",
+      "version": "21.1.0",
+      "copyright": "Copyright LLVM Project contributors",
+      "licence_name": "Apache-2.0 WITH LLVM-exception"
+    },
+    {
+      "id": "dlmalloc",
+      "name": "dlmalloc",
+      "version": "2.8.6",
+      "copyright": "Written by Doug Lea and released to the public domain",
+      "licence_name": "Public Domain"
+    }
+  ]
+}
