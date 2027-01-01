@@ -27,7 +27,7 @@ V / GND / SCL / SDA wires clamp from outside.
 
 | File | Part | Inside (mm) | Notes |
 | --- | --- | --- | --- |
-| `hub_body.scad` | Fused body (Ø6 bus hole) | mux 36 × 26 × 16, pods 22 × 16 × 12 | Four mux bosses, Ø6 main-bus exit, two open-topped wire slots, open-topped light pod |
+| `hub_body.scad` | Fused body (Ø6 bus hole) | mux 36 × 26 × 16, pods 22 × 16 × 20 (light pod 26 deep) | Four mux bosses, Ø6 main-bus exit, two open-topped wire slots, open-topped light pod |
 | `hub_body_terminal.scad` | Fused body (terminal block) | same | Adds the -X terminal tower: 4-way 5.08 mm block pocket, top-open for fitting and screwdriver access, with a pin chase into the bay |
 | `hub_lid_mux.scad` | Mux friction-fit lid | — | Plain lid, same as the breakout-box mux lid |
 | `hub_lid_humid.scad` | SHT31-D pod lid | — | Three louver slots starting over the DFN aperture |
@@ -54,7 +54,9 @@ Each sensor board sits with its header row facing the slot and its sensing
 element toward the +X end of its pod: the SHT31 DFN under the louver, the
 BH1750 optical window at the open top of the light pod. Trim the header tails
 flush (or fit the board on a 1.5 mm pad) so the pins do not bottom out on the
-floor.
+floor. The pods are 20 mm tall and the light pod 26 mm deep, which leaves room
+to clamp the channel leads into a 4-pin screw terminal and bend the cable
+under the lid.
 
 ## Print and assemble
 
