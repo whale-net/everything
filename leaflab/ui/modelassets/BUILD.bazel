@@ -111,6 +111,7 @@ go_library(
         "engine.go",
         "licences.go",
         "modelassets.go",
+        "scad_bundle.go",
         "versions_gen.go",
     ],
     embedsrcs = [
@@ -120,8 +121,10 @@ go_library(
         "engine_libraries.json",
         "licences/daisyui/LICENSE.txt",
         "licences/three/LICENSE.txt",
+        "model_renderer.js",
         "model_viewer.js",
         "openscad.js",
+        "openscad_worker.js",
         "openscad.wasm",
         "theme.js",
         "three.core.min.js",
