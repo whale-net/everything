@@ -1,0 +1,80 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "setuphelp",
+    srcs = [
+        "config.go",
+        "service.go",
+        "whagent_client.go",
+    ],
+    importpath = "github.com/whale-net/everything/leaflab/ui/setuphelp",
+    visibility = [
+        "//leaflab/ui:__pkg__",
+        "//leaflab/ui:__subpackages__",
+    ],
+    deps = [
+        "//libs/go/grpcauth",
+        "//libs/go/grpcclient",
+        "//whagent_net/protos:whagentpb",
+        "@com_github_jackc_pgx_v5//:pgx",
+        "@com_github_jackc_pgx_v5//pgxpool",
+        "@org_golang_google_grpc//:grpc",
+        "@org_golang_google_grpc//codes",
+        "@org_golang_google_grpc//status",
+    ],
+)
+
+go_test(
+    name = "setuphelp_test",
+    size = "small",
+    srcs = [
+        "config_test.go",
+        "fake_whagent_test.go",
+        "service_unit_test.go",
+        "whagent_client_test.go",
+    ],
+    embed = [":setuphelp"],
+    deps = [
+        "//whagent_net/protos:whagentpb",
+        "@org_golang_google_grpc//:grpc",
+        "@org_golang_google_grpc//codes",
+        "@org_golang_google_grpc//status",
+    ],
+)
+
+# Real-Postgres tests for the setup help service. Needs Docker; excluded from
+# `bazel test //...` (see //libs/go/dbtest README).
+#   bazel test //leaflab/ui/setuphelp:setuphelp_integration_test --test_output=all
+go_test(
+    # keep
+    name = "setuphelp_integration_test",
+    size = "large",
+    timeout = "long",
+    srcs = [
+        "fake_whagent_test.go",
+        "service_integration_test.go",
+        "service_unit_test.go",
+        "whagent_client_test.go",
+    ],
+    embed = [":setuphelp"],
+    gotags = ["integration"],
+    tags = [
+        "external",
+        "integration",
+        "manual",
+        "no-cache",
+        "no-sandbox",
+        "requires-network",
+    ],
+    deps = [
+        "//leaflab/migrate/schema",
+        "//libs/go/dbtest",
+        "//libs/go/migrate",
+        "//whagent_net/protos:whagentpb",
+        "@com_github_jackc_pgx_v5//pgxpool",
+        "@com_github_jackc_pgx_v5//stdlib",
+        "@org_golang_google_grpc//:grpc",
+        "@org_golang_google_grpc//codes",
+        "@org_golang_google_grpc//status",
+    ],
+)

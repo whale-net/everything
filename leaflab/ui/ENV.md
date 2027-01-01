@@ -23,6 +23,28 @@
 | `GRANT_ENCRYPTION_KEY` | `""` | Secret used to derive the encryption key for stored delegated grants. Required when any `GRANT_*` variable is set. |
 | `MCP_PUBLIC_URL` | `""` | Optional public URL of `leaflab-mcp`. When set, `leaflab-ui` mounts `libs/go/auth`'s OAuth2 authorization-server routes (`/authorize`, `/token`, `/register`, discovery) backed by `mcp_oauth_client` and `mcp_auth_code` (migration 029), issuing `sign_in` credentials in `leaflab_api_token`. |
 | `UI_PUBLIC_URL` | Origin of `OIDC_REDIRECT_URI` | Public issuer URL advertised by the mounted `libs/go/auth` OAuth2 authorization server. |
+| `LEAFLAB_SETUP_HELP_ENABLED` | `false` | Setup help chat switch. Off means no whagent-net call and no new turn. Must stay off in any real deployment until whagent-net enforces the transcript read restriction (147a868c) — see "Setup help" below. |
+| `LEAFLAB_SETUP_HELP_WHAGENT_ADDRESS` | `""` | whagent-net api's gRPC address. |
+| `LEAFLAB_SETUP_HELP_AGENT_ID` | `""` | whagent agent definition id (`leaflab-setup-help`). |
+| `LEAFLAB_SETUP_HELP_CLIENT_ID` | `""` | leaflab-ui's own Keycloak service-account client id (client-credentials grant to whagent-net). |
+| `LEAFLAB_SETUP_HELP_CLIENT_SECRET` | `""` | Secret for `LEAFLAB_SETUP_HELP_CLIENT_ID`. Never logged. |
+| `LEAFLAB_SETUP_HELP_TOKEN_URL` | `""` | Keycloak token endpoint for `LEAFLAB_SETUP_HELP_CLIENT_ID`'s client-credentials grant. |
+| `LEAFLAB_SETUP_HELP_DAILY_MESSAGE_LIMIT` | `200` | Daily setup help message cap across all users; unset or invalid falls back to the finite built-in default. |
+
+## Setup help
+
+Setup help delegates each turn to whagent-net's `SessionService` as
+leaflab-ui's own service account (client credentials), asserting the
+signed-in user as `on_behalf_of` from `OIDC_ISSUER` and their `sub`.
+Each user's whagent session id and next turn number live in
+`setup_help_conversation`; the daily message limit across all users is counted
+in `setup_help_daily_usage` (migration 041).
+
+`LEAFLAB_SETUP_HELP_ENABLED` defaults to `false`, and **must stay off in any
+real deployment until whagent-net enforces the transcript read restriction
+(147a868c)**: until then any authenticated caller can read any whagent
+session, so offering the chat would expose one user's setup conversation to
+others. Off means no whagent-net call is made and no turn is started.
 
 ## Dedicated grant client (`grantflow`)
 
