@@ -111,6 +111,10 @@ var apiRuleGroups = map[string]bool{
 }
 
 func TestAccessInventory_EveryMethodDeclared(t *testing.T) {
+	sharedRules := map[string]bool{
+		apiSharedOwnOnly: true,
+		apiSharedPublic:  true,
+	}
 	srv := newGRPCServer(&pb.UnimplementedLeafLabAPIServer{}, nil, nil, nil, "", nil)
 	defer srv.Stop()
 
@@ -148,6 +152,8 @@ func TestAccessInventory_EveryMethodDeclared(t *testing.T) {
 		}
 		if strings.TrimSpace(rule.Shared) == "" {
 			t.Errorf("access rule %s has no shared-content rule", name)
+		} else if !sharedRules[rule.Shared] {
+			t.Errorf("access rule %s has unknown shared-content rule %q", name, rule.Shared)
 		}
 	}
 

@@ -62,6 +62,7 @@ go_test(
     srcs = [
         "broker_integration_test.go",
         "approved_offer_integration_test.go",
+        "board_share_integration_test.go",
         "enrol_integration_test.go",
         "release_handover_integration_test.go",
         "replace_integration_test.go",
