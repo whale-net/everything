@@ -20,6 +20,8 @@ genrule(
 go_library(
     name = "api_lib",
     srcs = [
+        "access.go",
+        "access_share.go",
         "auth.go",
         "browser_flash.go",
         "discovery.go",
