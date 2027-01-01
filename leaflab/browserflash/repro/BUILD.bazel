@@ -2,7 +2,7 @@
 # Run one scenario with:
 #   bazel run //leaflab/browserflash/repro:repro -- stall-retry
 # Scenarios: stall-retry, reenrol-swap, normal, stall-then-flash, release-502,
-# part-502, enrol-502, connect-network, connect-not-found, reenrol-erase-fail, settings-error,
+# part-502, enrol-502, connect-network, connect-not-found, reenrol-erase-fail, settings-error, long-wifi-password,
 # incompatible-release, reenrol-twice, verify-readback, reenrol-erase-throw. Needs Chrome at
 # /usr/bin/google-chrome (or CHROME_BIN) and node 22 or newer.
 exports_files(
