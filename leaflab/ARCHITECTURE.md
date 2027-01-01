@@ -309,27 +309,38 @@ One access rule (`Repository.Access`, `leaflab/api/access.go`) answers per
 the access level, which field classes may be disclosed, the earliest readable
 date, any reading limit by location and time, and which grant allowed it (kind
 plus grant row id). Its grant kinds are an extensible set held in that rule
-alone: today only `owner` is honoured; `friend` is defined for `board_share`
-but is not honoured until the board-sharing milestone. Every caller
-(`visibility.go`, `server.go`, `query.go`, `export.go`, `membership.go`,
-`sensor_timeline.go`, `sensor_change_server.go`, `browser_flash.go` and the
-firmware reads) consumes that answer and adds no access filter of its own;
-`ListVisibleBoards`, `ListVisibleRegions`, `HiddenSensorIDs`, `visibleBoard`,
-`visibleSensor`, `visibleRegion`, `authorizeBoardWrite` and
-`authorizeRegionWrite` all derive from it.
+alone: `owner` comes from the open `board_owner_history` row and `friend` from
+an open `board_share` row whose ownership period is still open. A friend grant
+is view-only on the board and its sensors, discloses only the board name, owner
+display name, sensor names/types/units and readings, and uses the owner's
+history window (`full_history` respected, earlier-retired sensors hidden).
+Regions, configuration, wiring, sensor changes, firmware, enrolment state and
+owner contact are never disclosed to a friend. Every caller (`visibility.go`,
+`server.go`, `query.go`, `export.go`, `membership.go`, `sensor_timeline.go`,
+`sensor_change_server.go`, `browser_flash.go` and the firmware reads) consumes
+that answer and adds no access filter of its own; `ListVisibleBoards`,
+`ListVisibleRegions`, `HiddenSensorIDs`, `visibleBoard`, `visibleSensor`,
+`visibleRegion`, `authorizeBoardWrite` and `authorizeRegionWrite` all derive
+from it.
 
-Board reads are owner-only for now, for every caller, admins included:
-`ListBoards`, `ListBoardsWithState` and `GetBoardDetail` return only boards the
-caller's user may see. A board the caller does not see gets the same `NotFound`
-as an unknown id, and an account with no `leaflab_user` row sees no boards.
-`GetBoardDetail` also withholds readings, regions and sensors from before the
-owner's history window, and drops sensors retired before that window. The
-sensor-level reads (`GetSensorReadingHistory`, `GetDeviceConfig`,
-`GetSensorWiringHistory`, `ListSensorChanges`, `GetSensorChange`,
-`GetBoardSensorTimeline`) follow the same rule: a sensor, board or change the
-caller cannot see is `NotFound`, `GetDeviceConfig` answers `Found: false`, and
-history before the owner's window is clamped away (`visibility.go`'s
-`VisibleBoard`).
+Board reads are own-only by default for every caller, admins included: list
+RPCs cover owned boards unless `include_shared` is set or a shared board/sensor
+id is named, and set `shared_left_out` when shared content was left out.
+`ListBoards`, `ListBoardsWithState`, `GetBoardDetail`, `ListSensors`,
+`ListSensorTypes`, `QueryReadings`, `ExportReadings` and the history/timeline
+responses name each owner covered and the caller's access level. A board or
+sensor the caller cannot see gets the same `NotFound` as an unknown id, and an
+account with no `leaflab_user` row sees no boards. `GetBoardDetail` and the
+friend view withhold readings, regions and sensors from before the owner's
+history window, drop sensors retired before that window, and never expose a
+friend's location, wiring or configuration fields. `GetDeviceConfig`,
+`GetSensorWiringHistory`, `ListSensorChanges`, `GetSensorChange` and the
+firmware reads answer `NotFound` (or `Found: false` for config) for shared
+boards; `GetBoardSensorTimeline` serves the friend-limited sensor timeline with
+wiring and regions blanked. History before the owner's window is clamped away
+(`visibility.go`'s `VisibleBoard`). `ExportReadings` re-checks access before
+each chunk and fails with an error rather than truncated success when an
+ownership change or withdrawn share ends access mid-stream.
 
 The history window starts at the current owner's `valid_from`. Migration 040's
 `full_history` flag keeps everything for the one ownership already open at the

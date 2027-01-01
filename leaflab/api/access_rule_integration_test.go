@@ -178,10 +178,10 @@ func TestAccessRule_OwnerAnswerBoardSensorRegion(t *testing.T) {
 	assert.Equal(t, AccessNone, unknownSensor.Level)
 }
 
-// TestAccessRule_FriendGrantDefinedButNotHonoured checks that an open
-// board_share row is a friend grant kind that exists in the rule but grants
-// no access yet.
-func TestAccessRule_FriendGrantDefinedButNotHonoured(t *testing.T) {
+// TestAccessRule_FriendGrantHonoured checks that an open board_share row on the
+// still-open ownership period grants view-only board and sensor access with the
+// friend disclosure set, and no location access.
+func TestAccessRule_FriendGrantHonoured(t *testing.T) {
 	repo, pool := newTestRepository(t)
 	ctx := context.Background()
 	alice := seedLeafLabUser(t, pool, "access-friend-alice")
@@ -199,14 +199,25 @@ func TestAccessRule_FriendGrantDefinedButNotHonoured(t *testing.T) {
 
 	bobBoard, err := repo.Access(ctx, bob, Thing{Kind: ThingBoard, ID: board})
 	require.NoError(t, err)
-	assert.False(t, bobBoard.MaySee, "an open friend share is not honoured yet")
+	assert.True(t, bobBoard.MaySee)
 	assert.False(t, bobBoard.MayChange)
-	assert.Equal(t, AccessNone, bobBoard.Level)
-	assert.Nil(t, bobBoard.Grant)
+	assert.Equal(t, AccessView, bobBoard.Level)
+	require.NotNil(t, bobBoard.Grant)
+	assert.Equal(t, GrantRef{Kind: GrantFriend, ID: shareID}, *bobBoard.Grant)
+	for class := range friendFieldClasses() {
+		assert.True(t, bobBoard.Discloses(class), class)
+	}
+	for class := range allFieldClasses() {
+		if !friendFieldClasses()[class] {
+			assert.False(t, bobBoard.Discloses(class), class)
+		}
+	}
 
 	bobSensor, err := repo.Access(ctx, bob, Thing{Kind: ThingSensor, ID: sensorID})
 	require.NoError(t, err)
-	assert.False(t, bobSensor.MaySee)
+	assert.True(t, bobSensor.MaySee)
+	assert.False(t, bobSensor.MayChange)
+	assert.Equal(t, AccessView, bobSensor.Level)
 
 	bobRegion, err := repo.Access(ctx, bob, Thing{Kind: ThingRegion, ID: regionID})
 	require.NoError(t, err)
@@ -214,7 +225,9 @@ func TestAccessRule_FriendGrantDefinedButNotHonoured(t *testing.T) {
 
 	boards, err := repo.ListVisibleBoards(ctx, bob)
 	require.NoError(t, err)
-	assert.Empty(t, boards)
+	require.Contains(t, boards, board)
+	assert.True(t, boards[board].Shared)
+	assert.Equal(t, AccessView, boards[board].AccessLevel)
 	regions, err := repo.ListVisibleRegions(ctx, bob)
 	require.NoError(t, err)
 	assert.Empty(t, regions)

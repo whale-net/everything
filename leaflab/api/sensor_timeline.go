@@ -200,15 +200,19 @@ func (s *LeafLabAPIServer) GetBoardSensorTimeline(ctx context.Context, req *pb.G
 	}
 
 	resp := &pb.GetBoardSensorTimelineResponse{
-		DeviceId:  identity.DeviceID,
-		BoardName: boardNameOrEmpty(identity.BoardName),
+		DeviceId:         identity.DeviceID,
+		BoardName:        boardNameOrEmpty(identity.BoardName),
+		OwnerDisplayName: v.OwnerDisplayName,
+		AccessLevel:      boardAccessLevelString(v),
 	}
 	for _, sensor := range sensors {
 		if hidden[sensor.SensorID] {
 			continue
 		}
 		regionName := sensor.RegionName
-		if sensor.RegionID != nil {
+		if v.Shared {
+			regionName = ""
+		} else if sensor.RegionID != nil {
 			if _, ok := ownedRegions[*sensor.RegionID]; !ok {
 				regionName = ""
 			}
@@ -234,14 +238,21 @@ func (s *LeafLabAPIServer) GetBoardSensorTimeline(ctx context.Context, req *pb.G
 		}
 		h := history[sensor.SensorID]
 		h.RegisteredAt = v.Clamp(h.RegisteredAt)
-		for i := range h.Regions {
-			if _, ok := ownedRegions[h.Regions[i].Value.RegionID]; !ok {
-				h.Regions[i].Value.Name = ""
-			}
-		}
 		current := TimelinePeriod{
 			Name:   sensor.SensorName,
 			Wiring: TimelineWiring{I2CAddress: sensor.I2CAddress, MuxPath: sensor.MuxPath},
+		}
+		if v.Shared {
+			// A friend sees sensor presence and names, never wiring or locations.
+			h.Wiring = nil
+			h.Regions = nil
+			current.Wiring = TimelineWiring{}
+		} else {
+			for i := range h.Regions {
+				if _, ok := ownedRegions[h.Regions[i].Value.RegionID]; !ok {
+					h.Regions[i].Value.Name = ""
+				}
+			}
 		}
 		for _, p := range DeriveSensorTimeline(h, current, end) {
 			out := &pb.SensorTimelinePeriod{

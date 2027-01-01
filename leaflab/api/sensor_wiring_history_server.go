@@ -17,6 +17,9 @@ func (s *LeafLabAPIServer) GetSensorWiringHistory(ctx context.Context, req *pb.G
 	if err != nil {
 		return nil, err
 	}
+	if v.Shared {
+		return nil, status.Errorf(codes.NotFound, "sensor %d not found", req.SensorId)
+	}
 	periods, err := s.repo.ListSensorWiringHistory(ctx, req.SensorId)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "list wiring history: %v", err)
