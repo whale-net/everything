@@ -142,6 +142,7 @@ go_test(
     name = "modelassets_test",
     size = "small",
     srcs = [
+        "engine_test.go",
         "licences_test.go",
         "modelassets_test.go",
     ],

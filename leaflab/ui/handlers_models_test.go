@@ -309,3 +309,18 @@ func TestModelsRoute_SecurityHeadersAndNoExternalOrInlineAssets(t *testing.T) {
 		modelsPageTestAssertNoExternalOrInline(t, tc.path, rec.Body.String())
 	}
 }
+
+func TestModelDetail_DoesNotRequestEngine(t *testing.T) {
+	mux := newModelsPageTestMux(t)
+	cookie := modelsPageTestCookie(t, "alice")
+
+	rec := modelsPageTestGet(mux, "/models/mux_box", cookie)
+	require.Equal(t, http.StatusOK, rec.Code)
+	body := rec.Body.String()
+	for _, name := range []string{"openscad.js", "openscad.wasm", "openscad_worker.js"} {
+		assert.NotContains(t, body, name, "detail page references engine file %q", name)
+	}
+	for _, marker := range []string{"WebAssembly", "openscad-engine"} {
+		assert.NotContains(t, body, marker, "detail page wires up the engine (%q)", marker)
+	}
+}
