@@ -553,3 +553,26 @@ func TestSuccessOnlyAfterEveryWrittenPartVerifies(t *testing.T) {
 		}
 	})
 }
+
+func TestIdentityImageDiscardedOnlyAfterVerifiedEnrolment(t *testing.T) {
+	cases := []struct {
+		name     string
+		mode     Mode
+		verified bool
+		want     bool
+	}{
+		{"verified new board drops the image", ModeNewBoard, true, true},
+		{"verified re-enrol drops the image", ModeReenrol, true, true},
+		{"failed new board keeps the image for retry", ModeNewBoard, false, false},
+		{"failed re-enrol keeps the image for retry", ModeReenrol, false, false},
+		{"verified routine keeps the image", ModeRoutine, true, false},
+		{"failed routine keeps the image", ModeRoutine, false, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := DiscardsIdentityAfterWrite(tc.mode, tc.verified); got != tc.want {
+				t.Fatalf("DiscardsIdentityAfterWrite(%s, %v) = %v, want %v", tc.mode, tc.verified, got, tc.want)
+			}
+		})
+	}
+}

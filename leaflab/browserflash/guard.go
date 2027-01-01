@@ -250,6 +250,12 @@ func CheckWriteGuardWithProgress(ctx context.Context, flasher SerialFlasher, che
 	return guard, nil
 }
 
+// DiscardsIdentityAfterWrite reports whether a write ends the cached identity image.
+// Only a verified new-board or re-enrol ends it; a failed write keeps it for retry.
+func DiscardsIdentityAfterWrite(mode Mode, verified bool) bool {
+	return verified && (mode == ModeNewBoard || mode == ModeReenrol)
+}
+
 // RoutineConfirmation builds the danger-zone confirmation for a routine
 // re-flash, naming the board and what is kept and replaced.
 func RoutineConfirmation(guard WriteGuard) Confirmation {
