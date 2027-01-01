@@ -57,6 +57,12 @@ build_test(
     ],
 )
 
+filegroup(
+    name = "models_catalog_test_sources",
+    srcs = glob(["*.scad"]) + glob(["*.stl"], allow_empty = True) + ["BUILD.bazel"],
+    visibility = ["//leaflab/models:__pkg__"],
+)
+
 exports_files(
     ["BUILD.bazel"],
     visibility = ["//leaflab/models:__pkg__"],
