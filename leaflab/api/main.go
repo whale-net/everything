@@ -138,7 +138,7 @@ func run() error {
 		return fmt.Errorf("whagent auth: %w", err)
 	}
 	if whagentClaims == nil {
-		logger.Warn("LEAFLAB_API_WHAGENT_* unset: whagent-net claims are refused")
+		logger.Warn("LEAFLAB_API_WHAGENT_* or GRPC_OIDC_ISSUER unset: whagent-net claims are refused")
 	}
 
 	grpcServer := newGRPCServerWithClaims(apiServer, unaryAuth, streamAuth, apiTokens, whagentClaims, grantClientID, writeClientIDs)

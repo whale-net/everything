@@ -258,6 +258,11 @@ func sensorChangeProto(rec sensorchange.Record, now time.Time) *pb.SensorChange 
 
 // ListChipTypes returns the chips that can be added to a board.
 func (s *LeafLabAPIServer) ListChipTypes(ctx context.Context, _ *pb.ListChipTypesRequest) (*pb.ListChipTypesResponse, error) {
+	if _, isClaim := claimCallerFromContext(ctx); isClaim {
+		if _, err := s.callerUserIDForRead(ctx); err != nil {
+			return nil, err
+		}
+	}
 	chips, err := s.repo.ListChipTypes(ctx)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "list chip types: %v", err)

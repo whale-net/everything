@@ -15,6 +15,8 @@ import (
 	"os"
 	"strings"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -28,6 +30,9 @@ const (
 	envWhagentJWKSURL  = "LEAFLAB_API_WHAGENT_JWKS_URL"
 	envWhagentIssuer   = "LEAFLAB_API_WHAGENT_ISSUER"
 	envWhagentAudience = "LEAFLAB_API_WHAGENT_CLAIM_AUDIENCE"
+	envUserIssuer      = "GRPC_OIDC_ISSUER"
+
+	claimMethodPrefix = "/leaflab.api.v1.LeafLabAPI/"
 )
 
 // whagentAuthConfig holds the whagent-net claim settings. Any empty field
@@ -36,28 +41,32 @@ type whagentAuthConfig struct {
 	JWKSURL  string
 	Issuer   string
 	Audience string
+	// UserIssuer is LeafLab's own OIDC issuer; a claim's sub_iss must equal it.
+	UserIssuer string
 }
 
 func (c whagentAuthConfig) complete() bool {
-	return c.JWKSURL != "" && c.Issuer != "" && c.Audience != ""
+	return c.JWKSURL != "" && c.Issuer != "" && c.Audience != "" && c.UserIssuer != ""
 }
 
 // whagentAuthConfigFromEnv reads the LEAFLAB_API_WHAGENT_* environment
-// variables.
+// variables and LeafLab's configured OIDC issuer.
 func whagentAuthConfigFromEnv() whagentAuthConfig {
 	return whagentAuthConfig{
-		JWKSURL:  strings.TrimSpace(os.Getenv(envWhagentJWKSURL)),
-		Issuer:   strings.TrimSpace(os.Getenv(envWhagentIssuer)),
-		Audience: strings.TrimSpace(os.Getenv(envWhagentAudience)),
+		JWKSURL:    strings.TrimSpace(os.Getenv(envWhagentJWKSURL)),
+		Issuer:     strings.TrimSpace(os.Getenv(envWhagentIssuer)),
+		Audience:   strings.TrimSpace(os.Getenv(envWhagentAudience)),
+		UserIssuer: strings.TrimSpace(os.Getenv(envUserIssuer)),
 	}
 }
 
 // whagentAuth verifies whagent-net claims and enforces the closed
 // claim-caller read allowlist. A nil *whagentAuth refuses every claim.
 type whagentAuth struct {
-	verifier *whagent.Verifier
-	issuer   string
-	audience string
+	verifier   *whagent.Verifier
+	issuer     string
+	audience   string
+	userIssuer string
 }
 
 // newWhagentAuth builds the claim path from cfg. It returns (nil, nil) when
@@ -74,7 +83,12 @@ func newWhagentAuth(ctx context.Context, cfg whagentAuthConfig, logger *slog.Log
 	if logger != nil {
 		logger.Info("whagent-net claim authentication enabled", "issuer", cfg.Issuer, "audience", cfg.Audience)
 	}
-	return &whagentAuth{verifier: verifier, issuer: cfg.Issuer, audience: cfg.Audience}, nil
+	return &whagentAuth{
+		verifier:   verifier,
+		issuer:     cfg.Issuer,
+		audience:   cfg.Audience,
+		userIssuer: cfg.UserIssuer,
+	}, nil
 }
 
 // isWhagentClaim reports whether raw is shaped like a whagent-net claim JWT
@@ -117,20 +131,55 @@ func withClaimCaller(ctx context.Context, claim *whagent.Claim) context.Context 
 
 // claimReadMethods is the explicit closed allowlist of RPCs a claim caller
 // may call. Every method absent from it is refused, including every write.
-// TODO(Implementation): populate with the read RPCs claim callers may call.
-var claimReadMethods = map[string]bool{}
+var claimReadMethods = map[string]bool{
+	claimMethodPrefix + "ListBoards":              true,
+	claimMethodPrefix + "ListBoardsWithState":     true,
+	claimMethodPrefix + "GetBoardDetail":          true,
+	claimMethodPrefix + "GetSensorReadingHistory": true,
+	claimMethodPrefix + "GetBoardFirmwareStatus":  true,
+	claimMethodPrefix + "GetRegionTree":           true,
+	claimMethodPrefix + "QueryReadings":           true,
+	claimMethodPrefix + "GetUserSettings":         true,
+	claimMethodPrefix + "ListSensorTypes":         true,
+	claimMethodPrefix + "ListSensors":             true,
+	claimMethodPrefix + "GetSensorChange":         true,
+	claimMethodPrefix + "ListSensorChanges":       true,
+	claimMethodPrefix + "ListChipTypes":           true,
+	claimMethodPrefix + "GetSensorWiringHistory":  true,
+	claimMethodPrefix + "GetBoardSensorTimeline":  true,
+}
 
-// claimMethodRefusal reports whether fullMethod is refused to claim callers
-// and the message to return. Credential-denied actions are refused
-// independently of the allowlist so a later change cannot open them.
-func claimMethodRefusal(fullMethod string) (string, bool) {
+// claimDeniedMethods are actions refused to claim callers independently of
+// the read/write rule: codes, firmware, ownership and credential actions.
+var claimDeniedMethods = map[string]string{
+	claimMethodPrefix + "CreateEnrolmentCode":     "create an enrolment code",
+	claimMethodPrefix + "CreateRepairCode":        "create a re-pair code",
+	claimMethodPrefix + "GetEnrolmentCodeStatus":  "check an enrolment code",
+	claimMethodPrefix + "RequestDevUpload":        "upload firmware",
+	claimMethodPrefix + "QueueDevOffer":           "queue a firmware update",
+	claimMethodPrefix + "GetBoardFirmwareHistory": "read firmware history",
+	claimMethodPrefix + "GetBrowserFlashRelease":  "read firmware",
+	claimMethodPrefix + "GetBrowserFlashPart":     "read firmware",
+	claimMethodPrefix + "CheckBrowserFlashBoard":  "check firmware state",
+	claimMethodPrefix + "GetBrowserFlashCheckIn":  "read firmware check-in",
+}
+
+// claimMethodRefusal reports whether fullMethod is refused to claim callers,
+// the message to return, and the operator signal cause.
+func claimMethodRefusal(fullMethod string) (message, cause string, refused bool) {
 	if action, denied := apitoken.CredentialDenied[fullMethod]; denied {
-		return "an agent cannot " + action + "; use LeafLab's pages instead", true
+		return "an agent cannot " + action + "; use LeafLab's pages instead", "claim_denied_action", true
+	}
+	if action, denied := claimDeniedMethods[fullMethod]; denied {
+		return "an agent cannot " + action + "; use LeafLab's pages instead", "claim_denied_action", true
+	}
+	if isWriteMethod(fullMethod) {
+		return "the setup agent is read-only; use LeafLab's pages instead", "claim_write_refused", true
 	}
 	if !claimReadMethods[fullMethod] {
-		return "the setup agent is read-only; use LeafLab's pages instead", true
+		return "the setup agent is read-only; use LeafLab's pages instead", "claim_read_not_allowed", true
 	}
-	return "", false
+	return "", "", false
 }
 
 // verifyClaimContext verifies raw as a whagent-net claim for fullMethod,
@@ -139,23 +188,25 @@ func claimMethodRefusal(fullMethod string) (string, bool) {
 // operator-visible signal naming its cause, with no token or arguments.
 func (a *whagentAuth) verifyClaimContext(ctx context.Context, raw, fullMethod string) (context.Context, error) {
 	if a == nil || a.verifier == nil {
-		logClaimSignal(ctx, "whagent_auth_not_configured", nil)
+		logClaimSignal(ctx, "whagent_auth_not_configured")
 		return nil, status.Error(codes.Unauthenticated, "this whagent claim is not accepted here")
 	}
-	if msg, refused := claimMethodRefusal(fullMethod); refused {
-		logClaimSignal(ctx, "claim_method_refused", nil)
+	if msg, cause, refused := claimMethodRefusal(fullMethod); refused {
+		logClaimSignal(ctx, cause)
 		return nil, status.Error(codes.PermissionDenied, msg)
 	}
 	claim, err := a.verifier.Verify(ctx, raw, a.audience)
 	if err != nil {
-		logClaimSignal(ctx, claimFailureCause(err), err)
+		logClaimSignal(ctx, claimFailureCause(err))
+		return nil, status.Error(codes.Unauthenticated, "invalid whagent claim")
+	}
+	if claim.SubjectIssuer != a.userIssuer {
+		logClaimSignal(ctx, "claim_subject_issuer_mismatch")
 		return nil, status.Error(codes.Unauthenticated, "invalid whagent claim")
 	}
 	ctx = withClaimCaller(ctx, claim)
-	// The on-behalf-of subject is resolved as that user by the handlers;
-	// TODO(Implementation): require claim.SubjectIssuer to equal LeafLab's
-	// configured OIDC issuer before resolving a leaflab_user row.
-	ctx = grpcauth.ContextWithClaims(ctx, &grpcauth.Claims{Issuer: claim.Issuer, Subject: claim.Subject})
+	// The on-behalf-of subject is resolved as that user; the claim's act is never consulted.
+	ctx = grpcauth.ContextWithClaims(ctx, &grpcauth.Claims{Issuer: a.userIssuer, Subject: claim.Subject})
 	return ctx, nil
 }
 
@@ -164,7 +215,7 @@ func (a *whagentAuth) verifyClaimContext(ctx context.Context, raw, fullMethod st
 func claimFailureCause(err error) string {
 	switch {
 	case errors.Is(err, whagent.ErrInvalidSignature):
-		return "claim_invalid_signature_or_jwks_unavailable"
+		return "claim_invalid_signature_or_jwks_unreachable"
 	case errors.Is(err, whagent.ErrInvalidAudience):
 		return "claim_wrong_audience"
 	case errors.Is(err, whagent.ErrExpired):
@@ -180,11 +231,10 @@ func claimFailureCause(err error) string {
 
 // logClaimSignal emits the operator-visible refusal/failure signal for a
 // claim caller, naming only the cause.
-func logClaimSignal(ctx context.Context, cause string, err error) {
-	logger := logging.Get("whagent_auth")
-	if err != nil {
-		logger.WarnContext(ctx, "whagent claim refused", "cause", cause, "error", err)
-		return
-	}
-	logger.WarnContext(ctx, "whagent claim refused", "cause", cause)
+func logClaimSignal(ctx context.Context, cause string) {
+	ctx, span := logging.Tracer("leaflab-api/whagent_auth").Start(ctx, "whagent.claim.refused")
+	defer span.End()
+	span.SetAttributes(attribute.String("whagent.claim.refusal_cause", cause))
+	span.AddEvent("whagent claim refused", trace.WithAttributes(attribute.String("cause", cause)))
+	logging.Get("whagent_auth").WarnContext(ctx, "whagent claim refused", "cause", cause)
 }

@@ -314,7 +314,7 @@ func selectiveStreamInterceptorWithClaims(auth grpc.StreamServerInterceptor, tok
 				return status.Error(codes.PermissionDenied, "API tokens are not accepted on streaming RPCs")
 			}
 			if claims.isWhagentClaim(raw) {
-				logClaimSignal(ss.Context(), "claim_stream_refused", nil)
+				logClaimSignal(ss.Context(), "claim_stream_refused")
 				return status.Error(codes.PermissionDenied, "whagent claims are not accepted on streaming RPCs")
 			}
 		}
@@ -335,8 +335,13 @@ func requireClaimsAndAccess(handler grpc.UnaryHandler, fullMethod string, allowe
 		if !ok {
 			return nil, status.Error(codes.Unauthenticated, "authentication required")
 		}
-		if isWriteMethod(fullMethod) && !allowWriteClient(claims, allowed) {
-			return nil, status.Error(codes.PermissionDenied, "client is not authorized for write operations")
+		if isWriteMethod(fullMethod) {
+			if _, isClaim := claimCallerFromContext(ctx); isClaim {
+				return nil, status.Error(codes.PermissionDenied, "the setup agent is read-only; use LeafLab's pages instead")
+			}
+			if !allowWriteClient(claims, allowed) {
+				return nil, status.Error(codes.PermissionDenied, "client is not authorized for write operations")
+			}
 		}
 		return handler(ctx, req)
 	}
@@ -349,8 +354,13 @@ func requireClaimsAndAccessStream(handler grpc.StreamHandler, fullMethod string,
 		if !ok {
 			return status.Error(codes.Unauthenticated, "authentication required")
 		}
-		if isWriteMethod(fullMethod) && !allowWriteClient(claims, allowed) {
-			return status.Error(codes.PermissionDenied, "client is not authorized for write operations")
+		if isWriteMethod(fullMethod) {
+			if _, isClaim := claimCallerFromContext(ss.Context()); isClaim {
+				return status.Error(codes.PermissionDenied, "the setup agent is read-only; use LeafLab's pages instead")
+			}
+			if !allowWriteClient(claims, allowed) {
+				return status.Error(codes.PermissionDenied, "client is not authorized for write operations")
+			}
 		}
 		return handler(srv, ss)
 	}
