@@ -18,6 +18,9 @@
 //   connect-network    connect throws NetworkError "Failed to open serial port."; the
 //                      port remedies and a failed outcome show with Try again enabled.
 //   connect-not-found  connect throws NotFoundError; same checks as connect-network.
+//   reenrol-erase-fail an owned board shows its old sticker password; a re-enrol erases
+//                      the board and its write then fails. The old password must leave
+//                      the page, and after a reconnect the withheld reason must show.
 
 import http from "node:http";
 import { spawn } from "node:child_process";
@@ -34,7 +37,7 @@ const WASM_EXEC_PATH = process.env.WASM_EXEC_JS;
 const ADAPTER_PATH = process.env.ADAPTER_JS;
 const CHROME = process.env.CHROME_BIN || "/usr/bin/google-chrome";
 const LATE_MS = Number(process.env.REPRO_LATE_MS || 45000);
-const SCENARIOS = ["stall-retry", "reenrol-swap", "normal", "stall-then-flash", "release-502", "part-502", "enrol-502", "connect-network", "connect-not-found"];
+const SCENARIOS = ["stall-retry", "reenrol-swap", "normal", "stall-then-flash", "release-502", "part-502", "enrol-502", "connect-network", "connect-not-found", "reenrol-erase-fail"];
 
 if (!SCENARIOS.includes(scenario) || !WASM_PATH || !WASM_EXEC_PATH || !ADAPTER_PATH) {
   console.error(`usage: BROWSERFLASH_WASM, WASM_EXEC_JS and ADAPTER_JS must be set; scenario is one of ${SCENARIOS.join(", ")}`);
@@ -355,6 +358,52 @@ async function runReenrolSwap() {
   check("no adapter call after the late response", afterLate.length === 0, `calls=${afterLate.length} ops=${JSON.stringify(ops(afterLate))}`);
 }
 
+// runReenrolEraseFail: board A is flashed new, its password is confirmed and cleared,
+// then an owned connect shows it again. A re-enrol erases the board and its write fails.
+// The old password must be gone from the page, and a reconnect of the now identity-less
+// board must show the withheld reason.
+async function runReenrolEraseFail() {
+  const panelPassword = `(document.getElementById('browser-flash-sticker-password-value')||{}).textContent||''`;
+  const pageHasPassword = (pw) => `document.body.innerText.includes(${id(pw)})`;
+  cfg.delayMs = 0;
+  await plug("A", "unknown");
+  await connectBoard();
+  await enterFormAndWrite("new-board");
+  await waitFor(`${badge} === 'Written and verified'`, 90000, "the Written and verified badge");
+  await waitFor(shown("browser-flash-sticker-password"), 10000, "the new sticker password panel");
+  await tick("browser-flash-sticker-recorded");
+  await waitFor(enabled("browser-flash-sticker-done"), 5000, "the Done button");
+  await click("browser-flash-sticker-done");
+  await waitFor(`!(${shown("browser-flash-sticker-password")})`, 5000, "the sticker panel to clear");
+
+  cfg.boardCheck = BOARD_CHECKS.caller;
+  await waitFor(enabled("browser-flash-connect"), 10000, "the Connect button");
+  await click("browser-flash-connect");
+  await waitFor(shown("browser-flash-sticker-password"), 60000, "the owned board's stored password");
+  const oldPassword = await cdp.eval(panelPassword);
+  await waitFor(shown("browser-flash-mode-panel"), 60000, "the mode panel for the owned board");
+  check("an owned board connect shows its stored password", oldPassword.length > 0, `length=${oldPassword.length}`);
+
+  await cdp.eval("window.__fake.failWrites = true");
+  await enterFormAndWrite("reenrol");
+  await waitFor(`${shown("browser-flash-outcome")} || ${shown("browser-flash-write-failure")}`, 90000, "the failed outcome");
+  await sleep(1000);
+  let log = await fullLog();
+  check("the re-enrol erased board A", log.some((e) => e.op === "eraseFlash" && e.board === "A"));
+  check("the old password is off the page after the erase and failed write",
+    !(await cdp.eval(shown("browser-flash-sticker-password"))) && !(await cdp.eval(pageHasPassword(oldPassword))));
+
+  await cdp.eval("window.__fake.failWrites = false");
+  await waitFor(enabled("browser-flash-connect"), 10000, "the Connect button after the failure");
+  await cdp.eval("window.__fake.log.push({op:'HARNESS reconnect'})");
+  await click("browser-flash-connect");
+  await waitFor(shown("browser-flash-sticker-withheld"), 60000, "the withheld sticker notice after reconnect");
+  const withheld = await cdp.eval(`(document.getElementById('browser-flash-sticker-withheld-message')||{}).textContent||''`);
+  check("after reconnect the withheld reason is visible", withheld.trim().length > 0, `message=${JSON.stringify(withheld)}`);
+  check("after reconnect the old password stays off the page",
+    !(await cdp.eval(shown("browser-flash-sticker-password"))) && !(await cdp.eval(pageHasPassword(oldPassword))));
+}
+
 async function verifyReleaseOnA() {
   for (const part of RELEASE_PARTS) {
     const want = fnvHex(part.data);
@@ -514,6 +563,7 @@ async function main() {
       "enrol-502": () => run502("enrol"),
       "connect-network": () => runConnectError("NetworkError", "Failed to open serial port."),
       "connect-not-found": () => runConnectError("NotFoundError", "No port was selected."),
+      "reenrol-erase-fail": runReenrolEraseFail,
     };
     await runners[scenario]();
     const failed = results.filter((r) => !r.ok);

@@ -49,3 +49,22 @@ func TestBrowserFlashStickerUsesSharedLeaveGuardAndNoServerRoute(t *testing.T) {
 		t.Error("sticker file must be built in the browser, not requested from LeafLab")
 	}
 }
+
+// The served script must drop the old sticker password when the erase begins and
+// when a write result reports an erase, before any password in that result is shown.
+func TestBrowserFlashScriptForgetsStickerPasswordOnErase(t *testing.T) {
+	js := string(browserFlashAdapterJS)
+	for _, want := range []string{
+		`update.step === "erase"`,
+		`state.sticker_password_erased`,
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("browser_flash.js missing erase handling %q", want)
+		}
+	}
+	erased := strings.Index(js, "state.sticker_password_erased")
+	shown := strings.Index(js, "state.sticker_password_available && state.sticker_password")
+	if erased < 0 || shown < 0 || erased > shown {
+		t.Errorf("erase flag must clear the old password before a result's password is shown (erased=%d shown=%d)", erased, shown)
+	}
+}
