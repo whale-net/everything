@@ -284,6 +284,58 @@ func TestText(t *testing.T) {
 	}
 }
 
+func TestTextBlockPauses(t *testing.T) {
+	cases := []struct {
+		name    string
+		content string
+		blocks  []string
+	}{
+		{
+			name:    "heading and paragraph",
+			content: "# Heading\n\nBody text",
+			blocks:  []string{"Heading", "Body text"},
+		},
+		{
+			name:    "list items",
+			content: "- first item\n- second item",
+			blocks:  []string{"first item", "second item"},
+		},
+		{
+			name:    "paragraphs",
+			content: "First paragraph\n\nSecond paragraph",
+			blocks:  []string{"First paragraph", "Second paragraph"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			raw, err := json.Marshal(map[string]string{"role": "assistant", "content": tc.content})
+			if err != nil {
+				t.Fatalf("marshal payload: %v", err)
+			}
+			got, isReply, err := Text("assistant_message", raw)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if !isReply {
+				t.Fatal("expected a reply")
+			}
+			lines := strings.Split(got, "\n")
+			var nonEmpty []string
+			for _, line := range lines {
+				if strings.TrimSpace(line) != "" {
+					nonEmpty = append(nonEmpty, line)
+				}
+			}
+			if strings.Join(nonEmpty, "|") != strings.Join(tc.blocks, "|") {
+				t.Fatalf("blocks = %q, want %q", nonEmpty, tc.blocks)
+			}
+			if strings.Contains(got, tc.blocks[0]+tc.blocks[1]) {
+				t.Fatalf("blocks ran together: %q", got)
+			}
+		})
+	}
+}
+
 func TestTextFormattingRules(t *testing.T) {
 	got, isReply, err := Text("assistant_message", json.RawMessage(`{"role":"assistant","content":"**bold** _it_\n\n# h"}`))
 	if err != nil {
