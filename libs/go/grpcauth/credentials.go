@@ -90,7 +90,9 @@ func (s *serviceAccountCreds) RequireTransportSecurity() bool {
 	return s.requireTransportSecurity
 }
 
-// userTokenCreds implements PerRPCCredentials by reading the token from the call context
+// userTokenCreds implements PerRPCCredentials by reading the token from the call context.
+// A token present in the context is forwarded in every auth mode, so a server
+// that verifies credentials (service tokens, whagent-net claims) still receives it.
 type userTokenCreds struct {
 	mode     AuthMode
 	optional bool

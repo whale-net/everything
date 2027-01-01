@@ -7,7 +7,7 @@
 | `LEAFLAB_MCP_ADDR` | No | `:8082` | TCP listen address for the stateless streamable-HTTP MCP server. |
 | `PG_DATABASE_URL` | Yes | — | Postgres connection URL backing the `leaflab_api_token` credential store (migration 021/028). |
 | `LEAFLAB_API_URL` | No | `leaflab-api:50051` | gRPC endpoint for `leaflab-api`. |
-| `GRPC_AUTH_MODE` | No | `none` | gRPC auth forwarding mode passed to `grpcauth.NewUserTokenDialOption` (`none` or `oidc`). |
+| `GRPC_AUTH_MODE` | No | `none` (local Tilt: `oidc`) | gRPC auth forwarding mode passed to `grpcauth.NewUserTokenDialOption` (`none` or `oidc`). A per-request user token (verified sign-in credential or whagent-net claim) is forwarded to `leaflab-api` in either mode. |
 | `MCP_PUBLIC_URL` | No (set in deployed envs) | — | Public HTTPS host/URL of `leaflab-mcp` (e.g. `https://mcp.leaflab.whalenet.app`). Advertised as `resource` in `/.well-known/oauth-protected-resource` and in `WWW-Authenticate` `401` challenges when paired with `MCP_AUTH_SERVER_URL`. Unset omits the discovery endpoint. |
 | `MCP_AUTH_SERVER_URL` | No (set in deployed envs) | — | Public URL of `leaflab-ui` serving `libs/go/auth`'s OAuth2 authorization server (`/authorize`, `/token`, `/register`, `/.well-known/oauth-authorization-server`). Advertised in `authorization_servers` at `/.well-known/oauth-protected-resource`. |
 | `OIDC_ISSUER` | No (set when `grantflow` enabled) | — | OIDC provider realm URL used by `grantflow.Exchanger` to exchange verified `sign_in` credentials for grant-client JWTs sent to `leaflab-api`. |
