@@ -35,7 +35,15 @@ A bearer issued by whagent-net (a short-lived Claim JWT) is verified against `LE
 
 ## Setup Change Tools (claim callers, gated)
 
-When `LEAFLAB_MCP_SETUP_AGENT_CHANGES_ENABLED` is on, a whagent-net claim caller is offered three additional tools: `get_board_configuration`, `propose_board_change` (returns the LeafLab approval page link and applies nothing) and `get_board_change_status` (awaiting approval, applied, waiting on board, or refused with LeafLab's reason). Direct write tools remain unavailable to claim callers. Off by default; see [`ENV.md`](ENV.md).
+When `LEAFLAB_MCP_SETUP_AGENT_CHANGES_ENABLED` is on, a whagent-net claim caller is offered three additional tools:
+
+| Tool | Returns |
+| --- | --- |
+| `get_board_configuration` | A board's name and location, each sensor's name, chip type, I2C address, multiplexer position and location, the changes the agent can propose in plain language, and the settings that can only be changed on the board itself. A board the caller cannot see is reported as not found. |
+| `propose_board_change` | Stores one proposed change (`rename_board`, `rename_sensor`, `set_board_location`, `place_sensor`, `add_sensor_chip`, `rewire_chip` or `retire_sensor`) and returns the proposal id and the LeafLab approval page link. It applies nothing: the owner approves or declines that specific change on the LeafLab page, once. LeafLab refuses the proposal when the owner's setup-agent change setting is off, and the refusal says where to allow it. |
+| `get_board_change_status` | Awaiting approval, applied, waiting on board, or refused with LeafLab's reason. A pending change is never reported as applied. |
+
+Direct write tools remain unavailable to claim callers, and no setup-change tool accepts or returns secrets, codes, firmware, ownership or credential actions. Off by default; see [`ENV.md`](ENV.md).
 
 ## Read-Only Tools
 
