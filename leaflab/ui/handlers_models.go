@@ -119,10 +119,25 @@ func modelPageParameters(params []models.Parameter) []pages.ModelParameterView {
 			Min:     p.Min,
 			Max:     p.Max,
 			Step:    p.Step,
-			Mates:   p.Mates,
+			Mates:   modelPageMateNames(p.Mates),
 		})
 	}
 	return out
+}
+
+func modelPageMateNames(ids []string) []string {
+	if len(ids) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(ids))
+	for _, id := range ids {
+		name := id
+		if mate, ok := models.ByID(id); ok && mate.Name != "" {
+			name = mate.Name
+		}
+		names = append(names, name)
+	}
+	return names
 }
 
 func modelPageEnclosures() []pages.ModelPageEnclosure {

@@ -154,6 +154,8 @@ templ ModelDetailPage(data ModelDetailPageData) {
 				<div class="card-actions">
 					<a id="model-download" class="btn btn-primary" href={ templ.URL(data.Model.STLURL) } download={ data.Model.STLFileName }>Download STL</a>
 				</div>
+				<p id="model-download-reason" class="text-sm text-base-content/70" hidden></p>
+				<p id="model-download-mates" class="text-sm text-base-content/70" hidden></p>
 			</div>
 		</section>
 		@modelParameters(data)
@@ -225,10 +227,10 @@ templ modelParameters(data ModelDetailPageData) {
 			if len(data.Parameters) > 0 {
 				<div class="grid gap-4">
 					for _, p := range data.Parameters {
-						<div class="space-y-1" data-parameter={ p.Name }>
+						<div class="space-y-1" data-parameter={ p.Name } data-mates={ fmtMates(p.Mates) }>
 							<label class="font-medium" for={ "param-" + p.Name }>{ p.Label }</label>
 							<div class="flex flex-wrap items-center gap-2">
-								<input id={ "param-" + p.Name } name={ p.Name } type="number" class="input input-bordered w-32" value={ fmtFloat(p.Default) } min={ fmtFloat(p.Min) } max={ fmtFloat(p.Max) } step={ fmtFloat(p.Step) } autocomplete="off" disabled/>
+								<input id={ "param-" + p.Name } name={ p.Name } type="number" class="input input-bordered w-32" value={ fmtFloat(p.Default) } data-default={ fmtFloat(p.Default) } min={ fmtFloat(p.Min) } max={ fmtFloat(p.Max) } step={ fmtFloat(p.Step) } autocomplete="off" disabled/>
 								<span class="text-sm text-base-content/70">{ p.Unit }</span>
 								<button type="button" class="btn btn-ghost btn-sm" data-param-reset={ p.Name } disabled>Reset</button>
 							</div>
@@ -236,7 +238,7 @@ templ modelParameters(data ModelDetailPageData) {
 							if len(p.Mates) > 0 {
 								<p class="text-sm text-base-content/70">Use the same value on: { fmtMates(p.Mates) }</p>
 							}
-							<p class="text-sm text-error" data-param-error hidden></p>
+							<p id={ "param-" + p.Name + "-error" } class="text-sm text-error" data-param-error hidden></p>
 						</div>
 					}
 				</div>
