@@ -28,7 +28,7 @@ leaflab/ui/
 |-------|------|-------|
 | `/` | Home | Landing page. |
 | `/boards` | Boards list | FR4, FR5 — the signed-in user's own boards, reporting state. |
-| `/boards/{board_id}` | Board detail | `?tab=` picks the view, and each loads only its own data. Overview (default): each active sensor's latest reading with its last 7 days (`?sensors=all` adds inactive and retired ones; disabled sensors are badged), and a link to the sensor timeline; a board the caller does not own is a 404. `sensor-history` (owner only, the "Sensor changes" tab): submitted sensor changes with their status (times in the viewer's time zone), then every sensor's wiring history, inactive and retired included; a non-owner gets the overview. `history` (owner only): firmware status and releases. `edit` (the header's Edit action): rename board and sensors, retire a sensor, recorded region, sensor placement, add a sensor chip, rewire a chip, re-pair. Owner firmware notices show on every view. |
+| `/boards/{board_id}` | Board detail | `?tab=` picks the view, and each loads only its own data. Overview (default): each active sensor's latest reading with its last 7 days (`?sensors=all` adds inactive and retired ones; disabled sensors are badged), and a link to the sensor timeline; a board the caller does not own is a 404. An offline board links to `/help/setup` while setup help is switched on and available. `sensor-history` (owner only, the "Sensor changes" tab): submitted sensor changes with their status (times in the viewer's time zone), then every sensor's wiring history, inactive and retired included; a non-owner gets the overview. `history` (owner only): firmware status and releases. `edit` (the header's Edit action): rename board and sensors, retire a sensor, recorded region, sensor placement, add a sensor chip, rewire a chip, re-pair. Owner firmware notices show on every view. |
 | `/boards/{board_id}/dashboard` | Board dashboard | Owner only (another user's board is a 404). Charts the active sensors' readings in the range and lists active sensors with none. `?sensors=all` adds inactive sensors that have readings in the range, marked inactive; the choice survives range changes. Retired sensors are not shown here. No dashboard lists an inactive or retired sensor as having no data. |
 | `/boards/{board_id}/timeline` | Sensor timeline | Owner only (another user's board is a 404). One row per sensor, a bar and table entry per period of unchanged name, wiring and location, in the user's time zone. Time retired or missing from the board's reports is a gap. Active sensors by default; `?sensors=all` adds inactive and retired ones, whose last bar ends when last heard from. |
 | `/sensors/{sensor_id}/history` | Sensor reading history | FR9. Another user's sensor is a 404; readings before the sensor's owner window are not shown. |
@@ -91,7 +91,9 @@ from a request parameter; another user (including an admin) cannot list, read
 or send to it. Off, over the daily limit (with the UTC retry time),
 unreachable and failed turns each render a plain notice; failures offer Retry.
 The page warns that typed text is stored and never asks for secrets. Model
-text is escaped, and only `http://`/`https://` URLs become links. An
+text is escaped, and only `http://`/`https://` URLs become links. A fenced
+`help-summary` block renders as a copyable block with a one-click Copy summary
+control (selection fallback when the async clipboard is unavailable). An
 unconfigured or unreachable whagent-net leaves every other page working.
 
 ## Auth (FR1, FR3, NFR3)
