@@ -7,7 +7,11 @@ import (
 	_ "embed"
 	"encoding/binary"
 	"encoding/hex"
+	"fmt"
+	"regexp"
 	"sort"
+	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/whale-net/everything/leaflab/models"
@@ -26,6 +30,18 @@ var daisyUICSS []byte
 //go:embed theme.js
 var themeJS []byte
 
+//go:embed three.module.min.js
+var threeModuleJS []byte
+
+//go:embed three.core.min.js
+var threeCoreJS []byte
+
+//go:embed STLLoader.js
+var threeSTLLoaderJS []byte
+
+//go:embed OrbitControls.js
+var threeOrbitControlsJS []byte
+
 // Asset is one file served under /models/assets/{version}/{name}. Component
 // is empty for first-party files and names the third-party component
 // otherwise (for example "daisyui").
@@ -43,8 +59,55 @@ var (
 )
 
 func load() {
+	verifyPinnedVersions()
 	assets = buildAssets()
 	version = versionOf(assets)
+}
+
+// verifyPinnedVersions refuses vendored assets whose embedded version no
+// longer matches MODULE.bazel, so an upgrade cannot ship a mismatch.
+func verifyPinnedVersions() {
+	if !strings.Contains(string(daisyUICSS), "daisyUI "+daisyUIVersionPinned) {
+		panic("modelassets: vendored daisyui.css does not match pinned DAISYUI_VERSION " + daisyUIVersionPinned)
+	}
+	want := threeRevisionFromVersion(threeVersionPinned)
+	if got, ok := threeRevision(threeCoreJS); !ok || got != want {
+		panic(fmt.Sprintf("modelassets: vendored three.core.min.js revision %q does not match pinned THREE_VERSION %q (revision %q)", got, threeVersionPinned, want))
+	}
+}
+
+// threeRevisionFromVersion maps an npm three version (0.<revision>.0) to the
+// REVISION string compiled into the shipped build.
+func threeRevisionFromVersion(version string) string {
+	parts := strings.Split(version, ".")
+	if len(parts) < 2 {
+		return ""
+	}
+	n, err := strconv.Atoi(parts[1])
+	if err != nil {
+		return ""
+	}
+	return strconv.Itoa(n)
+}
+
+var (
+	threeRevisionExport = regexp.MustCompile(`([A-Za-z0-9_$]+) as REVISION`)
+	threeRevisionRegexp = regexp.MustCompile(`(?:const |let |var )?([A-Za-z0-9_$]+)\s*=\s*"([0-9]+)"`)
+)
+
+// threeRevision reads the minified REVISION export out of three.core.min.js.
+func threeRevision(data []byte) (string, bool) {
+	export := threeRevisionExport.FindSubmatch(data)
+	if export == nil {
+		return "", false
+	}
+	ident := string(export[1])
+	for _, match := range threeRevisionRegexp.FindAllSubmatch(data, -1) {
+		if string(match[1]) == ident {
+			return string(match[2]), true
+		}
+	}
+	return "", false
 }
 
 func buildAssets() []Asset {
@@ -52,6 +115,10 @@ func buildAssets() []Asset {
 		{Name: "daisyui.css", ContentType: contentTypeCSS, Component: "daisyui", Data: daisyUICSS},
 		{Name: "themes.css", ContentType: contentTypeCSS, Data: []byte(htmxui.ThemesCSS)},
 		{Name: "theme.js", ContentType: contentTypeJS, Data: themeJS},
+		{Name: "three.module.min.js", ContentType: contentTypeJS, Component: "three", Data: threeModuleJS},
+		{Name: "three.core.min.js", ContentType: contentTypeJS, Component: "three", Data: threeCoreJS},
+		{Name: "STLLoader.js", ContentType: contentTypeJS, Component: "three", Data: threeSTLLoaderJS},
+		{Name: "OrbitControls.js", ContentType: contentTypeJS, Component: "three", Data: threeOrbitControlsJS},
 	}
 	for _, enclosure := range models.Enclosures() {
 		for _, model := range enclosure.Models {

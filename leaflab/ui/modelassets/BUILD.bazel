@@ -22,17 +22,41 @@ genrule(
 )
 
 genrule(
+    name = "pinned_versions_go",
+    srcs = ["//:MODULE.bazel"],
+    outs = ["versions_gen.go"],
+    cmd = """\
+set -e
+three=$$(sed -n 's/^THREE_VERSION = "\\(.*\\)"$$/\\1/p' $(location //:MODULE.bazel))
+daisy=$$(sed -n 's/^DAISYUI_VERSION = "\\(.*\\)"$$/\\1/p' $(location //:MODULE.bazel))
+test -n "$$three"
+test -n "$$daisy"
+printf 'package modelassets\n\nconst (\n\tdaisyUIVersionPinned = "%s"\n\tthreeVersionPinned   = "%s"\n)\n' "$$daisy" "$$three" > $@
+""",
+)
+
+genrule(
     name = "three_stl_loader_js",
     srcs = ["@leaflab_models_three_stl_loader_js//file"],
     outs = ["STLLoader.js"],
-    cmd = "cp $< $@",
+    cmd = """\
+set -e
+grep -q "from 'three'" $< || { echo "STLLoader.js: bare three specifier not found" >&2; exit 1; }
+sed "s|from 'three'|from './three.module.min.js'|g" $< > $@
+if grep -q "from 'three'" $@; then echo "STLLoader.js: bare three specifier remains" >&2; exit 1; fi
+""",
 )
 
 genrule(
     name = "three_orbit_controls_js",
     srcs = ["@leaflab_models_three_orbit_controls_js//file"],
     outs = ["OrbitControls.js"],
-    cmd = "cp $< $@",
+    cmd = """\
+set -e
+grep -q "from 'three'" $< || { echo "OrbitControls.js: bare three specifier not found" >&2; exit 1; }
+sed "s|from 'three'|from './three.module.min.js'|g" $< > $@
+if grep -q "from 'three'" $@; then echo "OrbitControls.js: bare three specifier remains" >&2; exit 1; fi
+""",
 )
 
 genrule(
@@ -54,10 +78,17 @@ go_library(
     srcs = [
         "licences.go",
         "modelassets.go",
+        "versions_gen.go",
     ],
     embedsrcs = [
+        "OrbitControls.js",
+        "STLLoader.js",
         "daisyui.css",
+        "licences/daisyui/LICENSE.txt",
+        "licences/three/LICENSE.txt",
         "theme.js",
+        "three.core.min.js",
+        "three.module.min.js",
     ],
     importpath = "github.com/whale-net/everything/leaflab/ui/modelassets",
     visibility = [
