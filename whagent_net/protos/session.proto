@@ -537,6 +537,9 @@ message AgentDefinition {
   string tool_result_offload_mode = 20;
   // Optional response contract defaults.
   optional ResponseSettings response_settings = 21;
+  // Whether sessions from this definition are readable only by their user
+  // and the delegating client.
+  bool private_sessions = 22;
 }
 
 message ListAgentsRequest {
@@ -642,6 +645,8 @@ message UpdateAgentRequest {
   optional string tool_result_offload_mode = 16;
   // Unset clears both response settings.
   optional ResponseSettings response_settings = 17;
+  // Unset keeps the stored value.
+  optional bool private_sessions = 18;
 }
 
 message UpdateAgentResponse {
@@ -675,6 +680,8 @@ message CreateAgentRequest {
   optional string tool_result_offload_mode = 16;
   // Unset means no response contract defaults.
   optional ResponseSettings response_settings = 17;
+  // Unset means false (reads stay unrestricted).
+  optional bool private_sessions = 18;
 }
 
 message CreateAgentResponse {

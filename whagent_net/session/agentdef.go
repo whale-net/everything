@@ -123,6 +123,10 @@ type AgentDefinition struct {
 	WebSearchMaxSearches int
 	// CodeExecution enables the built-in sandboxed run_python tool for this agent (default on; set false to opt out).
 	CodeExecution bool
+	// PrivateSessions restricts reading this agent's sessions to their
+	// on_behalf_of subject and the delegating client (migration 031).
+	// Fixed on each session at start; false keeps read-any-session.
+	PrivateSessions bool
 	// ResponseSettings holds this revision's optional response contract defaults
 	// (migration 030). Nil when absent, including on legacy rows.
 	ResponseSettings *whagentpb.ResponseSettings
@@ -151,6 +155,7 @@ type SupersedeOption func(*supersedeOptions)
 type supersedeOptions struct {
 	preserveCodeExecution         bool
 	preserveToolResultOffloadMode bool
+	preservePrivateSessions       bool
 }
 
 // PreserveCodeExecution carries the current row's CodeExecution over,
@@ -163,6 +168,13 @@ func PreserveCodeExecution() SupersedeOption {
 // ToolResultOffloadMode over, ignoring newDef's.
 func PreserveToolResultOffloadMode() SupersedeOption {
 	return func(o *supersedeOptions) { o.preserveToolResultOffloadMode = true }
+}
+
+// PreservePrivateSessions carries the current row's PrivateSessions over,
+// ignoring newDef's, so an update that omits the field cannot silently
+// unrestrict the agent.
+func PreservePrivateSessions() SupersedeOption {
+	return func(o *supersedeOptions) { o.preservePrivateSessions = true }
 }
 
 // AgentDefinitionStore is the `agent_definition` and `session_agent`
@@ -242,7 +254,7 @@ type agentDefinitionStore struct{ pool *pgxpool.Pool }
 
 var _ AgentDefinitionStore = agentDefinitionStore{}
 
-const agentDefinitionColumns = `id, agent_id, scope, model, model_definition_id, tool_set, max_turns, max_cost_usd, max_tool_iterations, required_role, tool_loading_mode, tool_result_offload_mode, system_prompt, idle_timeout_seconds, web_search, web_search_max_searches, code_execution, response_settings, created_at, valid_from, valid_to`
+const agentDefinitionColumns = `id, agent_id, scope, model, model_definition_id, tool_set, max_turns, max_cost_usd, max_tool_iterations, required_role, tool_loading_mode, tool_result_offload_mode, system_prompt, idle_timeout_seconds, web_search, web_search_max_searches, code_execution, private_sessions, response_settings, created_at, valid_from, valid_to`
 
 func scanAgentDefinition(row pgx.Row) (*AgentDefinition, error) {
 	var def AgentDefinition
@@ -250,7 +262,7 @@ func scanAgentDefinition(row pgx.Row) (*AgentDefinition, error) {
 	var responseSettings *string
 	if err := row.Scan(
 		&def.ID, &def.AgentID, &def.Scope, &def.Model, &def.ModelDefinitionID, &toolSet,
-		&def.MaxTurns, &def.MaxCostUSD, &def.MaxToolIterations, &def.RequiredRole, &def.ToolLoadingMode, &def.ToolResultOffloadMode, &def.SystemPrompt, &def.IdleTimeoutSeconds, &def.WebSearch, &def.WebSearchMaxSearches, &def.CodeExecution, &responseSettings, &def.CreatedAt, &def.ValidFrom, &def.ValidTo,
+		&def.MaxTurns, &def.MaxCostUSD, &def.MaxToolIterations, &def.RequiredRole, &def.ToolLoadingMode, &def.ToolResultOffloadMode, &def.SystemPrompt, &def.IdleTimeoutSeconds, &def.WebSearch, &def.WebSearchMaxSearches, &def.CodeExecution, &def.PrivateSessions, &responseSettings, &def.CreatedAt, &def.ValidFrom, &def.ValidTo,
 	); err != nil {
 		return nil, err
 	}
@@ -363,10 +375,10 @@ func (s agentDefinitionStore) Upsert(ctx context.Context, def *AgentDefinition) 
 	maxSearches := webSearchMaxSearchesOrDefault(def.WebSearchMaxSearches)
 
 	err = s.pool.QueryRow(ctx, `
-		INSERT INTO agent_definition (agent_id, scope, model, model_definition_id, tool_set, max_turns, max_cost_usd, max_tool_iterations, required_role, tool_loading_mode, tool_result_offload_mode, system_prompt, idle_timeout_seconds, web_search, web_search_max_searches, code_execution, response_settings)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+		INSERT INTO agent_definition (agent_id, scope, model, model_definition_id, tool_set, max_turns, max_cost_usd, max_tool_iterations, required_role, tool_loading_mode, tool_result_offload_mode, system_prompt, idle_timeout_seconds, web_search, web_search_max_searches, code_execution, private_sessions, response_settings)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
 		RETURNING id, created_at, valid_from
-	`, def.AgentID, def.Scope, def.Model, def.ModelDefinitionID, toolSet, def.MaxTurns, def.MaxCostUSD, def.MaxToolIterations, def.RequiredRole, toolLoadingMode, offloadMode, def.SystemPrompt, def.IdleTimeoutSeconds, def.WebSearch, maxSearches, def.CodeExecution, responseSettings).Scan(&def.ID, &def.CreatedAt, &def.ValidFrom)
+	`, def.AgentID, def.Scope, def.Model, def.ModelDefinitionID, toolSet, def.MaxTurns, def.MaxCostUSD, def.MaxToolIterations, def.RequiredRole, toolLoadingMode, offloadMode, def.SystemPrompt, def.IdleTimeoutSeconds, def.WebSearch, maxSearches, def.CodeExecution, def.PrivateSessions, responseSettings).Scan(&def.ID, &def.CreatedAt, &def.ValidFrom)
 	if err != nil {
 		return fmt.Errorf("insert agent definition: %w", err)
 	}
@@ -507,13 +519,13 @@ func RegisterAgentDefinition(ctx context.Context, q Querier, def *AgentDefinitio
 		WITH md AS (
 			SELECT retired_at FROM model_definition WHERE id = $4::uuid FOR SHARE
 		)
-		INSERT INTO agent_definition (agent_id, scope, model, model_definition_id, tool_set, max_turns, max_cost_usd, max_tool_iterations, required_role, tool_loading_mode, tool_result_offload_mode, system_prompt, idle_timeout_seconds, web_search, web_search_max_searches, code_execution, response_settings)
-		SELECT $1::text, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17
+		INSERT INTO agent_definition (agent_id, scope, model, model_definition_id, tool_set, max_turns, max_cost_usd, max_tool_iterations, required_role, tool_loading_mode, tool_result_offload_mode, system_prompt, idle_timeout_seconds, web_search, web_search_max_searches, code_execution, private_sessions, response_settings)
+		SELECT $1::text, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18
 		WHERE NOT EXISTS (SELECT 1 FROM agent_definition WHERE agent_id = $1::text)
 			AND NOT EXISTS (SELECT 1 FROM md WHERE retired_at IS NOT NULL)
 		ON CONFLICT (agent_id) WHERE valid_to IS NULL DO NOTHING
 		RETURNING id, created_at, valid_from
-	`, def.AgentID, def.Scope, def.Model, def.ModelDefinitionID, toolSet, def.MaxTurns, def.MaxCostUSD, def.MaxToolIterations, def.RequiredRole, string(toolLoadingMode), string(offloadMode), def.SystemPrompt, def.IdleTimeoutSeconds, def.WebSearch, maxSearches, def.CodeExecution, responseSettings).Scan(&def.ID, &def.CreatedAt, &def.ValidFrom)
+	`, def.AgentID, def.Scope, def.Model, def.ModelDefinitionID, toolSet, def.MaxTurns, def.MaxCostUSD, def.MaxToolIterations, def.RequiredRole, string(toolLoadingMode), string(offloadMode), def.SystemPrompt, def.IdleTimeoutSeconds, def.WebSearch, maxSearches, def.CodeExecution, def.PrivateSessions, responseSettings).Scan(&def.ID, &def.CreatedAt, &def.ValidFrom)
 	if err != nil {
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return false, fmt.Errorf("register agent definition: %w", err)
@@ -611,11 +623,12 @@ func (s agentDefinitionStore) Supersede(ctx context.Context, agentID string, new
 	var curID uuid.UUID
 	var curCodeExecution bool
 	var curOffloadMode ToolResultOffloadMode
+	var curPrivateSessions bool
 	err = tx.QueryRow(ctx, `
-		SELECT id, code_execution, tool_result_offload_mode FROM agent_definition
+		SELECT id, code_execution, tool_result_offload_mode, private_sessions FROM agent_definition
 		WHERE agent_id = $1 AND valid_to IS NULL
 		FOR UPDATE
-	`, agentID).Scan(&curID, &curCodeExecution, &curOffloadMode)
+	`, agentID).Scan(&curID, &curCodeExecution, &curOffloadMode, &curPrivateSessions)
 	if errors.Is(err, pgx.ErrNoRows) {
 		// A concurrent supersede may have closed the row we waited on.
 		// No current row on re-check means the agent is unknown or retired.
@@ -661,14 +674,17 @@ func (s agentDefinitionStore) Supersede(ctx context.Context, agentID string, new
 	if o.preserveToolResultOffloadMode {
 		out.ToolResultOffloadMode = curOffloadMode
 	}
+	if o.preservePrivateSessions {
+		out.PrivateSessions = curPrivateSessions
+	}
 	out.ToolResultOffloadMode = toolResultOffloadModeOrDefault(out.ToolResultOffloadMode)
 	out.WebSearchMaxSearches = webSearchMaxSearchesOrDefault(out.WebSearchMaxSearches)
 	out.ValidTo = nil
 	err = tx.QueryRow(ctx, `
-		INSERT INTO agent_definition (agent_id, scope, model, model_definition_id, tool_set, max_turns, max_cost_usd, max_tool_iterations, required_role, tool_loading_mode, tool_result_offload_mode, system_prompt, idle_timeout_seconds, web_search, web_search_max_searches, code_execution, response_settings, valid_from)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+		INSERT INTO agent_definition (agent_id, scope, model, model_definition_id, tool_set, max_turns, max_cost_usd, max_tool_iterations, required_role, tool_loading_mode, tool_result_offload_mode, system_prompt, idle_timeout_seconds, web_search, web_search_max_searches, code_execution, private_sessions, response_settings, valid_from)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
 		RETURNING id, created_at, valid_from
-	`, agentID, out.Scope, out.Model, out.ModelDefinitionID, toolSet, out.MaxTurns, out.MaxCostUSD, out.MaxToolIterations, out.RequiredRole, mode, out.ToolResultOffloadMode, out.SystemPrompt, out.IdleTimeoutSeconds, out.WebSearch, out.WebSearchMaxSearches, out.CodeExecution, responseSettings, now).Scan(&out.ID, &out.CreatedAt, &out.ValidFrom)
+	`, agentID, out.Scope, out.Model, out.ModelDefinitionID, toolSet, out.MaxTurns, out.MaxCostUSD, out.MaxToolIterations, out.RequiredRole, mode, out.ToolResultOffloadMode, out.SystemPrompt, out.IdleTimeoutSeconds, out.WebSearch, out.WebSearchMaxSearches, out.CodeExecution, out.PrivateSessions, responseSettings, now).Scan(&out.ID, &out.CreatedAt, &out.ValidFrom)
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {

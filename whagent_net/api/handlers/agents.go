@@ -51,6 +51,7 @@ func agentDefToProto(d *session.AgentDefinition) (*pb.AgentDefinition, error) {
 		WebSearchMaxSearches: int32(d.WebSearchMaxSearches),
 
 		CodeExecution:         d.CodeExecution,
+		PrivateSessions:       d.PrivateSessions,
 		ToolResultOffloadMode: string(d.ToolResultOffloadMode),
 		ResponseSettings:      agentResponseSettingsToProto(d.ResponseSettings),
 	}
@@ -167,6 +168,9 @@ func (s *SessionServer) UpdateAgent(ctx context.Context, req *pb.UpdateAgentRequ
 	if req.ToolResultOffloadMode == nil {
 		opts = append(opts, session.PreserveToolResultOffloadMode())
 	}
+	if req.PrivateSessions == nil {
+		opts = append(opts, session.PreservePrivateSessions())
+	}
 	cur, err := s.store.AgentDefinitions().Supersede(ctx, req.GetAgentId(), def, opts...)
 	switch {
 	case errors.Is(err, session.ErrAgentNotFound):
@@ -203,7 +207,8 @@ func (s *SessionServer) validateAgentDefinition(ctx context.Context, req *pb.Upd
 		WebSearch:            req.GetWebSearch(),
 		WebSearchMaxSearches: session.DefaultWebSearchMaxSearches,
 
-		CodeExecution: req.GetCodeExecution(),
+		CodeExecution:   req.GetCodeExecution(),
+		PrivateSessions: req.GetPrivateSessions(),
 	}
 	if create && req.CodeExecution == nil {
 		def.CodeExecution = true
@@ -358,6 +363,7 @@ func createAsUpdate(req *pb.CreateAgentRequest) *pb.UpdateAgentRequest {
 		WebSearchMaxSearches: req.WebSearchMaxSearches,
 
 		CodeExecution:         req.CodeExecution,
+		PrivateSessions:       req.PrivateSessions,
 		ToolResultOffloadMode: req.ToolResultOffloadMode,
 		ResponseSettings:      req.ResponseSettings,
 	}

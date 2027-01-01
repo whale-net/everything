@@ -541,6 +541,13 @@ func (s *SessionServer) canControl(sess *session.Session, caller session.Subject
 	return subjectsEqual(sess.Subject, caller) && s.clientAllowlisted(clientID)
 }
 
+// canRead reports whether caller may read sess's content and identity. The
+// per-agent private-sessions restriction is wired here in Implementation;
+// the scaffold keeps today's read-any-session rule.
+func (s *SessionServer) canRead(_ context.Context, _ *session.Session, _ session.Subject, _ string) bool {
+	return true
+}
+
 // hasRole reports whether required is present in roles (FR9's role check:
 // StartSession requires the caller's Keycloak realm/client roles --
 // grpcauth.Claims.Roles -- to include an agent definition's required_role
