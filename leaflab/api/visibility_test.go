@@ -344,6 +344,75 @@ func TestConfigEntryHidden(t *testing.T) {
 	}
 }
 
+// TestConfigEntryHiddenPendingAndPastWiring covers a retired sensor's rename that reached the
+// board without the manifest, and a visible sensor at a position a retired sensor never held.
+func TestConfigEntryHiddenPendingAndPastWiring(t *testing.T) {
+	const retired, visible = int64(1), int64(2)
+	hidden := map[int64]bool{retired: true}
+	inv := func(addr uint32) configcompose.InventorySensor {
+		return configcompose.InventorySensor{I2CAddress: addr}
+	}
+
+	tests := []struct {
+		name       string
+		entry      *configpb.SensorConfig
+		evidence   []sensorConfigEvidence
+		wantHidden bool
+	}{
+		{
+			name:  "retired sensor's pushed rename never reached the manifest, entry under the pushed name is hidden",
+			entry: deviceCfgFilterEntry("lux", 0x5c),
+			evidence: []sensorConfigEvidence{
+				{SensorID: retired, HasWiring: true, Wiring: inv(0x5c), CurrentName: "gone",
+					Names: []string{"gone"}, PendingNames: []string{"lux"},
+					WiringHistory: []configcompose.InventorySensor{inv(0x5c)}},
+				{SensorID: visible, HasWiring: true, Wiring: inv(0x24), CurrentName: "x",
+					Names: []string{"lux", "x"}, WiringHistory: []configcompose.InventorySensor{inv(0x24)}},
+			},
+			wantHidden: true,
+		},
+		{
+			name:  "visible sensor holding the name at a position the retired sensor never held is returned",
+			entry: deviceCfgFilterEntry("light", 0x24),
+			evidence: []sensorConfigEvidence{
+				{SensorID: retired, HasWiring: true, Wiring: inv(0x5c), CurrentName: "shelf",
+					Names: []string{"light", "shelf"}, WiringHistory: []configcompose.InventorySensor{inv(0x5c)}},
+				{SensorID: visible, HasWiring: true, Wiring: inv(0x24), CurrentName: "kitchen",
+					Names: []string{"light", "kitchen"}, WiringHistory: []configcompose.InventorySensor{inv(0x24)}},
+			},
+			wantHidden: false,
+		},
+		{
+			name:  "hidden sensor formerly wired at the entry's position stays hidden",
+			entry: deviceCfgFilterEntry("bh-a", 0x23),
+			evidence: []sensorConfigEvidence{
+				{SensorID: retired, HasWiring: true, Wiring: inv(0x5c), CurrentName: "bh-a",
+					Names: []string{"bh-a"}, WiringHistory: []configcompose.InventorySensor{inv(0x23), inv(0x5c)}},
+				{SensorID: visible, HasWiring: true, Wiring: inv(0x23), CurrentName: "bh-new",
+					Names: []string{"bh-a", "bh-new"}, WiringHistory: []configcompose.InventorySensor{inv(0x23)}},
+			},
+			wantHidden: true,
+		},
+		{
+			name:  "hidden sensor with an unrecorded past address cannot rule out the position, so the entry is hidden",
+			entry: deviceCfgFilterEntry("light", 0x24),
+			evidence: []sensorConfigEvidence{
+				{SensorID: retired, HasWiring: true, Wiring: inv(0x5c), CurrentName: "shelf",
+					Names: []string{"light", "shelf"}, WiringUnknown: true,
+					WiringHistory: []configcompose.InventorySensor{inv(0x5c)}},
+				{SensorID: visible, HasWiring: true, Wiring: inv(0x24), CurrentName: "kitchen",
+					Names: []string{"light", "kitchen"}, WiringHistory: []configcompose.InventorySensor{inv(0x24)}},
+			},
+			wantHidden: true,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.wantHidden, configEntryHidden(tc.entry, tc.evidence, hidden))
+		})
+	}
+}
+
 // TestFilterDeviceConfigForCaller_RetiredEntryOmittedRestKept: the moved retired
 // sensor's entry is left out of the response; the other entries and the version stay.
 func TestFilterDeviceConfigForCaller_RetiredEntryOmittedRestKept(t *testing.T) {
