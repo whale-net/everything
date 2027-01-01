@@ -75,6 +75,7 @@ var webAccessRules = map[string]webAccessRule{
 	"GET /dashboards/types/{sensor_type}":      {"own", "user, everyone's sensors => OWN"},
 	"GET /flash":                               {"unchanged", "user, shared firmware => unchanged"},
 	"GET /flash/assets/{name}":                 {"unchanged", "user, shared firmware => unchanged"},
+	"GET /models/assets/{version}/{name}":      {"unchanged", "user, shared model assets => unchanged"},
 	"GET /flash/release":                       {"unchanged", "GetBrowserFlashRelease: ANY, shared => unchanged"},
 	"GET /flash/part":                          {"unchanged", "GetBrowserFlashPart: ANY, shared => unchanged"},
 	"GET /flash/board":                         {"own", "CheckBrowserFlashBoard: name only if own => minimal disclosure"},

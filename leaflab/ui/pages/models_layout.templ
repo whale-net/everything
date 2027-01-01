@@ -1,0 +1,68 @@
+package pages
+
+import (
+	"github.com/whale-net/everything/leaflab/ui/modelassets"
+	"github.com/whale-net/everything/libs/go/htmxui"
+)
+
+// ModelsLayoutData is what the self-hosted models page layout renders.
+type ModelsLayoutData struct {
+	Title    string
+	Username string
+	Themes   []htmxui.Theme
+	Theme    string
+}
+
+// ModelsLayout is the self-hosted document layout for every /models page.
+// It loads only LeafLab-served assets, never the shared CDN layout, and
+// carries no inline script or style so the models CSP holds.
+templ ModelsLayout(data ModelsLayoutData) {
+	<!DOCTYPE html>
+	<html lang="en" data-theme={ modelsLayoutTheme(data.Theme) } data-htmxui-theme-storage-key={ htmxui.ThemeSwitcherStorageKey }>
+		<head>
+			<meta charset="utf-8"/>
+			<meta name="viewport" content="width=device-width, initial-scale=1"/>
+			<title>{ data.Title }</title>
+			<link rel="stylesheet" href={ modelassets.URL("daisyui.css") }/>
+			<link rel="stylesheet" href={ modelassets.URL("themes.css") }/>
+			<script src={ modelassets.URL("theme.js") }></script>
+		</head>
+		<body class="min-h-screen bg-base-200">
+			<nav class="navbar flex-wrap gap-2 bg-neutral text-neutral-content shadow-sm">
+				<div class="flex flex-1 flex-wrap items-center gap-2">
+					<a href="/" class="btn btn-ghost text-xl">LeafLab</a>
+					<ul class="menu menu-horizontal flex-wrap px-1">
+						<li><a href="/">Home</a></li>
+						<li><a href="/boards">Boards</a></li>
+						<li><a href="/regions">Regions</a></li>
+						<li><a href="/dashboards/types">Sensor Types</a></li>
+						<li><a href="/settings">Settings</a></li>
+						<li><a href="/flash">Flash</a></li>
+					</ul>
+				</div>
+				<div class="flex flex-none flex-wrap items-center gap-2">
+					if len(data.Themes) > 0 {
+						<div class="dropdown dropdown-end" data-htmxui-theme-switcher>
+							<div tabindex="0" role="button" class="btn btn-ghost btn-sm" aria-label="Switch theme">Theme</div>
+							<ul tabindex="0" class="dropdown-content menu bg-base-100 text-base-content rounded-box z-10 w-40 p-2 shadow">
+								for _, theme := range data.Themes {
+									<li>
+										<button type="button" data-htmxui-theme-value={ theme.Value }>{ theme.Label }</button>
+									</li>
+								}
+							</ul>
+						</div>
+					}
+					if data.Username != "" {
+						<span class="text-sm opacity-90">{ data.Username }</span>
+					}
+				</div>
+			</nav>
+			<main class="min-h-screen p-4 sm:p-6">
+				<div class="mx-auto max-w-4xl space-y-6">
+					{ children... }
+				</div>
+			</main>
+		</body>
+	</html>
+}

@@ -23,6 +23,19 @@ leaflab/ui/
   pages/                      # screen-level templ components — see "Screens" below
 ```
 
+## Model assets (/models/assets)
+
+Every file the `/models` pages load is served by LeafLab itself from
+`GET /models/assets/{version}/{name}` (signed-in users only, identical bytes
+for every user). The `leaflab/ui/modelassets` package is the single registry:
+daisyUI, the htmxUI theme overrides, the first-party theme script, and every
+default STL from `//leaflab/models`. The version in the URL is a hash of all
+asset names and bytes; an unknown or stale version is a 404 with
+`Cache-Control: no-store` (never a fallback to current content), so an old
+page cannot mix old and new assets. Current-version assets are immutable and
+cacheable for a year. STLs are served as `model/stl` attachments,
+`leaflab-<id>.stl`.
+
 ## Screens
 
 | Route | Page | Notes |
