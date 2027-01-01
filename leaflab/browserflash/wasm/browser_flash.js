@@ -99,7 +99,10 @@ const SerialFlasher = {
     adapterState.lastWrites = [];
   },
   // Restarts the board into the firmware just written and releases the port.
-  async release() {
+  // A stale generation is refused before the port state is cleared, so it cannot
+  // drop a newer connection.
+  async release(generation = adapterState.generation) {
+    assertCurrent(generation);
     const transport = adapterState.transport;
     adapterState.port = null;
     adapterState.transport = null;
@@ -1008,11 +1011,11 @@ function errorMessage(err) {
 
 // restartBoard restarts the board after a verified write. A failed or stalled
 // restart still counts as a success; the owner restarts the board by hand.
-async function restartBoard() {
+async function restartBoard(generation) {
   const restart = startAttempt();
   let restarted = true;
   try {
-    await watch(restart, "restart", () => SerialFlasher.release());
+    await watch(restart, "restart", () => SerialFlasher.release(generation));
   } catch (err) {
     restarted = false;
   }
@@ -1042,7 +1045,7 @@ async function handleWrite() {
     renderWriteResult(result);
     if (result && result.state === "written") {
       hide("browser-flash-mode-panel");
-      await restartBoard();
+      await restartBoard(attempt.generation);
       if (result.device_id && result.build_number) {
         startCheckInPolling(result.device_id, result.build_number, Math.floor(Date.now() / 1000));
       }
