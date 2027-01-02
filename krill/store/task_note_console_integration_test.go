@@ -727,3 +727,292 @@ func TestTaskNoteConsoleStore_CountOpenNotes_PerProductFiguresDoNotSum(t *testin
 	}
 	assert.True(t, found, "the note on the voided entity is still an open note, listed scope-wide")
 }
+
+// ============================================================================
+// Kind narrowing: ListOpenNotes and CountOpenNotes take an optional
+// NoteKind; zero means every kind.
+// ============================================================================
+
+// recordKindOpenNote records one open note of kind against target, a
+// RecordNoteParams holding only its TaskID or EntityKind/EntityID.
+func recordKindOpenNote(t *testing.T, ctx context.Context, s *store.Store, scopeID uuid.UUID, self store.Subject, kind store.NoteKind, body string, target store.RecordNoteParams) store.Note {
+	t.Helper()
+	target.ScopeID, target.Kind, target.Body = scopeID, kind, body
+	target.Acting, target.OnBehalfOf = self, self
+	note, err := s.Tasks().RecordNote(ctx, target)
+	require.NoError(t, err)
+	return note
+}
+
+// kindNoteOnTask and kindNoteOnEntity build the target half of a
+// RecordNoteParams for recordKindOpenNote.
+func kindNoteOnTask(id uuid.UUID) store.RecordNoteParams {
+	return store.RecordNoteParams{TaskID: &id}
+}
+
+func kindNoteOnEntity(kind store.NoteEntityKind, id uuid.UUID) store.RecordNoteParams {
+	return store.RecordNoteParams{EntityKind: &kind, EntityID: &id}
+}
+
+// drainOpenNoteIDs walks every page of ListOpenNotes and returns the note
+// ids visited, failing on a repeat or on a row of another kind.
+func drainOpenNoteIDs(t *testing.T, ctx context.Context, s *store.Store, params store.ListOpenNotesParams) map[uuid.UUID]bool {
+	t.Helper()
+	seen, token := map[uuid.UUID]bool{}, ""
+	for {
+		params.Page = store.PageParams{PageSize: 2, ContinuationToken: token}
+		page, err := s.Tasks().ListOpenNotes(ctx, params)
+		require.NoError(t, err)
+		for _, row := range page.Items {
+			require.False(t, seen[row.NoteID], "note %s listed twice", row.NoteID)
+			if params.Kind != "" {
+				require.Equal(t, params.Kind, row.Kind, "a kind-narrowed list must carry only that kind")
+			}
+			seen[row.NoteID] = true
+		}
+		if page.NextToken == "" {
+			return seen
+		}
+		token = page.NextToken
+	}
+}
+
+// noteIDSet is the set of the given note ids, in drainOpenNoteIDs' shape.
+func noteIDSet(ids ...uuid.UUID) map[uuid.UUID]bool {
+	set := make(map[uuid.UUID]bool, len(ids))
+	for _, id := range ids {
+		set[id] = true
+	}
+	return set
+}
+
+// TestTaskNoteConsoleStore_ListOpenNotes_KindNarrowsToOneKind: each kind
+// lists exactly its own open notes across both target shapes, and the count
+// agrees. deploy rides a task, a requirement and a product note.
+func TestTaskNoteConsoleStore_ListOpenNotes_KindNarrowsToOneKind(t *testing.T) {
+	ctx := context.Background()
+	s, db := newTaskNoteTestStore(t)
+	scopeID := newTaskNoteTestScope(t, ctx, db)
+	self := taskNoteTestSubject("agent-1")
+
+	a := newNoteFilterWorld(t, ctx, s, scopeID, "A", self)
+	b := newNoteFilterWorld(t, ctx, s, scopeID, "B", self)
+
+	deployOnTaskA := recordKindOpenNote(t, ctx, s, scopeID, self, store.NoteKindDeploy, "deploy on A's task", kindNoteOnTask(a.taskID))
+	deployOnReqA := recordKindOpenNote(t, ctx, s, scopeID, self, store.NoteKindDeploy, "deploy on A's requirement", kindNoteOnEntity(store.NoteEntityKindRequirement, a.requirementID))
+	deployOnProductB := recordKindOpenNote(t, ctx, s, scopeID, self, store.NoteKindDeploy, "deploy on B's product", kindNoteOnEntity(store.NoteEntityKindProduct, b.productID))
+	scopeOnTaskA := recordKindOpenNote(t, ctx, s, scopeID, self, store.NoteKindScopeNote, "scope on A's task", kindNoteOnTask(a.taskID))
+	scopeOnReqB := recordKindOpenNote(t, ctx, s, scopeID, self, store.NoteKindScopeNote, "scope on B's requirement", kindNoteOnEntity(store.NoteEntityKindRequirement, b.requirementID))
+	commentOnTaskA := recordKindOpenNote(t, ctx, s, scopeID, self, store.NoteKindComment, "comment on A's task", kindNoteOnTask(a.taskID))
+	cheapOnFeatureA := recordKindOpenNote(t, ctx, s, scopeID, self, store.NoteKindCheapExpensiveLater, "cheap on A's feature", kindNoteOnEntity(store.NoteEntityKindFeature, a.featureID))
+
+	// Unfiltered, every kind is present: seven open notes in all.
+	all := noteIDSet(deployOnTaskA.ID, deployOnReqA.ID, deployOnProductB.ID, scopeOnTaskA.ID, scopeOnReqB.ID, commentOnTaskA.ID, cheapOnFeatureA.ID)
+	assert.Equal(t, all, drainOpenNoteIDs(t, ctx, s, store.ListOpenNotesParams{ScopeID: scopeID}))
+
+	for name, tc := range map[string]struct {
+		kind store.NoteKind
+		want map[uuid.UUID]bool
+	}{
+		"deploy":                {store.NoteKindDeploy, noteIDSet(deployOnTaskA.ID, deployOnReqA.ID, deployOnProductB.ID)},
+		"scope-note":            {store.NoteKindScopeNote, noteIDSet(scopeOnTaskA.ID, scopeOnReqB.ID)},
+		"comment":               {store.NoteKindComment, noteIDSet(commentOnTaskA.ID)},
+		"cheap-expensive-later": {store.NoteKindCheapExpensiveLater, noteIDSet(cheapOnFeatureA.ID)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			params := store.ListOpenNotesParams{ScopeID: scopeID, Kind: tc.kind}
+			assert.Equal(t, tc.want, drainOpenNoteIDs(t, ctx, s, params),
+				"the list must hold exactly the open notes of kind %s, on both target shapes", tc.kind)
+
+			count, err := s.Tasks().CountOpenNotes(ctx, params)
+			require.NoError(t, err)
+			assert.Equal(t, len(tc.want), count, "the count must describe the same kind-narrowed list")
+		})
+	}
+}
+
+// TestTaskNoteConsoleStore_ListOpenNotes_KindCombinesWithProductAndMilestone:
+// a kind applies together with product and milestone narrowing. A requirement
+// note has no milestone, so a milestone filter drops it.
+func TestTaskNoteConsoleStore_ListOpenNotes_KindCombinesWithProductAndMilestone(t *testing.T) {
+	ctx := context.Background()
+	s, db := newTaskNoteTestStore(t)
+	scopeID := newTaskNoteTestScope(t, ctx, db)
+	self := taskNoteTestSubject("agent-1")
+
+	a := newNoteFilterWorld(t, ctx, s, scopeID, "A", self)
+	b := newNoteFilterWorld(t, ctx, s, scopeID, "B", self)
+
+	deployOnTaskA := recordKindOpenNote(t, ctx, s, scopeID, self, store.NoteKindDeploy, "deploy on A's task", kindNoteOnTask(a.taskID))
+	deployOnReqA := recordKindOpenNote(t, ctx, s, scopeID, self, store.NoteKindDeploy, "deploy on A's requirement", kindNoteOnEntity(store.NoteEntityKindRequirement, a.requirementID))
+	deployOnProductB := recordKindOpenNote(t, ctx, s, scopeID, self, store.NoteKindDeploy, "deploy on B's product", kindNoteOnEntity(store.NoteEntityKindProduct, b.productID))
+	scopeOnTaskA := recordKindOpenNote(t, ctx, s, scopeID, self, store.NoteKindScopeNote, "scope on A's task", kindNoteOnTask(a.taskID))
+	scopeOnTaskB := recordKindOpenNote(t, ctx, s, scopeID, self, store.NoteKindScopeNote, "scope on B's task", kindNoteOnTask(b.taskID))
+
+	for name, tc := range map[string]struct {
+		filter store.ConsoleFilter
+		kind   store.NoteKind
+		want   map[uuid.UUID]bool
+	}{
+		"deploy_product_a":           {store.ConsoleFilter{ProductID: &a.productID}, store.NoteKindDeploy, noteIDSet(deployOnTaskA.ID, deployOnReqA.ID)},
+		"deploy_product_b":           {store.ConsoleFilter{ProductID: &b.productID}, store.NoteKindDeploy, noteIDSet(deployOnProductB.ID)},
+		"deploy_milestone_a":         {store.ConsoleFilter{MilestoneID: &a.milestoneID}, store.NoteKindDeploy, noteIDSet(deployOnTaskA.ID)},
+		"deploy_product_a_milestone": {store.ConsoleFilter{ProductID: &a.productID, MilestoneID: &a.milestoneID}, store.NoteKindDeploy, noteIDSet(deployOnTaskA.ID)},
+		"scope_note_product_a":       {store.ConsoleFilter{ProductID: &a.productID}, store.NoteKindScopeNote, noteIDSet(scopeOnTaskA.ID)},
+		"scope_note_milestone_b":     {store.ConsoleFilter{MilestoneID: &b.milestoneID}, store.NoteKindScopeNote, noteIDSet(scopeOnTaskB.ID)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			params := store.ListOpenNotesParams{ScopeID: scopeID, ConsoleFilter: tc.filter, Kind: tc.kind}
+			assert.Equal(t, tc.want, drainOpenNoteIDs(t, ctx, s, params))
+
+			count, err := s.Tasks().CountOpenNotes(ctx, params)
+			require.NoError(t, err)
+			assert.Equal(t, len(tc.want), count, "the count must describe the same kind-and-filter list")
+		})
+	}
+}
+
+// TestTaskNoteConsoleStore_OpenNotes_UnknownKind_Rejected: an unknown kind is
+// refused by list and count alike, never read as an empty queue. The empty
+// kind is not in this set; it means every kind.
+func TestTaskNoteConsoleStore_OpenNotes_UnknownKind_Rejected(t *testing.T) {
+	ctx := context.Background()
+	s, db := newTaskNoteTestStore(t)
+	scopeID := newTaskNoteTestScope(t, ctx, db)
+	self := taskNoteTestSubject("agent-1")
+
+	w := newNoteFilterWorld(t, ctx, s, scopeID, "A", self)
+	recordOpenTaskNote(t, ctx, s, scopeID, w.taskID, "an open note", self)
+
+	for _, kind := range []store.NoteKind{"bogus", "Deploy", "scope_note"} {
+		for name, filter := range map[string]store.ConsoleFilter{
+			"unfiltered": {},
+			"product":    {ProductID: &w.productID},
+		} {
+			t.Run(string(kind)+"/"+name, func(t *testing.T) {
+				params := store.ListOpenNotesParams{ScopeID: scopeID, ConsoleFilter: filter, Kind: kind}
+
+				_, err := s.Tasks().ListOpenNotes(ctx, params)
+				assert.ErrorIs(t, err, store.ErrUnknownNoteKind, "the list must refuse an unknown kind")
+
+				count, err := s.Tasks().CountOpenNotes(ctx, params)
+				assert.ErrorIs(t, err, store.ErrUnknownNoteKind, "the count must refuse an unknown kind")
+				assert.Zero(t, count, "a refused count must carry no figure")
+			})
+		}
+	}
+
+	// The empty kind is the unnarrowed read, not an unknown one.
+	_, err := s.Tasks().ListOpenNotes(ctx, store.ListOpenNotesParams{ScopeID: scopeID})
+	require.NoError(t, err)
+}
+
+// TestTaskNoteConsoleStore_ListOpenNotes_KindBoundToContinuation: a token is
+// valid only under the kind it was issued for, so a resume cannot silently
+// serve rows under another narrowing.
+func TestTaskNoteConsoleStore_ListOpenNotes_KindBoundToContinuation(t *testing.T) {
+	ctx := context.Background()
+	s, db := newTaskNoteTestStore(t)
+	scopeID := newTaskNoteTestScope(t, ctx, db)
+	self := taskNoteTestSubject("agent-1")
+
+	w := newNoteFilterWorld(t, ctx, s, scopeID, "A", self)
+	want := map[uuid.UUID]bool{}
+	for i := 0; i < 4; i++ {
+		want[recordKindOpenNote(t, ctx, s, scopeID, self, store.NoteKindDeploy, fmt.Sprintf("deploy %d", i), kindNoteOnTask(w.taskID)).ID] = true
+	}
+	recordKindOpenNote(t, ctx, s, scopeID, self, store.NoteKindScopeNote, "a scope-note", kindNoteOnTask(w.taskID))
+
+	deployPage1, err := s.Tasks().ListOpenNotes(ctx, store.ListOpenNotesParams{
+		ScopeID: scopeID, Kind: store.NoteKindDeploy,
+		Page: store.PageParams{PageSize: 2},
+	})
+	require.NoError(t, err)
+	require.Len(t, deployPage1.Items, 2)
+	require.NotEmpty(t, deployPage1.NextToken, "four deploy notes at page size two must paginate")
+
+	// Resumed under the same kind, the walk finishes with no gap and no
+	// scope-note among the rows.
+	deployPage2, err := s.Tasks().ListOpenNotes(ctx, store.ListOpenNotesParams{
+		ScopeID: scopeID, Kind: store.NoteKindDeploy,
+		Page: store.PageParams{PageSize: 2, ContinuationToken: deployPage1.NextToken},
+	})
+	require.NoError(t, err)
+	assert.Len(t, deployPage2.Items, 2)
+	assert.Empty(t, deployPage2.NextToken)
+	got := map[uuid.UUID]bool{}
+	for _, row := range append(deployPage1.Items, deployPage2.Items...) {
+		assert.Equal(t, store.NoteKindDeploy, row.Kind)
+		got[row.NoteID] = true
+	}
+	assert.Equal(t, want, got, "the kind-narrowed walk must visit exactly the deploy notes")
+
+	// A deploy-bound token is refused unfiltered and under the other kind.
+	_, err = s.Tasks().ListOpenNotes(ctx, store.ListOpenNotesParams{
+		ScopeID: scopeID, Page: store.PageParams{PageSize: 2, ContinuationToken: deployPage1.NextToken},
+	})
+	assert.ErrorIs(t, err, store.ErrTokenFilterMismatch, "a deploy-bound token is never a valid unfiltered resume")
+
+	_, err = s.Tasks().ListOpenNotes(ctx, store.ListOpenNotesParams{
+		ScopeID: scopeID, Kind: store.NoteKindScopeNote,
+		Page: store.PageParams{PageSize: 2, ContinuationToken: deployPage1.NextToken},
+	})
+	assert.ErrorIs(t, err, store.ErrTokenFilterMismatch, "a deploy-bound token is refused under scope-note")
+
+	// An unfiltered token (five open notes, so it paginates) is refused
+	// under a kind: a kind is a narrowing the walk never applied.
+	unfiltered, err := s.Tasks().ListOpenNotes(ctx, store.ListOpenNotesParams{
+		ScopeID: scopeID, Page: store.PageParams{PageSize: 2},
+	})
+	require.NoError(t, err)
+	require.NotEmpty(t, unfiltered.NextToken)
+	_, err = s.Tasks().ListOpenNotes(ctx, store.ListOpenNotesParams{
+		ScopeID: scopeID, Kind: store.NoteKindDeploy,
+		Page: store.PageParams{PageSize: 2, ContinuationToken: unfiltered.NextToken},
+	})
+	assert.ErrorIs(t, err, store.ErrTokenFilterMismatch, "an unfiltered token is never a valid kind-narrowed resume")
+}
+
+// TestTaskNoteConsoleStore_CountConsoleOverview_UnaffectedByKind: the
+// Overview's open-notes figures ignore kind; only the per-queue count narrows.
+func TestTaskNoteConsoleStore_CountConsoleOverview_UnaffectedByKind(t *testing.T) {
+	ctx := context.Background()
+	s, db := newTaskNoteTestStore(t)
+	scopeID := newTaskNoteTestScope(t, ctx, db)
+	self := taskNoteTestSubject("agent-1")
+
+	a := newNoteFilterWorld(t, ctx, s, scopeID, "A", self)
+	recordKindOpenNote(t, ctx, s, scopeID, self, store.NoteKindScopeNote, "scope 1", kindNoteOnTask(a.taskID))
+	recordKindOpenNote(t, ctx, s, scopeID, self, store.NoteKindScopeNote, "scope 2", kindNoteOnTask(a.taskID))
+	recordKindOpenNote(t, ctx, s, scopeID, self, store.NoteKindDeploy, "deploy on task", kindNoteOnTask(a.taskID))
+	recordKindOpenNote(t, ctx, s, scopeID, self, store.NoteKindComment, "comment", kindNoteOnTask(a.taskID))
+	recordKindOpenNote(t, ctx, s, scopeID, self, store.NoteKindDeploy, "deploy on product", kindNoteOnEntity(store.NoteEntityKindProduct, a.productID))
+
+	overviewFor := func(kind store.NoteKind) store.ConsoleOverviewCounts {
+		t.Helper()
+		counts, err := s.Tasks().CountConsoleOverview(ctx, store.ConsoleOverviewParams{
+			Escalated: store.ListEscalatedTasksParams{ScopeID: scopeID},
+			Claimed:   store.ListClaimedTasksParams{ScopeID: scopeID},
+			Cancelled: store.ListCancelledTasksParams{ScopeID: scopeID},
+			Notes:     store.ListOpenNotesParams{ScopeID: scopeID, Kind: kind},
+		})
+		require.NoError(t, err)
+		return counts
+	}
+
+	unkinded := overviewFor("")
+	require.Equal(t, 5, unkinded.OpenNotes)
+	require.Equal(t, 2, unkinded.OpenScopeNotes)
+
+	kinded := overviewFor(store.NoteKindDeploy)
+	assert.Equal(t, unkinded, kinded,
+		"the Overview is not narrowed by kind: its open-notes total and its scope-notes sub-line are the same whatever kind is named")
+
+	deployCount, err := s.Tasks().CountOpenNotes(ctx, store.ListOpenNotesParams{
+		ScopeID: scopeID, Kind: store.NoteKindDeploy,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 2, deployCount)
+	assert.NotEqual(t, kinded.OpenNotes, deployCount,
+		"the per-queue count narrows by kind while the Overview's total does not, so the two are not the same figure")
+}

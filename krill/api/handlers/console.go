@@ -34,6 +34,7 @@ const (
 	productIDQueryParam   = "product_id"
 	milestoneIDQueryParam = "milestone_id"
 	reasonQueryParam      = "reason"
+	kindQueryParam        = "kind"
 )
 
 // ClaimedTaskDeliveryRefWire is the wire shape of one
@@ -478,13 +479,15 @@ func ListEscalatedTasksHandler(tasks store.TaskStore) http.HandlerFunc {
 // narrowing naming a product or container outside the caller's scope or
 // outside the product it was paired with (the store's own parent-guard
 // refusal, store.task_console_filter.go), and
-// store.ErrUnknownEscalationReason a reason outside the enumeration.
+// store.ErrUnknownEscalationReason a reason outside the enumeration, and
+// store.ErrUnknownNoteKind a note kind outside it.
 func writeConsoleQueryError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, store.ErrTokenScopeMismatch),
 		errors.Is(err, store.ErrTokenFilterMismatch),
 		errors.Is(err, store.ErrInvalidContinuationToken),
-		errors.Is(err, store.ErrUnknownEscalationReason):
+		errors.Is(err, store.ErrUnknownEscalationReason),
+		errors.Is(err, store.ErrUnknownNoteKind):
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 	case errors.Is(err, store.ErrNotFound):
 		writeJSONError(w, http.StatusNotFound, err.Error())
