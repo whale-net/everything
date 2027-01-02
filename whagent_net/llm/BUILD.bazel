@@ -40,6 +40,7 @@ go_test(
         "cost_test.go",
         "pricing_test.go",
         "response_contract_test.go",
+        "speech_synthesis_test.go",
         "speech_test.go",
     ],
     data = [":speech_samples"],
