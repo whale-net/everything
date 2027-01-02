@@ -599,3 +599,74 @@ func TestTaskNoteStore_RecordNote_CheapExpensiveLaterKind_Persisted(t *testing.T
 	require.NoError(t, err)
 	assert.Equal(t, store.NoteKindCheapExpensiveLater, note.Kind)
 }
+
+// The deploy kind persists (the DB CHECK admits it, 043) and reads back
+// with its kind on the task's notes, stored as noted.
+func TestTaskNoteStore_RecordNote_DeployKind_PersistedAndReadBack(t *testing.T) {
+	ctx := context.Background()
+	s, db := newTaskNoteTestStore(t)
+	scopeID := newTaskNoteTestScope(t, ctx, db)
+	self := taskNoteTestSubject("agent-1")
+	taskID, _ := seedTaskNoteWorld(t, ctx, s, scopeID, self)
+
+	note, err := s.Tasks().RecordNote(ctx, store.RecordNoteParams{
+		ScopeID: scopeID, TaskID: &taskID,
+		Kind: store.NoteKindDeploy, Body: "new env var PAYMENTS_URL (prod, before rollout)",
+		Acting: self, OnBehalfOf: self,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, store.NoteKindDeploy, note.Kind)
+	assert.Equal(t, store.NoteLifecycleStatusNoted, note.CurrentStatus)
+
+	notes, err := s.Tasks().ListNotesForTask(ctx, scopeID, taskID)
+	require.NoError(t, err)
+	require.Len(t, notes, 1)
+	assert.Equal(t, store.NoteKindDeploy, notes[0].Kind)
+}
+
+// An open deploy note gates nothing (FR "An open deploy note never holds
+// up delivery"): the task is still claimed and passed through every lane
+// to Done, and its milestone still moves to in progress.
+func TestTaskNoteStore_DeployNote_GatesNothing(t *testing.T) {
+	ctx := context.Background()
+	s, db := newTaskNoteTestStore(t)
+	scopeID := newTaskNoteTestScope(t, ctx, db)
+	self := taskNoteTestSubject("agent-1")
+	taskID, _ := seedTaskNoteWorld(t, ctx, s, scopeID, self)
+
+	_, err := s.Tasks().RecordNote(ctx, store.RecordNoteParams{
+		ScopeID: scopeID, TaskID: &taskID,
+		Kind: store.NoteKindDeploy, Body: "new secret PAYMENTS_KEY (prod, after rollout)",
+		Acting: self, OnBehalfOf: self,
+	})
+	require.NoError(t, err)
+
+	sessions := store.NewSessionStore(db.Pool)
+	nextLanes := []store.Lane{store.LaneImplementation, store.LaneTesting, store.LaneValidation, store.LaneDone}
+	for i, want := range nextLanes {
+		sessionID, err := sessions.InitSession(ctx, scopeID, self, self, nil)
+		require.NoError(t, err)
+		claim, err := s.Tasks().ClaimTask(ctx, store.ClaimTaskParams{
+			ScopeID: scopeID, TaskID: taskID, SessionID: sessionID, Acting: self, OnBehalfOf: self,
+		})
+		require.NoError(t, err, "an open deploy note must not stop the claim at step %d", i)
+		result, err := s.Tasks().CompleteTask(ctx, store.CompleteTaskParams{
+			ScopeID: scopeID, TaskID: taskID, ClaimID: claim.ID, Verdict: store.VerdictPass,
+			Acting: self, OnBehalfOf: self,
+		})
+		require.NoError(t, err, "an open deploy note must not stop a pass verdict at step %d", i)
+		assert.Equal(t, want, result.ToLane)
+	}
+
+	task, err := s.Tasks().GetTaskByID(ctx, taskID)
+	require.NoError(t, err)
+	assert.Equal(t, store.LaneDone, task.CurrentLane)
+
+	_, err = s.MilestoneStatus().RecordTransition(ctx, scopeID, task.MilestoneID, store.MilestoneStatusInProgress, nil, self, self)
+	require.NoError(t, err, "an open deploy note must not hold up a milestone status change")
+
+	notes, err := s.Tasks().ListNotesForTask(ctx, scopeID, taskID)
+	require.NoError(t, err)
+	require.Len(t, notes, 1)
+	assert.Equal(t, store.NoteLifecycleStatusNoted, notes[0].CurrentStatus, "the deploy note stays open")
+}

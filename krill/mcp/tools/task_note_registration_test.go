@@ -14,6 +14,7 @@ package tools_test
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -48,12 +49,30 @@ func TestRegisterRecordNoteAndTransitionNoteLifecycle_RegistersExactlyTwoTools(t
 	t.Cleanup(func() { _ = cs.Close() })
 
 	registered := map[string]bool{}
+	var recordNoteSchema any
 	for tool, err := range cs.Tools(ctx, nil) {
 		require.NoError(t, err)
 		registered[tool.Name] = true
+		if tool.Name == "record_note" {
+			recordNoteSchema = tool.InputSchema
+		}
 	}
 
 	require.Len(t, registered, 2, "must register exactly two tools -- nothing more, nothing fewer")
 	assert.True(t, registered["record_note"], "record_note must be registered")
 	assert.True(t, registered["transition_note_lifecycle"], "transition_note_lifecycle must be registered")
+
+	// record_note's advertised kind enumeration must name deploy, so an agent
+	// reading the tool surface can choose it.
+	raw, err := json.Marshal(recordNoteSchema)
+	require.NoError(t, err)
+	var schema struct {
+		Properties map[string]struct {
+			Description string `json:"description"`
+		} `json:"properties"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &schema))
+	// Whole-word: "deployable" and "deployment" in the same description must
+	// not satisfy the check.
+	assert.Regexp(t, `\bdeploy\b`, schema.Properties["kind"].Description, "record_note must advertise the deploy kind")
 }

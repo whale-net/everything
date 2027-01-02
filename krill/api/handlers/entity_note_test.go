@@ -190,3 +190,26 @@ func TestListEntityNotesHandler_StoreError_Returns500(t *testing.T) {
 
 	assert.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
 }
+
+// TestListEntityNotesHandler_KindDeployFilter_ReturnsOnlyDeployNotes proves
+// the kind filter on a spec-axis entity's notes selects the deploy kind and
+// nothing else.
+func TestListEntityNotesHandler_KindDeployFilter_ReturnsOnlyDeployNotes(t *testing.T) {
+	entityID, scopeID := uuid.New(), uuid.New()
+	k := store.NoteEntityKindRequirement
+	deployID := uuid.New()
+	tasks := &fakeTaskStore{notesForEntity: []store.Note{
+		{ID: uuid.New(), ScopeID: scopeID, EntityKind: &k, EntityID: &entityID, Kind: store.NoteKindComment, Body: "a comment", CurrentStatus: store.NoteLifecycleStatusNoted},
+		{ID: deployID, ScopeID: scopeID, EntityKind: &k, EntityID: &entityID, Kind: store.NoteKindDeploy, Body: "a deploy need", CurrentStatus: store.NoteLifecycleStatusNoted},
+	}}
+
+	rec := serveEntityNotes(t, store.NoteEntityKindRequirement, noteScopesWith(entityID, scopeID), tasks,
+		"/entities/"+entityID.String()+"/notes?kind=deploy")
+
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var resp handlers.ListEntityNotesResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	require.Len(t, resp.Notes, 1)
+	assert.Equal(t, deployID.String(), resp.Notes[0].ID)
+	assert.Equal(t, "deploy", resp.Notes[0].Kind)
+}
