@@ -135,10 +135,11 @@ func (r *Repository) ListSensors(ctx context.Context, filter SensorFilter) ([]Se
 
 // sensorReadScope is the part of the sensor tables one caller may read.
 type sensorReadScope struct {
-	ReaderID int64
-	boards   map[int64]VisibleBoard
-	regions  map[int64]VisibleRegion
-	hidden   map[int64]bool
+	ReaderID        int64
+	boards          map[int64]VisibleBoard
+	regions         map[int64]VisibleRegion
+	locationSensors map[int64]VisibleSensor
+	hidden          map[int64]bool
 }
 
 // sensorScopeFor loads the caller's read scope. A caller with no leaflab_user
@@ -156,11 +157,15 @@ func (s *LeafLabAPIServer) sensorScopeFor(ctx context.Context) (sensorReadScope,
 	if err != nil {
 		return sensorReadScope{}, status.Errorf(codes.Internal, "list visible regions: %v", err)
 	}
+	locationSensors, err := s.repo.ListVisibleSensors(ctx, readerID)
+	if err != nil {
+		return sensorReadScope{}, status.Errorf(codes.Internal, "list visible sensors: %v", err)
+	}
 	hidden, err := s.repo.HiddenSensorIDs(ctx, readerID)
 	if err != nil {
 		return sensorReadScope{}, status.Errorf(codes.Internal, "list hidden sensors: %v", err)
 	}
-	return sensorReadScope{ReaderID: readerID, boards: boards, regions: regions, hidden: hidden}, nil
+	return sensorReadScope{ReaderID: readerID, boards: boards, regions: regions, locationSensors: locationSensors, hidden: hidden}, nil
 }
 
 // visibleSensorRows returns the sensors in scope that match req's filters.
@@ -219,7 +224,7 @@ func (s *LeafLabAPIServer) visibleSensorRows(ctx context.Context, scope sensorRe
 		}
 		out = append(out, row)
 	}
-	shared, err := s.locationSensorRows(ctx, scope, regionID)
+	shared, err := s.locationSensorRows(ctx, scope, filter, regionID)
 	if err != nil {
 		return nil, err
 	}
@@ -232,8 +237,35 @@ func (s *LeafLabAPIServer) visibleSensorRows(ctx context.Context, scope sensorRe
 // currently placed in a shared location or one of the owner's locations
 // beneath it, their location shown as the shared location's path. regionID,
 // when set, keeps only sensors inside that location's subtree.
-func (s *LeafLabAPIServer) locationSensorRows(ctx context.Context, scope sensorReadScope, regionID *int64) ([]SensorSummaryRow, error) {
-	return nil, nil
+func (s *LeafLabAPIServer) locationSensorRows(ctx context.Context, scope sensorReadScope, filter SensorFilter, regionID *int64) ([]SensorSummaryRow, error) {
+	if len(scope.locationSensors) == 0 {
+		return nil, nil
+	}
+	rows, err := s.repo.ListSensors(ctx, filter)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "list location sensors: %v", err)
+	}
+	var out []SensorSummaryRow
+	for _, row := range rows {
+		vs, ok := scope.locationSensors[row.SensorID]
+		if !ok || row.RegionID == nil {
+			continue
+		}
+		region, ok := scope.regions[*row.RegionID]
+		if !ok || !region.Shared {
+			continue
+		}
+		if regionID != nil && !slices.Contains(region.PathIDs, *regionID) {
+			continue
+		}
+		row.CurrentLocationPath = region.Path
+		row.PlacedSomewhereNotShared = false
+		if row.LastHeardAt != nil && vs.Limit != nil && !vs.Limit.From.IsZero() && row.LastHeardAt.Before(vs.Limit.From) {
+			row.LastHeardAt = nil
+		}
+		out = append(out, row)
+	}
+	return out, nil
 }
 
 // ListSensorTypes returns the alphabetically ordered distinct sensor types of
@@ -257,8 +289,17 @@ func (s *LeafLabAPIServer) ListSensorTypes(ctx context.Context, req *pb.ListSens
 	types := make([]string, 0)
 	sharedLeftOut := false
 	for _, row := range rows {
-		if scope.boards[row.BoardID].Shared && !includeShared {
-			sharedLeftOut = true
+		if board, ok := scope.boards[row.BoardID]; ok {
+			if board.Shared && !includeShared {
+				sharedLeftOut = true
+				continue
+			}
+		} else if _, ok := scope.locationSensors[row.SensorID]; ok {
+			if !includeShared {
+				sharedLeftOut = true
+				continue
+			}
+		} else {
 			continue
 		}
 		if !seen[row.SensorType] {
@@ -305,13 +346,32 @@ func (s *LeafLabAPIServer) ListSensors(ctx context.Context, req *pb.ListSensorsR
 			includeShared = true
 		}
 	}
+	if req != nil && req.RegionId != nil {
+		if r, ok := scope.regions[*req.RegionId]; ok && r.Shared {
+			includeShared = true
+		}
+	}
 	sensors := make([]*pb.SensorSummary, 0, len(rows))
 	sharedLeftOut := false
 	for _, row := range rows {
-		board := scope.boards[row.BoardID]
-		if board.Shared && !includeShared {
+		board, onBoard := scope.boards[row.BoardID]
+		locationSensor, onLocation := scope.locationSensors[row.SensorID]
+		if !onBoard && !onLocation {
+			continue
+		}
+		if onBoard && board.Shared && !includeShared {
 			sharedLeftOut = true
 			continue
+		}
+		if onLocation && !includeShared {
+			sharedLeftOut = true
+			continue
+		}
+		ownerDisplayName := board.OwnerDisplayName
+		accessLevel := boardAccessLevelString(board)
+		if onLocation {
+			ownerDisplayName = locationSensor.OwnerDisplayName
+			accessLevel = string(AccessView)
 		}
 		sensors = append(sensors, &pb.SensorSummary{
 			SensorId:                 row.SensorID,
@@ -324,8 +384,8 @@ func (s *LeafLabAPIServer) ListSensors(ctx context.Context, req *pb.ListSensorsR
 			RegionId:                 row.RegionID,
 			State:                    SensorStateOf(row.Retired, row.MissingFromReport),
 			LastHeard:                lastHeardProto(row.LastHeardAt),
-			OwnerDisplayName:         board.OwnerDisplayName,
-			AccessLevel:              boardAccessLevelString(board),
+			OwnerDisplayName:         ownerDisplayName,
+			AccessLevel:              accessLevel,
 			PlacedSomewhereNotShared: row.PlacedSomewhereNotShared,
 		})
 	}

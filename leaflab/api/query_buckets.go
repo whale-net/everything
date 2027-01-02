@@ -73,6 +73,15 @@ func bucketBounds(from, to time.Time, width time.Duration, loc *time.Location) [
 // false when none of the range falls inside the window. A nil or unlimited
 // limit clips nothing.
 func windowBounds(from, to time.Time, limit *ReadingLimit) (time.Time, time.Time, bool) {
+	if !limit.Limited() {
+		return from, to, from.Before(to)
+	}
+	if !limit.From.IsZero() && limit.From.After(from) {
+		from = limit.From
+	}
+	if limit.To != nil && limit.To.Before(to) {
+		to = *limit.To
+	}
 	return from, to, from.Before(to)
 }
 

@@ -290,6 +290,9 @@ type VisibleSensor struct {
 	OwnerDisplayName string
 	AccessLevel      AccessLevel
 	Limit            *ReadingLimit
+	// RootRegionIDs are the shared locations this sensor sits under; region
+	// intervals are walked down from them over recorded tree history.
+	RootRegionIDs []int64
 }
 
 // ListVisibleSensors returns the sensors userID reaches only through a
@@ -297,13 +300,47 @@ type VisibleSensor struct {
 // the caller may already see stay on that board's answer. userID 0 returns an
 // empty map.
 func (r *Repository) ListVisibleSensors(ctx context.Context, userID int64) (map[int64]VisibleSensor, error) {
-	return map[int64]VisibleSensor{}, nil
+	out := map[int64]VisibleSensor{}
+	if userID == 0 {
+		return out, nil
+	}
+	res, err := r.loadAccessResolver(ctx, userID)
+	if err != nil {
+		return nil, fmt.Errorf("list visible sensors for user %d: %w", userID, err)
+	}
+	for sensorID, g := range res.householdLocationSensors {
+		if res.boardAnswer(Thing{Kind: ThingBoard, ID: g.boardID}).MaySee {
+			continue
+		}
+		limit := g.limit
+		limit.RegionIDs = append([]int64(nil), g.limit.RegionIDs...)
+		out[sensorID] = VisibleSensor{
+			SensorID:         sensorID,
+			BoardID:          g.boardID,
+			OwnerDisplayName: g.ownerDisplayName,
+			AccessLevel:      AccessView,
+			Limit:            &limit,
+			RootRegionIDs:    append([]int64(nil), g.rootRegionIDs...),
+		}
+	}
+	return out, nil
 }
 
 // regionShareLeftOut reports whether a region read left out locations shared
 // with the caller's household because neither include_shared nor the named
 // root asked for them (M17-05).
 func (s *LeafLabAPIServer) regionShareLeftOut(ctx context.Context, scope sensorReadScope, req *pb.GetRegionTreeRequest) (bool, error) {
+	if req.GetIncludeShared() {
+		return false, nil
+	}
+	if req.RootRegionId != 0 && scope.regions[req.RootRegionId].Shared {
+		return false, nil
+	}
+	for _, r := range scope.regions {
+		if r.Shared {
+			return true, nil
+		}
+	}
 	return false, nil
 }
 
@@ -408,6 +445,22 @@ func (s *LeafLabAPIServer) visibleSensor(ctx context.Context, sensorID int64) (V
 		return VisibleBoard{}, notFound
 	}
 	return v, nil
+}
+
+// visibleLocationSensor returns the sensor if the caller reaches it only
+// through a household location share (M17-05). ok is false when it is not
+// such a sensor.
+func (s *LeafLabAPIServer) visibleLocationSensor(ctx context.Context, sensorID int64) (VisibleSensor, bool, error) {
+	readerID, err := s.callerUserIDForRead(ctx)
+	if err != nil {
+		return VisibleSensor{}, false, err
+	}
+	sensors, err := s.repo.ListVisibleSensors(ctx, readerID)
+	if err != nil {
+		return VisibleSensor{}, false, status.Errorf(codes.Internal, "list visible sensors: %v", err)
+	}
+	v, ok := sensors[sensorID]
+	return v, ok, nil
 }
 
 // visibleRegion returns the region if the caller owns it, else NotFound.

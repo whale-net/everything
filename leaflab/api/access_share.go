@@ -48,6 +48,7 @@ type householdBoardGrant struct {
 type householdLocationGrant struct {
 	shareID          int64
 	regionID         int64
+	ownerUserID      int64
 	validFrom        time.Time
 	ownerDisplayName string
 }
@@ -63,6 +64,19 @@ type householdLocationRegion struct {
 	parentID         *int64
 	ownerDisplayName string
 	from             time.Time
+}
+
+// householdLocationSensor is one sensor the caller reaches only through a
+// household location share (M17-05): the owner's sensor currently placed in a
+// shared location subtree, with the location window its readings and placement
+// periods obey.
+type householdLocationSensor struct {
+	sensorID         int64
+	boardID          int64
+	shareID          int64
+	ownerDisplayName string
+	rootRegionIDs    []int64
+	limit            ReadingLimit
 }
 
 // friendGrant is one open board share joined to the board's still-open

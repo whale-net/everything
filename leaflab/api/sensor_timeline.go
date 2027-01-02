@@ -69,7 +69,39 @@ type SensorHistory struct {
 // one of the owner's locations beneath it, overlapping [From, To) and clipped
 // to it, are kept. A nil or unlimited limit returns the spans unchanged.
 func limitSensorRegions(regions []TimelineValue[TimelineRegion], limit *ReadingLimit) []TimelineValue[TimelineRegion] {
-	return regions
+	if !limit.Limited() {
+		return regions
+	}
+	var allowed map[int64]bool
+	if len(limit.RegionIDs) > 0 {
+		allowed = make(map[int64]bool, len(limit.RegionIDs))
+		for _, id := range limit.RegionIDs {
+			allowed[id] = true
+		}
+	}
+	out := make([]TimelineValue[TimelineRegion], 0, len(regions))
+	for _, span := range regions {
+		if allowed != nil && !allowed[span.Value.RegionID] {
+			continue
+		}
+		if !limit.From.IsZero() && span.From.Before(limit.From) {
+			span.From = limit.From
+		}
+		if limit.To != nil && span.To != nil && span.To.After(*limit.To) {
+			clipped := *limit.To
+			span.To = &clipped
+		} else if limit.To != nil && span.To == nil && span.From.After(*limit.To) {
+			continue
+		}
+		if span.To != nil && !span.To.After(span.From) {
+			continue
+		}
+		if limit.To != nil && !span.From.Before(*limit.To) {
+			continue
+		}
+		out = append(out, span)
+	}
+	return out
 }
 
 // TimelinePeriod is a stretch of unchanged name, wiring and region.
@@ -260,11 +292,22 @@ func (s *LeafLabAPIServer) GetBoardSensorTimeline(ctx context.Context, req *pb.G
 			h.Regions = nil
 			current.Wiring = TimelineWiring{}
 		} else {
-			for i := range h.Regions {
-				if _, ok := ownedRegions[h.Regions[i].Value.RegionID]; !ok {
-					h.Regions[i].Value.Name = ""
+			kept := make([]TimelineValue[TimelineRegion], 0, len(h.Regions))
+			for _, span := range h.Regions {
+				r, ok := ownedRegions[span.Value.RegionID]
+				if !ok {
+					span.Value.Name = ""
+					kept = append(kept, span)
+					continue
 				}
+				if r.Shared && !r.HistoryFrom.IsZero() {
+					kept = append(kept, limitSensorRegions([]TimelineValue[TimelineRegion]{span},
+						&ReadingLimit{RegionIDs: []int64{r.RegionID}, From: r.HistoryFrom})...)
+					continue
+				}
+				kept = append(kept, span)
 			}
+			h.Regions = kept
 		}
 		for _, p := range DeriveSensorTimeline(h, current, end) {
 			out := &pb.SensorTimelinePeriod{
