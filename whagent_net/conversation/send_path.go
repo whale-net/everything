@@ -108,9 +108,9 @@ func (c *Client) resolve(ctx context.Context, user User) (sessionID string, repl
 	if err != nil {
 		return "", false, tr, &Result{Outcome: OutcomeUnavailable, Cause: CauseUnavailable}
 	}
-	if found && (rec.Issuer != user.Issuer || rec.Subject != user.Subject) {
-		// Another identity's conversation: never read or write it. This send
-		// starts the user's own.
+	if found && (rec.SessionID == "" || rec.Issuer != user.Issuer || rec.Subject != user.Subject) {
+		// No session, or another identity's conversation: never read or write
+		// it. This send starts the user's own.
 		found = false
 	}
 	if found {
@@ -127,7 +127,9 @@ func (c *Client) resolve(ctx context.Context, user User) (sessionID string, repl
 		case isEndedState(sess.GetState()):
 			found, replaced = false, true
 		case !sess.GetPrivateSessions():
-			// Fail closed: a non-private session gets no text or context.
+			// Fail closed: a non-private session gets no text or context, and is
+			// cleared so it is not kept as the user's conversation.
+			c.clearRecord(ctx, user)
 			return "", false, tr, &Result{Outcome: OutcomeMisconfigured, Cause: CauseMisconfigured}
 		}
 	}
@@ -147,6 +149,19 @@ func (c *Client) resolve(ctx context.Context, user User) (sessionID string, repl
 		}
 	}
 	return rec.SessionID, replaced, tr, nil
+}
+
+// clearRecord stores an empty record for user, so the next send starts a new
+// session. It runs under the user's lock; it survives caller cancellation so
+// the clear is not lost.
+func (c *Client) clearRecord(ctx context.Context, user User) {
+	if err := c.cfg.Store.Put(context.WithoutCancel(ctx), user.ID, Record{}); err != nil {
+		// The refusal stands: the next send checks the session again.
+		c.log.LogAttrs(ctx, slog.LevelError, "conversation record not cleared",
+			slog.String(events.AttrUserIss, user.Issuer),
+			slog.String(events.AttrUserSub, user.Subject),
+		)
+	}
 }
 
 // startSession starts a session for the user's identity.

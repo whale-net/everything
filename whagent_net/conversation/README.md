@@ -13,8 +13,9 @@ user. A host wires its own conversation table (`Store`) and usage limits
 - **Identity.** `User.Issuer` and `User.Subject` are sent as `on_behalf_of`.
   An empty issuer or subject starts, reads and sends nothing.
 - **Private sessions.** `Session.private_sessions` is checked before every
-  turn. A non-private session gets no text or context and is not kept as the
-  user's conversation.
+  turn. A non-private session gets no text or context; its record is cleared,
+  so it is not kept as the user's conversation and the next send starts a new
+  private one.
 - **Hook.** `Reserve` runs before any send. A refusal sends nothing. `Release`
   runs exactly once when an allowed send is not accepted as a turn.
 - **Locks.** `Store.Lock` must span replicas, so concurrent first messages

@@ -26,7 +26,8 @@ type Store interface {
 	Lock(ctx context.Context, userID string) (unlock func(), err error)
 	// Get returns the user's record; ok is false when none exists.
 	Get(ctx context.Context, userID string) (rec Record, ok bool, err error)
-	// Put stores rec as the user's record, replacing any prior one.
+	// Put stores rec as the user's record, replacing any prior one. A zero
+	// Record clears it.
 	Put(ctx context.Context, userID string, rec Record) error
 }
 
