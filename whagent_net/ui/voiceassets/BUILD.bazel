@@ -24,6 +24,8 @@ sh_test(
         "audio_store.js",
         "audio_store_test.mjs",
         "fake_indexeddb.mjs",
+        "recorder.js",
+        "recorder_test.mjs",
         "signout.js",
         "signout_test.mjs",
         "//tools/openscad:node_bin",

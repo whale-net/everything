@@ -46,6 +46,7 @@ go_test(
         "session_test.go",
         "session_sources_test.go",
         "session_usage_test.go",
+        "voice_test.go",
     ],
     embed = [":components"],
     deps = [
