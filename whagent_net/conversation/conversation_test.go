@@ -289,11 +289,23 @@ func TestConversationSendNeverUsesNonPrivateSession(t *testing.T) {
 		if sent := rig.fake.SentTurns(sessionID); len(sent) != 1 {
 			t.Fatalf("turns sent on non-private session = %d, want 1", len(sent))
 		}
-		if rig.storedSessionID(t) != sessionID {
-			t.Fatal("record changed on a misconfigured send")
+		rec, _, _ := rig.store.Get(context.Background(), conversationTestUser.ID)
+		if rec.SessionID != "" {
+			t.Fatal("non-private session still stored as the user's conversation")
 		}
 		if _, releases := rig.hook.counts(); releases != 1 {
 			t.Fatalf("releases = %d, want 1", releases)
+		}
+		// The next send starts a new private session; the old one gets no more turns.
+		rig.sendAccepted(t, "third")
+		if rig.storedSessionID(t) == sessionID {
+			t.Fatal("next send reused the non-private session")
+		}
+		if n := rig.fake.Calls("StartSession"); n != 2 {
+			t.Fatalf("StartSession calls = %d, want 2", n)
+		}
+		if sent := rig.fake.SentTurns(sessionID); len(sent) != 1 {
+			t.Fatalf("turns sent on non-private session = %d, want 1", len(sent))
 		}
 	})
 }
