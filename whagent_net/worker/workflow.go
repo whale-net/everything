@@ -658,10 +658,13 @@ func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTur
 	}
 
 	var built BuildContextResult
+	// No GetVersion gate: activity inputs are not re-compared on replay, and
+	// a run from before this deploy only ever signalled an empty HostContext.
 	buildIn := BuildContextInput{
 		SessionID:           sessionID,
 		Turn:                turn,
 		Input:               in.Input,
+		HostContext:         in.HostContext,
 		DefinitionID:        resolved.DefinitionID,
 		ContextChainVersion: int(contextChainVersion),
 	}
@@ -884,6 +887,7 @@ func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTur
 				SessionID:           sessionID,
 				Turn:                turn,
 				Input:               in.Input,
+				HostContext:         in.HostContext,
 				DefinitionID:        resolved.DefinitionID,
 				ContextChainVersion: int(contextChainVersion),
 			}

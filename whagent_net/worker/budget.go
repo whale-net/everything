@@ -146,9 +146,26 @@ func eventCharge(ev events.Event) int {
 			return 0
 		}
 		return len(clampToolResultContent(payload.Content))
+	case ev.Type == events.EventTypeHostContext:
+		var payload events.HostContextEventPayload
+		if err := json.Unmarshal(ev.Payload, &payload); err != nil {
+			return 0
+		}
+		return len(renderHostContextMessage(payload.Context))
 	default:
 		return 0
 	}
+}
+
+// pairedWithHostContext reports whether evs[i] is a user_message whose turn
+// also committed a host_context event immediately before it. BuildContext
+// appends the two back-to-back, so they are one unit: fitToBudget and the
+// window cuts keep or drop both together, never the user_message alone.
+func pairedWithHostContext(evs []events.Event, i int) bool {
+	return i > 0 && i < len(evs) &&
+		evs[i].Type == events.EventTypeUserMessage &&
+		evs[i-1].Type == events.EventTypeHostContext &&
+		evs[i-1].Turn == evs[i].Turn
 }
 
 // fitToBudget returns the subset of evs that fits within budget once
@@ -202,6 +219,16 @@ func fitToBudget(toolDefs []llm.ToolDefinition, evs []events.Event, budget, fixe
 	kept := make([]events.Event, 0, len(evs))
 	used := 0
 	for i := len(evs) - 1; i >= 0; i-- {
+		if pairedWithHostContext(evs, i) {
+			c := eventCharge(evs[i]) + eventCharge(evs[i-1])
+			if used+c > remaining {
+				break
+			}
+			used += c
+			kept = append(kept, evs[i], evs[i-1])
+			i--
+			continue
+		}
 		c := eventCharge(evs[i])
 		if used+c > remaining {
 			break
@@ -265,6 +292,9 @@ func floorWindow(evs []events.Event) []events.Event {
 		if start > 0 {
 			start--
 		}
+	}
+	if pairedWithHostContext(evs, start) {
+		start--
 	}
 	return evs[start:]
 }

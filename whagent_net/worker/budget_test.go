@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -435,4 +436,51 @@ func TestFitToBudget_FixedChargeAtOrOverBudget_FloorWindow(t *testing.T) {
 		require.Len(t, kept, minFloorEvents)
 		assert.Equal(t, evs[2].EventID, kept[0].EventID)
 	}
+}
+
+// hostContextBudgetTestEvent builds a host_context event for turn carrying
+// hostContext, the shape BuildContext commits ahead of a turn's user_message.
+func hostContextBudgetTestEvent(t *testing.T, seq int64, turn int, hostContext string) events.Event {
+	t.Helper()
+	payload, err := json.Marshal(events.HostContextEventPayload{Context: hostContext})
+	require.NoError(t, err)
+	return events.Event{
+		EventID: uuid.New(), SessionID: uuid.New(), Seq: seq, Turn: turn,
+		Type: events.EventTypeHostContext, Payload: payload, CommittedAt: time.Now(),
+	}
+}
+
+// TestFitToBudget_HostContextNeverKeptWithoutItsUserMessage proves a
+// turn's host_context and user_message are one unit. The budget here fits
+// the user_message alone but not the pair, so a per-event fill would keep
+// the user message and drop its host context. The pair stays together
+// (the floor window keeps the newest turn whole).
+func TestFitToBudget_HostContextNeverKeptWithoutItsUserMessage(t *testing.T) {
+	host := hostContextBudgetTestEvent(t, 2, 2, strings.Repeat("h", 400))
+	user := fitToBudgetTestEvent(t, 3, 50)
+	user.Turn = 2
+	evs := []events.Event{fitToBudgetTestEvent(t, 1, 10), host, user}
+
+	budget := eventCharge(user) + eventCharge(host) - 1
+	got := fitToBudget(nil, evs, budget, 0)
+
+	require.Len(t, got, 2)
+	assert.Equal(t, events.EventTypeHostContext, got[0].Type)
+	assert.Equal(t, events.EventTypeUserMessage, got[1].Type)
+}
+
+// TestFitToBudget_HostContextKeptInSeqOrderWhenItFits proves that when the
+// budget holds the whole pair, host_context stays directly before its
+// user_message in the kept window.
+func TestFitToBudget_HostContextKeptInSeqOrderWhenItFits(t *testing.T) {
+	host := hostContextBudgetTestEvent(t, 2, 2, "page: /orders")
+	user := fitToBudgetTestEvent(t, 3, 20)
+	user.Turn = 2
+	evs := []events.Event{fitToBudgetTestEvent(t, 1, 10), host, user}
+
+	got := fitToBudget(nil, evs, 1_000, 0)
+
+	require.Len(t, got, 3)
+	assert.Equal(t, events.EventTypeHostContext, got[1].Type)
+	assert.Equal(t, events.EventTypeUserMessage, got[2].Type)
 }
