@@ -127,7 +127,7 @@ whagent_client_secret = os.environ.get('WHAGENT_CLIENT_SECRET', '')
 # (FCM_QUEUE_API_TOKEN) and must be set in .env outside local dev.
 fcm_mcp_audience = os.environ.get(
     'FCM_MCP_AUDIENCE',
-    'http://friendly-computing-machine-queue-mcp.{}.svc.cluster.local:8000/'.format(namespace),
+    'http://friendly-computing-machine-queue-mcp-dev-service.{}.svc.cluster.local:8000/'.format(namespace),
 )
 fcm_mcp_whagent_jwks_url = os.environ.get(
     'FCM_MCP_WHAGENT_JWKS_URL',

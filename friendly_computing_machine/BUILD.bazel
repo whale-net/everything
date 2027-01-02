@@ -113,11 +113,17 @@ release_app(
 )
 
 # Queue MCP tool server (Go). It reads queue data only through FCM's Python
-# queue API, for the person verified from the whagent-net token. Its Service
-# is static: friendly-computing-machine-queue-mcp, port 8000.
+# queue API, for the person verified from the whagent-net token. The chart
+# renders its Service as <app>-<env>-service (dev:
+# friendly-computing-machine-queue-mcp-dev-service, port 8000); FCM_MCP_AUDIENCE
+# must use that exact address.
 release_app(
     name = "queue-mcp",
     app_type = "internal-api",
+    args = [
+        "--log-otlp",
+        "--log-tracing",
+    ],
     binary_name = "//friendly_computing_machine/mcp:queue_mcp",
     description = "Queue MCP tool server for whagent-net: reads FCM queue data through the queue API, for the verified person",
     domain = "friendly-computing-machine",
