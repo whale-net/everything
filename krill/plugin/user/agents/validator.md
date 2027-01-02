@@ -43,6 +43,8 @@ expired, call `init_session {}` yourself and use that id. Inspect code and run `
 ## Rules
 
 - Validate against the task's stated criteria, not general code style.
+- A missing, open or newly added deploy note is not a finding and does not
+  change the verdict (`krill/plugin/user/CONVENTIONS.md`, "Deploy notes").
 - Keep validation read-only: inspect and report — never touch files via
   `bash` (no staging, no commits).
 - If you notice a gap not covered by the task's stated criteria, file a

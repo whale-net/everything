@@ -597,3 +597,93 @@ func TestConsoleCountTools_OptionalNarrowingIsNotRequiredInSchema(t *testing.T) 
 	assert.Contains(t, mustSchemaFields(t, schemas["console_overview_counts"]), "product_id",
 		"console_overview_counts must advertise the narrowing it applies to all four queues")
 }
+
+// TestConsoleQueueTools_KindPassThrough proves list_open_notes takes the
+// optional kind narrowing and hands it to the store as the NoteKind it
+// names, and that an absent kind leaves the read unnarrowed.
+func TestConsoleQueueTools_KindPassThrough(t *testing.T) {
+	tasks := &consoleFilterTaskStore{}
+	cs := connectConsoleFilterTools(t, tasks)
+
+	callConsoleTool(t, cs, "list_open_notes", "notes", map[string]any{
+		"scope_id": uuid.New().String(),
+		"kind":     "deploy",
+	})
+	assert.Equal(t, store.NoteKindDeploy, tasks.notesParams.Kind)
+
+	callConsoleTool(t, cs, "list_open_notes", "notes", map[string]any{"scope_id": uuid.New().String()})
+	assert.Empty(t, tasks.notesParams.Kind, "an absent kind must keep every kind, exactly as before the filter existed")
+}
+
+// TestConsoleQueueTools_UnknownKind_IsToolError: an unknown kind is a tool
+// error, refused by the real store before it touches the pool.
+func TestConsoleQueueTools_UnknownKind_IsToolError(t *testing.T) {
+	cs := connectConsoleFilterTools(t, store.New(nil).Tasks())
+	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{
+		Name:      "list_open_notes",
+		Arguments: map[string]any{"scope_id": uuid.New().String(), "kind": "bogus"},
+	})
+	require.NoError(t, err)
+	require.True(t, res.IsError, "an unknown kind must be a tool error, never an empty page")
+	assert.Contains(t, discoveryTextOf(res), store.ErrUnknownNoteKind.Error())
+}
+
+// TestConsoleCountTools_KindPassThrough proves count_open_notes takes the
+// same kind list_open_notes takes and hands it to the store, and that an
+// absent kind leaves the count unnarrowed.
+func TestConsoleCountTools_KindPassThrough(t *testing.T) {
+	fake := &consoleCountTaskStore{}
+	cs := connectConsoleCountTools(t, fake)
+
+	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{
+		Name:      "count_open_notes",
+		Arguments: map[string]any{"scope_id": uuid.New().String(), "kind": "deploy"},
+	})
+	require.NoError(t, err)
+	require.False(t, res.IsError, "unexpected tool error: %s", discoveryTextOf(res))
+	assert.Equal(t, store.NoteKindDeploy, fake.notes.Kind)
+
+	_, err = cs.CallTool(context.Background(), &mcp.CallToolParams{
+		Name:      "count_open_notes",
+		Arguments: map[string]any{"scope_id": uuid.New().String()},
+	})
+	require.NoError(t, err)
+	assert.Empty(t, fake.notes.Kind, "an absent kind must keep every kind")
+}
+
+// TestConsoleCountTools_UnknownKind_IsToolError: an unknown kind is a tool
+// error, never a count of zero.
+func TestConsoleCountTools_UnknownKind_IsToolError(t *testing.T) {
+	cs := connectConsoleCountTools(t, store.New(nil).Tasks())
+	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{
+		Name:      "count_open_notes",
+		Arguments: map[string]any{"scope_id": uuid.New().String(), "kind": "bogus"},
+	})
+	require.NoError(t, err)
+	require.True(t, res.IsError, "an unknown kind must be a tool error, never a count of zero")
+	assert.Contains(t, discoveryTextOf(res), store.ErrUnknownNoteKind.Error())
+}
+
+// TestConsoleCountTools_KindOnlyOnCountOpenNotes: only count_open_notes
+// advertises kind; the other counts would silently ignore it.
+func TestConsoleCountTools_KindOnlyOnCountOpenNotes(t *testing.T) {
+	cs := connectConsoleCountTools(t, &consoleCountTaskStore{})
+
+	inputProps := map[string]bool{}
+	for tool, err := range cs.Tools(context.Background(), nil) {
+		require.NoError(t, err)
+		raw, err := json.Marshal(tool.InputSchema)
+		require.NoError(t, err)
+		var schema struct {
+			Properties map[string]json.RawMessage `json:"properties"`
+		}
+		require.NoError(t, json.Unmarshal(raw, &schema))
+		_, hasKind := schema.Properties["kind"]
+		inputProps[tool.Name] = hasKind
+	}
+
+	assert.True(t, inputProps["count_open_notes"], "count_open_notes must take kind, as list_open_notes does")
+	for _, name := range []string{"count_claimed_tasks", "count_cancelled_tasks", "count_escalated_tasks", "console_overview_counts"} {
+		assert.False(t, inputProps[name], "%s must not take a note kind", name)
+	}
+}

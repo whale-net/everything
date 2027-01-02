@@ -78,6 +78,11 @@ claim with no lane change so the task goes back to claimable.
 
 ## Rules
 
+- Deployment needs: when your change introduces a new deployable app, a new
+  or renamed environment variable, or a new secret that no deploy note on your
+  task covers (any status), `record_note {krill_session_id, task_id, kind:
+  "deploy", body}` (`krill/plugin/user/CONVENTIONS.md`, "Deploy notes"). Name
+  a secret, never its value.
 - Stay inside the task's stated scope. If you notice unrelated work, file a
   scope note: `record_note {krill_session_id, task_id, kind: "scope-note",
   body: "..."}`; `planner`'s triage step reads these via

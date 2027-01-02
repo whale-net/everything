@@ -115,6 +115,10 @@ type App struct {
 	// Tests set it because cookie-backed test sessions do not persist roles.
 	sessionRoles func(r *http.Request) ([]string, error)
 
+	// accessToken overrides how the operator's access token is read and refreshed;
+	// nil uses app.auth.GetAccessToken.
+	accessToken func(r *http.Request) (string, error)
+
 	// roles maps realm roles to personas at credential-mint time.
 	roles server.RoleConfig
 
@@ -458,6 +462,14 @@ func (app *App) readerRoute(next http.HandlerFunc) http.HandlerFunc {
 			}
 			if _, ok := app.roles.ResolvePersona(roles); !ok {
 				http.Error(w, "forbidden: reader or operator role required", http.StatusForbidden)
+				return
+			}
+			// Keep the upstream SSO session alive on reads and bounce dead sessions
+			// to sign-in before the operator clicks a write control.
+			if _, err := app.requestAccessToken(r); err != nil {
+				logger.Warn("access token unavailable on page load; redirecting to sign in",
+					"method", r.Method, "path", r.URL.Path, "error", err)
+				app.redirectToSignIn(w, r)
 				return
 			}
 		}

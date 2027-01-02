@@ -191,6 +191,7 @@ type listOpenNotesInput struct {
 	ScopeID     string `json:"scope_id" jsonschema:"The scope to query, as a UUID string (NFR1)."`
 	ProductID   string `json:"product_id,omitempty" jsonschema:"Optional product to narrow to; a note on a spec entity counts when that entity belongs to the product."`
 	MilestoneID string `json:"milestone_id,omitempty" jsonschema:"Optional milestone or milepebble to narrow to; a note on a spec entity has none and is excluded."`
+	Kind        string `json:"kind,omitempty" jsonschema:"Optional note kind to narrow to, e.g. scope-note or deploy; absent returns every kind. An unrecognised kind is rejected."`
 	PageSize    int    `json:"page_size,omitempty" jsonschema:"Optional page size, up to the server-enforced maximum (NFR6); absent or zero applies the default."`
 	PageToken   string `json:"page_token,omitempty" jsonschema:"Optional continuation token from a prior page's next_token (NFR6)."`
 }
@@ -229,6 +230,7 @@ func RegisterListOpenNotes(reg *server.Registry, tasks store.TaskStore) {
 		page, err := tasks.ListOpenNotes(ctx, store.ListOpenNotesParams{
 			ScopeID:       scopeID,
 			ConsoleFilter: filter,
+			Kind:          store.NoteKind(in.Kind),
 			Page: store.PageParams{
 				PageSize:          in.PageSize,
 				ContinuationToken: in.PageToken,

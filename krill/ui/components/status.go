@@ -218,6 +218,8 @@ func NoteKindStyle(kind string) StatusStyle {
 		return StatusStyle{htmxui.BadgeNeutral, htmxui.BadgeSizeSM, false}
 	case "cheap-expensive-later":
 		return StatusStyle{htmxui.BadgeSecondary, htmxui.BadgeSizeSM, false}
+	case "deploy":
+		return StatusStyle{htmxui.BadgePrimary, htmxui.BadgeSizeSM, false}
 	default:
 		return StatusStyle{htmxui.BadgeNeutral, htmxui.BadgeSizeSM, false}
 	}
