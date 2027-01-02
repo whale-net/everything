@@ -822,3 +822,21 @@ py_test(
         "//friendly_computing_machine/src/migrations:migrations",
     ],
 )
+
+# Agent join/decline: one transaction per call, repeats keyed by
+# (tool, person, key), and the deadline's unconfirmed outcome (real Postgres).
+py_test(
+    name = "test_queue_answer_dal",
+    size = "medium",
+    srcs = [
+        "conftest.py",
+        "postgres_support.py",
+        "db/test_queue_answer_dal.py",
+    ],
+    data = ["//friendly_computing_machine/src/migrations:migration_versions"],
+    tags = ["fcm-postgres"],
+    deps = [
+        "//friendly_computing_machine/src:fcm_lib",
+        "//friendly_computing_machine/src/migrations:migrations",
+    ],
+)
