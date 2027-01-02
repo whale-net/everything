@@ -15,6 +15,7 @@ from datetime import timedelta
 from typing import Optional
 
 from temporalio import workflow
+from temporalio.common import RetryPolicy
 
 from friendly_computing_machine.src.friendly_computing_machine.models.slack import (
     SlackThreadSessionStatusEnum,
@@ -54,6 +55,10 @@ SESSION_STATE_FAILED = 5
 SESSION_STATE_CAPPED = 6
 
 POLL_INTERVAL = timedelta(seconds=2)
+# Slack updates fail deterministically for permanent errors (e.g. a reply
+# over Slack's max message length); cap retries so one bad update cannot
+# stall the thread workflow forever on Temporal's unlimited default.
+SLACK_ACTIVITY_RETRY = RetryPolicy(maximum_attempts=3)
 TURN_TIMEOUT = timedelta(minutes=5)
 IDLE_TIMEOUT = timedelta(minutes=30)
 ACTIVITY_TIMEOUT = timedelta(seconds=20)
@@ -226,6 +231,7 @@ class SlackThreadAgentWorkflow:
                     ),
                 ),
                 start_to_close_timeout=ACTIVITY_TIMEOUT,
+                retry_policy=SLACK_ACTIVITY_RETRY,
             )
             raise
         session_id = start_result.session_id
@@ -251,6 +257,7 @@ class SlackThreadAgentWorkflow:
                 text=f"Started a whagent-net session: {session_link}",
             ),
             start_to_close_timeout=ACTIVITY_TIMEOUT,
+            retry_policy=SLACK_ACTIVITY_RETRY,
         )
         current_ts = await workflow.execute_activity(
             post_slack_thread_message_activity,
@@ -260,6 +267,7 @@ class SlackThreadAgentWorkflow:
                 text=THINKING_TEXT,
             ),
             start_to_close_timeout=ACTIVITY_TIMEOUT,
+            retry_policy=SLACK_ACTIVITY_RETRY,
         )
 
         since_seq = 0
@@ -275,21 +283,33 @@ class SlackThreadAgentWorkflow:
                         ts=current_ts,
                     ),
                     start_to_close_timeout=ACTIVITY_TIMEOUT,
+                    retry_policy=SLACK_ACTIVITY_RETRY,
                 )
                 logger.info(
                     "suppressed <skip-reply> turn on whagent session=%s", session_id
                 )
             else:
-                await workflow.execute_activity(
-                    update_slack_message_activity,
-                    UpdateSlackMessageParams(
-                        channel_id=params.channel_slack_id,
-                        ts=current_ts,
-                        text=final_text,
-                        markdown=True,
-                    ),
-                    start_to_close_timeout=ACTIVITY_TIMEOUT,
-                )
+                try:
+                    await workflow.execute_activity(
+                        update_slack_message_activity,
+                        UpdateSlackMessageParams(
+                            channel_id=params.channel_slack_id,
+                            ts=current_ts,
+                            text=final_text,
+                            markdown=True,
+                        ),
+                        start_to_close_timeout=ACTIVITY_TIMEOUT,
+                        retry_policy=SLACK_ACTIVITY_RETRY,
+                    )
+                except Exception:
+                    # The update exhausted its fixed retries (e.g. the reply
+                    # exceeds Slack's max message length); log and keep the
+                    # thread alive for the next turn instead of stalling.
+                    logger.exception(
+                        "failed to update placeholder message channel=%s ts=%s",
+                        params.channel_slack_id,
+                        current_ts,
+                    )
             self._queue.turn_in_flight = False
 
             if not self._queue.has_pending() and not self._stop_requested:
@@ -325,6 +345,7 @@ class SlackThreadAgentWorkflow:
                     text=THINKING_TEXT,
                 ),
                 start_to_close_timeout=ACTIVITY_TIMEOUT,
+                retry_policy=SLACK_ACTIVITY_RETRY,
             )
 
             self._queue.turn_in_flight = True
