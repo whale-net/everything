@@ -356,6 +356,40 @@ func householdStatus(err error) *status.Status {
 	return gs.GRPCStatus()
 }
 
+// ownerOnlyRefusalPrefix is the start of the one refusal a household member
+// gets for an action that stays with the shared item's owner (M17-07).
+const ownerOnlyRefusalPrefix = "this action belongs to the owner"
+
+// ownerOnlyRefusalMessage returns the API's "belongs to the owner" message
+// when a write was refused because the action belongs to the shared board's or
+// location's owner (FR 97f0781c), and false for any other refusal. The UI
+// shows that message verbatim instead of its own non-owner wording.
+func ownerOnlyRefusalMessage(err error) (string, bool) {
+	st := householdStatus(err)
+	if st == nil || st.Code() != codes.PermissionDenied {
+		return "", false
+	}
+	if !strings.HasPrefix(st.Message(), ownerOnlyRefusalPrefix) {
+		return "", false
+	}
+	return st.Message(), true
+}
+
+// householdLabel words the caller's own household for the share panels and
+// confirmations; empty while the caller is in no household.
+func householdLabel(resp *leaflabapipb.GetHouseholdResponse) string {
+	if resp == nil || !resp.GetHasHousehold() {
+		return ""
+	}
+	if resp.GetCallerIsManager() {
+		return "your household"
+	}
+	if name := strings.TrimSpace(resp.GetManagerDisplayName()); name != "" {
+		return name + "'s household"
+	}
+	return "your household"
+}
+
 // createHouseholdErrorMessage turns a CreateHousehold error into what the
 // page shows.
 func createHouseholdErrorMessage(err error) string {

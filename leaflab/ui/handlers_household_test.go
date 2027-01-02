@@ -155,6 +155,12 @@ func (f *setupProposalHandlerFake) GetHousehold(context.Context, *leaflabapipb.G
 }
 
 func (f *sharingHandlerFake) GetHousehold(context.Context, *leaflabapipb.GetHouseholdRequest, ...grpc.CallOption) (*leaflabapipb.GetHouseholdResponse, error) {
+	if f.householdErr != nil {
+		return nil, f.householdErr
+	}
+	if f.householdResp != nil {
+		return f.householdResp, nil
+	}
 	return &leaflabapipb.GetHouseholdResponse{}, nil
 }
 

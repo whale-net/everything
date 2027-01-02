@@ -55,6 +55,9 @@ func (app *App) handleRetireSensor(w http.ResponseWriter, r *http.Request) {
 }
 
 func retireSensorErrorMessage(err error) string {
+	if refusal, ok := ownerOnlyRefusalMessage(err); ok {
+		return refusal
+	}
 	switch status.Code(err) {
 	case codes.PermissionDenied:
 		return "You do not own this board."

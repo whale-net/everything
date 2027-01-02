@@ -33,6 +33,11 @@ type boardDashboardFakeAPIClient struct {
 	listSensorsReqs []*leaflabapipb.ListSensorsRequest
 }
 
+// ListBoardsWithState answers no shared boards: these fakes see only own boards.
+func (f *boardDashboardFakeAPIClient) ListBoardsWithState(context.Context, *leaflabapipb.ListBoardsWithStateRequest, ...grpc.CallOption) (*leaflabapipb.ListBoardsWithStateResponse, error) {
+	return &leaflabapipb.ListBoardsWithStateResponse{}, nil
+}
+
 func (f *boardDashboardFakeAPIClient) GetUserSettings(ctx context.Context, in *leaflabapipb.GetUserSettingsRequest, opts ...grpc.CallOption) (*leaflabapipb.GetUserSettingsResponse, error) {
 	if f.userSettingsErr != nil {
 		return nil, f.userSettingsErr

@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/a-h/templ"
+
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -46,7 +48,7 @@ import (
 func (app *App) handleRegions(w http.ResponseWriter, r *http.Request) {
 	user := htmxauth.GetUser(r.Context())
 
-	resp, err := app.api.GetRegionTree(r.Context(), 0)
+	resp, err := app.api.GetRegionTree(r.Context(), 0, true)
 	if err != nil {
 		if app.redirectToLoginOnUnauthenticated(w, r, err) {
 			return
@@ -57,7 +59,8 @@ func (app *App) handleRegions(w http.ResponseWriter, r *http.Request) {
 	// resp.GetRegions() on a nil resp (the err != nil path above) is safe:
 	// generated proto getters nil-check their receiver and return the zero
 	// value. On success, the rendered forest doubles as the pickers' option
-	// source -- the top-level view already contains every region.
+	// source -- though the create and re-parent pickers offer only the
+	// caller's own locations, never one shared with their household.
 	layoutData := app.supportLayout(r.Context(), components.LayoutData{
 		Title:         "Regions",
 		User:          user,
@@ -68,9 +71,10 @@ func (app *App) handleRegions(w http.ResponseWriter, r *http.Request) {
 		layoutData,
 		resp.GetRegions(),
 		0,
-		pages.FlattenRegions(resp.GetRegions()),
+		ownLocations(pages.FlattenRegions(resp.GetRegions())),
 		r.URL.Query().Get("error"),
 		err,
+		nil,
 		nil,
 		nil,
 	)); renderErr != nil {
@@ -137,6 +141,16 @@ func (app *App) handleRegionDetail(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// The owner's Share panel on one owned location (M17-08): hidden when the
+	// owner is in no household, and never rendered in support view.
+	var sharePanel templ.Component
+	if err == nil && supportViewFromContext(r.Context()) == nil {
+		if root := rootRegionNode(resp.GetRegions(), regionID); root != nil && root.GetAccessLevel() != "view" {
+			q := r.URL.Query()
+			sharePanel = app.locationSharePanel(r.Context(), regionID, root.GetName(), q.Get("household_share_error"), q.Get("household_share_success"))
+		}
+	}
+
 	layoutData := app.supportLayout(r.Context(), components.LayoutData{
 		Title:         "Region Detail",
 		User:          user,
@@ -147,11 +161,12 @@ func (app *App) handleRegionDetail(w http.ResponseWriter, r *http.Request) {
 		layoutData,
 		resp.GetRegions(),
 		regionID,
-		pages.FlattenRegions(forest.GetRegions()),
+		ownLocations(pages.FlattenRegions(forest.GetRegions())),
 		r.URL.Query().Get("error"),
 		err,
 		figures,
 		figuresErr,
+		sharePanel,
 	)); renderErr != nil {
 		app.log().Error("failed to render region detail page", "region_id", regionID, "err", renderErr)
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
@@ -278,6 +293,35 @@ func (app *App) handleReparentRegion(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, next, http.StatusSeeOther)
 }
 
+// ownLocations keeps the caller's own locations for the create and re-parent
+// pickers: a location shared with their household cannot be renamed, moved or
+// used as a parent (FR 97f0781c).
+func ownLocations(nodes []*leaflabapipb.RegionTreeNode) []*leaflabapipb.RegionTreeNode {
+	out := make([]*leaflabapipb.RegionTreeNode, 0, len(nodes))
+	for _, n := range nodes {
+		if n.GetAccessLevel() == "view" {
+			continue
+		}
+		out = append(out, n)
+	}
+	return out
+}
+
+// rootRegionNode finds the drilled-into location in a GetRegionTree answer.
+func rootRegionNode(nodes []*leaflabapipb.RegionTreeNode, regionID int64) *leaflabapipb.RegionTreeNode {
+	for _, n := range nodes {
+		if n.GetRegionId() == regionID {
+			return n
+		}
+		for _, c := range n.GetChildren() {
+			if found := rootRegionNode([]*leaflabapipb.RegionTreeNode{c}, regionID); found != nil {
+				return found
+			}
+		}
+	}
+	return nil
+}
+
 // parseOptionalRegionID parses a picker-supplied parent region ID: empty
 // means "no parent" (0 = top-level, CreateRegionRequest/ReparentRegionRequest's
 // documented zero value), a non-numeric value is a tampered form and gets a
@@ -318,6 +362,9 @@ func regionWriteErrorMessage(err error) string {
 	st := gs.GRPCStatus()
 	if st == nil {
 		return "Region change failed: " + err.Error()
+	}
+	if refusal, ok := ownerOnlyRefusalMessage(err); ok {
+		return refusal
 	}
 	switch st.Code() {
 	case codes.PermissionDenied:

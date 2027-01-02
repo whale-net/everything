@@ -48,7 +48,7 @@ import (
 // The create form stays rendered below the load-error banner: creating a
 // region does not need the tree, and top-level creation remains possible
 // even while the tree cannot be displayed.
-templ Regions(data components.LayoutData, view []*leaflabapipb.RegionTreeNode, rootID int64, all []*leaflabapipb.RegionTreeNode, actionErr string, loadErr error, figures *leaflabapipb.QueryReadingsResponse, figuresErr error) {
+templ Regions(data components.LayoutData, view []*leaflabapipb.RegionTreeNode, rootID int64, all []*leaflabapipb.RegionTreeNode, actionErr string, loadErr error, figures *leaflabapipb.QueryReadingsResponse, figuresErr error, sharePanel templ.Component) {
 	@components.Layout(data) {
 		<h1 class="text-2xl font-bold mb-4">Regions</h1>
 		if rootID != 0 {
@@ -58,6 +58,9 @@ templ Regions(data components.LayoutData, view []*leaflabapipb.RegionTreeNode, r
 					<a href={ templ.URL(fmt.Sprintf("%s/regions/%d/dashboard", data.SupportPrefix, rootID)) } class="btn btn-primary btn-sm">Dashboard</a>
 				}
 			</div>
+		}
+		if sharePanel != nil {
+			@sharePanel
 		}
 		if rootID != 0 && loadErr == nil {
 			@PeriodFigures(figures, figuresErr)
@@ -110,9 +113,15 @@ templ regionNode(node *leaflabapipb.RegionTreeNode, rootID int64, all []*leaflab
 			<a href={ templ.URL(fmt.Sprintf("%s/regions/%d", prefix, node.GetRegionId())) } class="font-medium link link-hover">
 				{ node.GetName() }
 			</a>
+			if node.GetAccessLevel() == "view" {
+				@htmxui.Badge("View only", htmxui.BadgeNeutral, htmxui.BadgeSizeSM, true, nil)
+				if node.GetOwnerDisplayName() != "" {
+					@htmxui.Badge("shared by "+node.GetOwnerDisplayName(), htmxui.BadgeInfo, htmxui.BadgeSizeSM, true, nil)
+				}
+			}
 			<span class="text-xs text-base-content/60">{ fmt.Sprintf("%d here", node.GetSensorCount()) }</span>
 			<span class="text-xs text-base-content/60">{ fmt.Sprintf("%d here or below", node.GetInclusiveSensorCount()) }</span>
-			if prefix == "" {
+			if prefix == "" && node.GetAccessLevel() != "view" {
 				<div class="ml-auto flex items-center gap-1">
 					@regionRenameDetails(node, rootID)
 					@regionReparentDetails(node, all, rootID)

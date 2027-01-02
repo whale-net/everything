@@ -123,8 +123,9 @@ func (app *App) handleBoardEvents(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
 		return
 	}
-	// Owner-only views stream nothing to a shared recipient; they get the overview.
-	if !detail.GetOwnedByCaller() {
+	// View-only views stream nothing to a shared recipient; a household member
+	// helping run the board streams the edit and sensor-change views too.
+	if !boardCanChange(detail) {
 		tab = pages.TabOverview
 	}
 
@@ -181,7 +182,7 @@ func (app *App) renderBoardLive(r *http.Request, cancel context.CancelFunc, boar
 	if err != nil {
 		return nil, endStreamOnNotFound(err, cancel)
 	}
-	if !detail.GetOwnedByCaller() {
+	if !boardCanChange(detail) {
 		tab = pages.TabOverview
 	}
 	page := pages.BoardPageData{Tab: tab, Detail: detail, ShowAll: showAllSensors(r)}

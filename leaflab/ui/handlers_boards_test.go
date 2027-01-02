@@ -139,6 +139,12 @@ func (f *fakeLeafLabAPIClient) GetBoardDetail(ctx context.Context, in *leaflabap
 	return f.boardDetailResp, nil
 }
 
+// M17-08: the board page's share and edit views read the caller's open shares;
+// a fake with no fixture has none.
+func (f *fakeLeafLabAPIClient) ListShares(context.Context, *leaflabapipb.ListSharesRequest, ...grpc.CallOption) (*leaflabapipb.ListSharesResponse, error) {
+	return &leaflabapipb.ListSharesResponse{}, nil
+}
+
 func (f *fakeLeafLabAPIClient) ListSensorTypes(ctx context.Context, in *leaflabapipb.ListSensorTypesRequest, opts ...grpc.CallOption) (*leaflabapipb.ListSensorTypesResponse, error) {
 	if f.listSensorTypesErr != nil {
 		return nil, f.listSensorTypesErr

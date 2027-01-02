@@ -147,13 +147,12 @@ func (app *App) renderSensorRow(w http.ResponseWriter, r *http.Request, boardID,
 		return
 	}
 
-	var allRegions []*leaflabapipb.RegionTreeNode
-	if resp.GetOwnedByCaller() {
-		forest, forestErr := app.api.GetRegionTree(r.Context(), 0)
-		if forestErr != nil {
-			app.log().Warn("GetRegionTree (forest for pickers) failed while rendering sensor row", "board_id", boardID, "err", forestErr)
-		}
-		allRegions = pages.FlattenRegions(forest.GetRegions())
+	var (
+		allRegions []*leaflabapipb.RegionTreeNode
+		audience   pages.SharedPlacement
+	)
+	if boardCanChange(resp) {
+		allRegions, audience = app.boardPickerRegions(r.Context(), resp)
 	}
 
 	var sensor *leaflabapipb.SensorDetail
@@ -172,9 +171,10 @@ func (app *App) renderSensorRow(w http.ResponseWriter, r *http.Request, boardID,
 
 	w.Header().Set("Content-Type", "text/html")
 	w.WriteHeader(http.StatusOK)
-	row := pages.SensorRow(resp.GetBoardId(), resp.GetDeviceId(), resp.GetOwnedByCaller(), sensor, allRegions, renameErr, placementErr, retired...)
+	canChange := boardCanChange(resp)
+	row := pages.SensorRow(resp.GetBoardId(), resp.GetDeviceId(), canChange, sensor, allRegions, audience, renameErr, placementErr, retired...)
 	if confirm != nil {
-		row = pages.SensorRowConfirmRetire(resp.GetBoardId(), resp.GetDeviceId(), resp.GetOwnedByCaller(), sensor, allRegions, confirm.newName, confirm.sensors)
+		row = pages.SensorRowConfirmRetire(resp.GetBoardId(), resp.GetDeviceId(), canChange, sensor, allRegions, audience, confirm.newName, confirm.sensors)
 	}
 	if renderErr := row.Render(r.Context(), w); renderErr != nil {
 		app.log().Error("failed to render sensor row", "sensor_id", sensorID, "err", renderErr)
@@ -198,6 +198,9 @@ func renameSensorErrorMessage(err error) string {
 		if info, ok := d.(*errdetails.ErrorInfo); ok && info.Domain == "leaflab" && st.Code() != codes.PermissionDenied {
 			return st.Message()
 		}
+	}
+	if refusal, ok := ownerOnlyRefusalMessage(err); ok {
+		return refusal
 	}
 	switch st.Code() {
 	case codes.InvalidArgument:

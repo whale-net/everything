@@ -404,6 +404,11 @@ func (f *overlayFakeAPIClient) QueryReadings(ctx context.Context, in *leaflabapi
 	return f.queryReadingsFn(in)
 }
 
+// ListBoardsWithState answers no shared boards: these fakes see only own boards.
+func (f *overlayFakeAPIClient) ListBoardsWithState(context.Context, *leaflabapipb.ListBoardsWithStateRequest, ...grpc.CallOption) (*leaflabapipb.ListBoardsWithStateResponse, error) {
+	return &leaflabapipb.ListBoardsWithStateResponse{}, nil
+}
+
 func (f *overlayFakeAPIClient) GetRegionTree(ctx context.Context, in *leaflabapipb.GetRegionTreeRequest, opts ...grpc.CallOption) (*leaflabapipb.GetRegionTreeResponse, error) {
 	f.regionTreeRoots = append(f.regionTreeRoots, in.GetRootRegionId())
 	if f.regionTreeResp != nil {

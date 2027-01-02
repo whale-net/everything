@@ -142,7 +142,8 @@ func (app *App) handleLocationDashboard(w http.ResponseWriter, r *http.Request) 
 		notices = append(notices, "Some sensor placements were inferred rather than recorded at reading time.")
 	}
 
-	charts := BuildDashboardCharts(seriesResp.GetSeries(), avgSeries, rng.From.Unix(), rng.To.Unix(), rng.TimeZone)
+	sharedBoards := app.sharedBoardIDs(ctx)
+	charts := BuildDashboardChartsFor(seriesResp.GetSeries(), avgSeries, rng.From.Unix(), rng.To.Unix(), rng.TimeZone, sharedBoards)
 	silent := FindSilentSensors(sensorsResp.GetSensors(), seriesResp.GetSeries())
 
 	model := pages.DashboardPageModel{
@@ -162,7 +163,7 @@ func (app *App) handleLocationDashboard(w http.ResponseWriter, r *http.Request) 
 		TimeZone:      rng.TimeZone,
 		ActivePreset:  rng.ActivePreset,
 		Charts:        charts,
-		SilentSensors: ToSilentSensorViews(silent),
+		SilentSensors: ToSilentSensorViewsFor(silent, sharedBoards),
 		Notices:       notices,
 		BaseQuery:     r.URL.Query(),
 	}
