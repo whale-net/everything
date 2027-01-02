@@ -2,6 +2,8 @@
 // The audio element, fetch and clock are supplied by the caller so Node
 // tests can drive every state without a DOM.
 
+import { openAudioStore } from "./audio_store.js";
+
 export const PLAYER_STATES = Object.freeze({
   IDLE: "idle",
   LOADING: "loading",
@@ -18,6 +20,9 @@ export const REPLY_PLAY_SELECTOR = "[data-reply-play]";
 export const RECORDING_START_EVENT = "voice:recording-start";
 export const RECORDING_END_EVENT = "voice:recording-end";
 export const REPLY_PART_TIMEOUT_MS = 60 * 1000;
+
+const REPLY_STORE_KIND = "reply";
+const AUDIO_CLEAR_EVENT = "voice:audio-clear";
 
 const REPLY_FAILURE_SELECTOR = "[data-reply-failure]";
 const REPLY_RETRY_SELECTOR = "[data-reply-retry]";
@@ -37,6 +42,33 @@ function hasOwn(object, key) {
 
 function replySpeechUrl(sessionId, eventId) {
   return `/sessions/${encodeURIComponent(sessionId)}/replies/${encodeURIComponent(eventId)}/speech`;
+}
+
+function replyPartKey(eventId, offset) {
+  return `${eventId}:${offset}`;
+}
+
+function storeOpID(kind, key) {
+  return `${kind}\u0000${key}`;
+}
+
+function readDocumentUserKey(doc) {
+  if (!doc || typeof doc.getElementById !== "function") return "";
+  let element;
+  try {
+    element = doc.getElementById("voice-user-key");
+  } catch {
+    return "";
+  }
+  if (!element) return "";
+  if (typeof element.getAttribute === "function") {
+    const value = element.getAttribute("data-voice-user-key");
+    if (typeof value === "string") return value;
+  }
+  if (element.dataset && typeof element.dataset.voiceUserKey === "string") {
+    return element.dataset.voiceUserKey;
+  }
+  return "";
 }
 
 function headerValue(response, name) {
@@ -136,11 +168,125 @@ export function createPlayer(deps = {}) {
   const docListeners = [];
   const failures = new Map();
   const failureNodes = new Map();
+  const pendingStoreOps = new Map();
+  const injectedStore = hasOwn(deps, "audioStore");
+  let audioStore = injectedStore ? deps.audioStore || null : null;
+  let storeResolved = injectedStore;
   let active = null;
   let generation = 0;
   let recording = false;
   let message = "";
   let focusedEventId = null;
+
+  function resolveStore() {
+    if (storeResolved) return audioStore;
+    storeResolved = true;
+    const userKey = hasOwn(deps, "userKey")
+      ? String(deps.userKey || "")
+      : readDocumentUserKey(doc);
+    if (!userKey) return null;
+    try {
+      const open =
+        typeof deps.openAudioStore === "function" ? deps.openAudioStore : openAudioStore;
+      const options = { userKey, now: clock };
+      if (hasOwn(deps, "indexedDB")) options.indexedDB = deps.indexedDB;
+      audioStore = open(options);
+    } catch {
+      audioStore = null;
+    }
+    return audioStore;
+  }
+
+  // trackStoreOp serializes writes and removals per key and never rejects, so
+  // a failed or full store cannot interrupt playback.
+  function trackStoreOp(kind, key, start) {
+    const id = storeOpID(kind, key);
+    const previous = pendingStoreOps.get(id);
+    const run = () => {
+      try {
+        return Promise.resolve(start());
+      } catch {
+        return Promise.resolve();
+      }
+    };
+    const op = (previous ? previous.then(run) : run()).catch(() => {});
+    pendingStoreOps.set(id, op);
+    op.then(() => {
+      if (pendingStoreOps.get(id) === op) pendingStoreOps.delete(id);
+    });
+    return op;
+  }
+
+  function lookupStoredPart(store, eventId, offset) {
+    const key = replyPartKey(eventId, offset);
+    const id = storeOpID(REPLY_STORE_KIND, key);
+    const pending = pendingStoreOps.get(id);
+    const read = () => {
+      try {
+        return Promise.resolve(store.get(REPLY_STORE_KIND, key));
+      } catch {
+        return Promise.resolve(null);
+      }
+    };
+    return (pending ? pending.then(read) : read()).catch(() => null);
+  }
+
+  function storedPartFromEntry(entry, eventId, offset) {
+    if (!entry || entry.kind !== REPLY_STORE_KIND) return null;
+    if (entry.key !== replyPartKey(eventId, offset)) return null;
+    if (entry.sessionId !== sessionId) return null;
+    const meta = entry.meta;
+    if (!meta || typeof meta !== "object") return null;
+    const nextOffset = meta.nextOffset;
+    if (!Number.isInteger(nextOffset) || nextOffset < 0) return null;
+    if (typeof meta.done !== "boolean") return null;
+    if (!entry.blob) return null;
+    let url;
+    try {
+      url = createObjectURL(entry.blob);
+    } catch {
+      return null;
+    }
+    return {
+      offset,
+      nextOffset,
+      isLast: meta.done,
+      url,
+      released: false,
+    };
+  }
+
+  function rememberPart(eventId, offset, blob, mimeType, nextOffset, isLast) {
+    const store = resolveStore();
+    if (!store || typeof store.put !== "function") return;
+    const key = replyPartKey(eventId, offset);
+    trackStoreOp(REPLY_STORE_KIND, key, () =>
+      store.put({
+        kind: REPLY_STORE_KIND,
+        key,
+        sessionId,
+        blob,
+        mimeType: mimeType || "",
+        meta: { nextOffset, done: !!isLast },
+      }),
+    );
+  }
+
+  function forgetPart(eventId, offset) {
+    const store = resolveStore();
+    if (!store || typeof store.remove !== "function" || !eventId) return;
+    const key = replyPartKey(eventId, offset);
+    trackStoreOp(REPLY_STORE_KIND, key, () => store.remove(REPLY_STORE_KIND, key));
+  }
+
+  function clearStoredAudio() {
+    const store = resolveStore();
+    if (!store || typeof store.clearAll !== "function") return;
+    const pending = Array.from(new Set(pendingStoreOps.values()));
+    Promise.all(pending)
+      .then(() => store.clearAll())
+      .catch(() => {});
+  }
 
   function emitOutcome(eventId, outcome) {
     for (const listener of listeners) {
@@ -479,6 +625,7 @@ export function createPlayer(deps = {}) {
     if (active !== token || token.aborted) return;
     const eventId = token.eventId;
     const resumeOffset = token.resumeOffset;
+    forgetPart(eventId, resumeOffset);
     clearToken(token);
     active = null;
     message = text || FAILED_MESSAGE;
@@ -536,10 +683,24 @@ export function createPlayer(deps = {}) {
     }
   }
 
-  function requestPart(token, offset) {
-    if (active !== token || token.aborted) return;
-    if (token.inFlight) return;
+  function deliverPart(token, part) {
+    if (active !== token || token.aborted) {
+      releasePart(part);
+      return;
+    }
+    if (token.currentPart) {
+      if (token.bufferedPart) releasePart(token.bufferedPart);
+      token.bufferedPart = part;
+    } else {
+      startPart(token, part);
+    }
+  }
+
+  function startFetch(token, inFlight) {
+    if (!isCurrentRequest(token, inFlight)) return;
+    const offset = inFlight.offset;
     if (!fetchFn) {
+      token.inFlight = null;
       failActive(token, FAILED_MESSAGE, "");
       return;
     }
@@ -551,8 +712,7 @@ export function createPlayer(deps = {}) {
         controller = null;
       }
     }
-    const inFlight = { controller, offset };
-    token.inFlight = inFlight;
+    inFlight.controller = controller;
     const requestUrl = replySpeechUrl(sessionId, token.eventId);
     let pending;
     try {
@@ -587,6 +747,7 @@ export function createPlayer(deps = {}) {
           return;
         }
         const isLast = parseDone(response);
+        const contentType = headerValue(response, "content-type");
         let blob;
         try {
           blob = await response.blob();
@@ -598,6 +759,9 @@ export function createPlayer(deps = {}) {
         }
         if (!isCurrentRequest(token, inFlight)) return;
         token.inFlight = null;
+        const mimeType =
+          blob && typeof blob.type === "string" && blob.type ? blob.type : contentType;
+        rememberPart(token.eventId, offset, blob, mimeType, nextOffset, isLast);
         let objectUrl;
         try {
           objectUrl = createObjectURL(blob);
@@ -612,18 +776,35 @@ export function createPlayer(deps = {}) {
           url: objectUrl,
           released: false,
         };
-        if (token.currentPart) {
-          if (token.bufferedPart) releasePart(token.bufferedPart);
-          token.bufferedPart = part;
-        } else {
-          startPart(token, part);
-        }
+        deliverPart(token, part);
       })
       .catch(() => {
         if (!isCurrentRequest(token, inFlight)) return;
         token.inFlight = null;
         failActive(token, FAILED_MESSAGE, "");
       });
+  }
+
+  function requestPart(token, offset) {
+    if (active !== token || token.aborted) return;
+    if (token.inFlight) return;
+    const inFlight = { controller: null, offset };
+    token.inFlight = inFlight;
+    const store = resolveStore();
+    if (!store || typeof store.get !== "function") {
+      startFetch(token, inFlight);
+      return;
+    }
+    lookupStoredPart(store, token.eventId, offset).then((entry) => {
+      if (!isCurrentRequest(token, inFlight)) return;
+      const stored = storedPartFromEntry(entry, token.eventId, offset);
+      if (stored) {
+        token.inFlight = null;
+        deliverPart(token, stored);
+        return;
+      }
+      startFetch(token, inFlight);
+    });
   }
 
   function handleAudioEnded() {
@@ -760,6 +941,11 @@ export function createPlayer(deps = {}) {
     sync();
   }
 
+  function handleAudioClear() {
+    if (active) finishActive(PLAYBACK_OUTCOMES.STOPPED);
+    clearStoredAudio();
+  }
+
   function listenDoc(name, handler) {
     if (!doc || typeof doc.addEventListener !== "function") return;
     try {
@@ -780,6 +966,7 @@ export function createPlayer(deps = {}) {
   listenDoc("focusout", handleFocusOut);
   listenDoc(RECORDING_START_EVENT, handleRecordingStart);
   listenDoc(RECORDING_END_EVENT, handleRecordingEnd);
+  listenDoc(AUDIO_CLEAR_EVENT, handleAudioClear);
   listenDoc("htmx:after:swap", sync);
   listenDoc("htmx:afterSwap", sync);
 
@@ -835,7 +1022,6 @@ export function createPlayer(deps = {}) {
         }
       }
       listeners.clear();
-      void clock;
     },
   };
 }

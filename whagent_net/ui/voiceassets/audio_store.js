@@ -25,6 +25,7 @@ const scheduledPurgeUsers = new Set();
  * @property {string} sessionId   session the audio belongs to
  * @property {Blob} blob          the audio bytes
  * @property {string} mimeType    audio MIME type of the blob
+ * @property {object} [meta]      optional small caller metadata kept beside the audio
  */
 
 function entryID(kind, key) {
@@ -36,8 +37,27 @@ function isExpired(createdAt, nowMs) {
   return nowMs - createdAt >= AUDIO_TTL_MS;
 }
 
+function normalizeMeta(meta) {
+  if (!meta || typeof meta !== "object" || Array.isArray(meta)) return undefined;
+  return { ...meta };
+}
+
+function recordFields(entry, createdAt) {
+  const fields = {
+    kind: entry.kind,
+    key: entry.key,
+    sessionId: entry.sessionId,
+    blob: entry.blob,
+    mimeType: normalizeMimeType(entry),
+    createdAt,
+  };
+  const meta = normalizeMeta(entry.meta);
+  if (meta !== undefined) fields.meta = meta;
+  return fields;
+}
+
 function publicEntry(record) {
-  return {
+  const entry = {
     kind: record.kind,
     key: record.key,
     sessionId: record.sessionId,
@@ -45,6 +65,9 @@ function publicEntry(record) {
     mimeType: record.mimeType,
     createdAt: record.createdAt,
   };
+  const meta = normalizeMeta(record.meta);
+  if (meta !== undefined) entry.meta = meta;
+  return entry;
 }
 
 function normalizeMimeType(entry) {
@@ -66,15 +89,7 @@ function memoryPut(userKey, entry, now) {
   const id = entryID(entry.kind, entry.key);
   const existing = memory.entries.get(id);
   const createdAt = existing && typeof existing.createdAt === "number" ? existing.createdAt : now();
-  memory.entries.set(id, {
-    id,
-    kind: entry.kind,
-    key: entry.key,
-    sessionId: entry.sessionId,
-    blob: entry.blob,
-    mimeType: normalizeMimeType(entry),
-    createdAt,
-  });
+  memory.entries.set(id, { id, ...recordFields(entry, createdAt) });
 }
 
 function memoryGet(userKey, kind, key, now) {
@@ -218,15 +233,7 @@ async function idbPut(db, entry, now) {
   const existing = await runStoreRequest(db, ENTRIES_STORE, "readonly", (store) => store.get(id));
   const createdAt = existing && typeof existing.createdAt === "number" ? existing.createdAt : now();
   await runStoreRequest(db, ENTRIES_STORE, "readwrite", (store) =>
-    store.put({
-      id,
-      kind: entry.kind,
-      key: entry.key,
-      sessionId: entry.sessionId,
-      blob: entry.blob,
-      mimeType: normalizeMimeType(entry),
-      createdAt,
-    }),
+    store.put({ id, ...recordFields(entry, createdAt) }),
   );
 }
 
