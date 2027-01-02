@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"google.golang.org/protobuf/encoding/protojson"
 
+	"github.com/whale-net/everything/libs/go/logging"
 	"github.com/whale-net/everything/whagent_net/events"
 	"github.com/whale-net/everything/whagent_net/llm"
 	whagentpb "github.com/whale-net/everything/whagent_net/protos"
@@ -299,7 +300,7 @@ func enforceResponseContractWithOps(ctx context.Context, in CallModelInput, base
 			addUnrecorded(resp.Usage, searchLimit, attemptCost, estimated)
 		}
 		if err := ctx.Err(); err != nil {
-			return CallModelResult{}, err
+			return fail(err)
 		}
 
 		candidate := resp.Message.Content
@@ -309,14 +310,26 @@ func enforceResponseContractWithOps(ctx context.Context, in CallModelInput, base
 		} else {
 			if validated, v := responsecontract.ValidateCandidate(contract.Schema, candidate); v == nil {
 				outcome := events.AcceptedResponseOutcome(validated)
+				usage := accumulator.usage()
+				var adjustment llm.CostUSD
+				if ops.recordCall != nil && usage.ProviderCostUSD == nil {
+					// Accepted turns keep aggregate pricing; interrupted turns keep the actual per-call charges.
+					if legacyCost, _, err := resolveCost(ops.prices, usage, in.Model, in.searchLimit()); err == nil {
+						adjustment = legacyCost - accumulator.costUSD
+					} else {
+						logging.Get("worker").WarnContext(ctx, "cannot price aggregate response usage; keeping per-call charges",
+							"session_id", in.SessionID, "turn", in.Turn, "error", err)
+					}
+				}
 				return CallModelResult{
 					Response: llm.Response{
 						Message: llm.Message{Role: llm.RoleAssistant, Content: validated},
-						Usage:   accumulator.usage(),
+						Usage:   usage,
 					},
-					ResponseOutcome: &outcome,
-					UsageRecorded:   ops.recordCall != nil && unrecorded == nil,
-					UnrecordedUsage: unrecorded,
+					ResponseOutcome:        &outcome,
+					UsageRecorded:          ops.recordCall != nil && unrecorded == nil,
+					UnrecordedUsage:        unrecorded,
+					AcceptedCostAdjustment: adjustment,
 				}, nil
 			} else {
 				violation = v
@@ -363,7 +376,7 @@ func enforceResponseContractWithOps(ctx context.Context, in CallModelInput, base
 			return fail(fmt.Errorf("call model: record response progress: %w", err))
 		}
 		if err := ctx.Err(); err != nil {
-			return CallModelResult{}, err
+			return fail(err)
 		}
 
 		correctionMessages := make([]llm.Message, 0, len(baseMessages)+2)
@@ -391,7 +404,7 @@ func enforceResponseContractWithOps(ctx context.Context, in CallModelInput, base
 				addUnrecorded(nextResp.Usage, 0, cost, estimated)
 			}
 			if ctxErr := ctx.Err(); ctxErr != nil {
-				return CallModelResult{}, ctxErr
+				return fail(ctxErr)
 			}
 			return fail(fmt.Errorf("call model: correction attempt %d: %w", nextAttempt, sanitizeProviderError(err)))
 		}

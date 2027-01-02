@@ -239,6 +239,8 @@ const modelFailureUsageChangeID = "session-workflow-model-failure-usage"
 
 const toolLoopTerminalUsageChangeID = "session-workflow-tool-loop-terminal-usage"
 
+const stoppedTurnUsageChangeID = "session-workflow-stopped-turn-usage"
+
 // codeExecutionChangeID gates exposing/dispatching run_python and passing
 // artifact-guidance flags to CallModel (NFR1).
 const codeExecutionChangeID = "session-workflow-code-execution"
@@ -322,7 +324,7 @@ func SessionWorkflow(ctx workflow.Context, in SessionWorkflowInput) error {
 			return err
 		}
 		if outcome.stopped {
-			return updateSessionStatus(ctx, in.SessionID, turn, session.StatusStopped, nil)
+			return updateSessionStatusWithUsage(ctx, in.SessionID, turn, session.StatusStopped, nil, "", outcome.stoppedUsage)
 		}
 		if outcome.failed {
 			// FR2/FR3: category/detail are exactly what failTurn
@@ -363,10 +365,11 @@ func SessionWorkflow(ctx workflow.Context, in SessionWorkflowInput) error {
 // turn). errorCategory/errorDetail are only meaningful when failed is
 // true; capKind is only meaningful when capped is true.
 type turnOutcome struct {
-	done    bool
-	stopped bool
-	failed  bool
-	capped  bool
+	done         bool
+	stopped      bool
+	stoppedUsage *TerminalTurnUsage
+	failed       bool
+	capped       bool
 
 	errorCategory session.ErrorCategory
 	errorDetail   string
@@ -381,6 +384,44 @@ type turnGoroutineResult struct {
 	err    error
 }
 
+// turnUsageSettlement tracks what a stopped turn still owes after its coroutine drains.
+// waitCtx survives Stop so the workflow can receive a cancelled model call's usage.
+type turnUsageSettlement struct {
+	waitCtx workflow.Context
+	pending *TerminalTurnUsage
+}
+
+func (u *turnUsageSettlement) modelCall(ctx workflow.Context, in CallModelInput, result *CallModelResult) error {
+	opts := callModelActivityOptions
+	waitCtx := ctx
+	if u != nil {
+		opts.WaitForCancellation = true
+		opts.HeartbeatTimeout = 10 * time.Second
+		waitCtx = u.waitCtx
+	}
+	return workflow.ExecuteActivity(workflow.WithActivityOptions(ctx, opts), ActivityCallModel, in).Get(waitCtx, result)
+}
+
+func (u *turnUsageSettlement) track(resolved ResolveAgentDefinitionResult, current *CallModelResult, prior CommitToolLoopIterationResult) {
+	if u == nil {
+		return
+	}
+	u.pending = nil
+	if current != nil && !current.UsageRecorded && (current.UnrecordedUsage != nil || hasReportedUsage(current.Response.Usage)) {
+		u.pending = terminalModelUsage(resolved, *current, prior)
+	} else if prior != (CommitToolLoopIterationResult{}) {
+		u.pending = terminalModelUsage(resolved, CallModelResult{UsageRecorded: true}, prior)
+	}
+}
+
+// Let a usage commit that started before Stop finish, so the stopped event never bills it again.
+func (u *turnUsageSettlement) commitContext(ctx workflow.Context) workflow.Context {
+	if u != nil && u.pending != nil && ctx.Err() == nil {
+		return u.waitCtx
+	}
+	return ctx
+}
+
 // runTurn runs processTurn under a cancellable child context, racing it
 // against stopCh so a Stop signal that arrives mid-turn interrupts
 // whatever activity is currently in flight rather than waiting for it to
@@ -393,9 +434,16 @@ func runTurn(ctx workflow.Context, stopCh workflow.ReceiveChannel, sessionID uui
 	turnCtx, cancelTurn := workflow.WithCancel(ctx)
 	defer cancelTurn()
 
+	var settlement *turnUsageSettlement
+	if workflow.GetVersion(ctx, stoppedTurnUsageChangeID, workflow.DefaultVersion, 1) >= 1 {
+		settlement = &turnUsageSettlement{}
+	}
 	resultCh := workflow.NewBufferedChannel(ctx, 1)
 	workflow.Go(turnCtx, func(gctx workflow.Context) {
-		commitResult, err := processTurn(gctx, sessionID, turn, signal)
+		if settlement != nil {
+			settlement.waitCtx, _ = workflow.NewDisconnectedContext(gctx)
+		}
+		commitResult, err := processTurn(gctx, sessionID, turn, signal, settlement)
 		resultCh.Send(gctx, turnGoroutineResult{commit: commitResult, err: err})
 	})
 
@@ -416,22 +464,17 @@ func runTurn(ctx workflow.Context, stopCh workflow.ReceiveChannel, sessionID uui
 		logger.Info("session stop signal received mid-turn; cancelling in-flight work", "session_id", sessionID.String(), "turn", turn)
 		cancelTurn()
 
-		// Drain the coroutine's result: workflow.Go coroutines must run to
-		// completion (here, observe the cancellation and return) before
-		// this workflow execution can safely proceed, and every branch
-		// below expects resultCh to have exactly one pending send. The
-		// error (if any) is expected to be a cancellation propagated up
-		// from whichever activity was in flight and is deliberately not
-		// surfaced: FR1's stop is a controlled shutdown, not a workflow
-		// failure. Whatever processTurn had already durably committed
-		// before the cancellation landed stays exactly as committed --
-		// nothing is rolled back, and nothing further is fabricated.
+		// Drain cancellation before reading the last charge or publishing Stop.
 		drain := workflow.NewSelector(ctx)
 		drain.AddReceive(resultCh, func(c workflow.ReceiveChannel, more bool) {
 			c.Receive(ctx, &result)
 		})
 		drain.Select(ctx)
-		return turnOutcome{stopped: true}, nil
+		outcome := turnOutcome{stopped: true}
+		if settlement != nil && result.err != nil {
+			outcome.stoppedUsage = settlement.pending
+		}
+		return outcome, nil
 	}
 
 	if result.err != nil {
@@ -537,7 +580,7 @@ func dispatchToolCall(ctx workflow.Context, sessionID uuid.UUID, turn int, callI
 // pre-#2119 path -- no cap check, and an activity error still propagates
 // as a raw error (the old, pre-failTurn behavior) rather than writing a
 // failed status.
-func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTurnSignal) (CommitTurnResult, error) {
+func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTurnSignal, settlement *turnUsageSettlement) (CommitTurnResult, error) {
 	// contextChainVersion gates compact context references: under v1,
 	// BuildContext persists the event-ID list as an immutable context record
 	// and the workflow threads only its ContextHeadID (plus the definition ID)
@@ -705,6 +748,13 @@ func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTur
 		toolUnlocked = listIn.Unlocked
 	}
 
+	failWithUsage := func(cause error, usage *TerminalTurnUsage) (CommitTurnResult, error) {
+		return failTurnWithUsage(settlement.commitContext(ctx), sessionID, turn, cause, usage)
+	}
+	capWithUsage := func(capKind session.CapKind, usage *TerminalTurnUsage) (CommitTurnResult, error) {
+		return cappedTurnWithUsage(settlement.commitContext(ctx), sessionID, turn, capKind, usage)
+	}
+
 	var modelResult CallModelResult
 	callIn := CallModelInput{
 		SessionID:           sessionID,
@@ -729,18 +779,22 @@ func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTur
 		callIn.ResponseContract = responseContract
 		callIn.ResponseMaxCostUSD = resolved.MaxCostUSD
 	}
-	if err := workflow.ExecuteActivity(workflow.WithActivityOptions(ctx, callModelActivityOptions), ActivityCallModel, callIn).Get(ctx, &modelResult); err != nil {
+	if err := settlement.modelCall(ctx, callIn, &modelResult); err != nil {
 		if v == workflow.DefaultVersion {
 			return CommitTurnResult{}, err
 		}
 		return failTurn(ctx, sessionID, turn, err)
 	}
+	settlement.track(resolved, &modelResult, CommitToolLoopIterationResult{})
+	if settlement != nil && ctx.Err() != nil {
+		return CommitTurnResult{}, ctx.Err()
+	}
 	if modelResult.Failure != "" && workflow.GetVersion(ctx, modelFailureUsageChangeID, workflow.DefaultVersion, 1) >= 1 {
-		return failTurnWithUsage(ctx, sessionID, turn, errors.New(modelResult.Failure),
+		return failWithUsage(errors.New(modelResult.Failure),
 			terminalModelUsage(resolved, modelResult, CommitToolLoopIterationResult{}))
 	}
 	if responseContractVersion >= 1 && modelResult.Capped {
-		return cappedTurnWithUsage(ctx, sessionID, turn, modelResult.CapKind,
+		return capWithUsage(modelResult.CapKind,
 			terminalModelUsage(resolved, modelResult, CommitToolLoopIterationResult{}))
 	}
 
@@ -835,7 +889,7 @@ func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTur
 
 		for modelResult.ResponseOutcome == nil && len(modelResult.Response.ToolCalls) > 0 {
 			if modelCalls >= maxIter {
-				return cappedTurnWithUsage(ctx, sessionID, turn, session.CapKindToolIterations, terminalToolUsage(&modelResult))
+				return capWithUsage(session.CapKindToolIterations, terminalToolUsage(&modelResult))
 			}
 
 			// Dispatch every tool call this response requested, in order
@@ -844,7 +898,7 @@ func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTur
 			// context.go's toolCallEventType doc comment.
 			for _, call := range modelResult.Response.ToolCalls {
 				if err := dispatchToolCall(ctx, sessionID, turn, callIndex, resolved, call, toolMode, toolUnlocked); err != nil {
-					return failTurnWithUsage(ctx, sessionID, turn, err, terminalToolUsage(&modelResult))
+					return failWithUsage(err, terminalToolUsage(&modelResult))
 				}
 				callIndex++
 			}
@@ -860,7 +914,7 @@ func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTur
 				WebSearchMaxSearches: webSearchLimit(resolved),
 			}
 			if err := workflow.ExecuteActivity(ctx, ActivityCommitToolLoopIteration, commitLoopIn).Get(ctx, &loopResult); err != nil {
-				return failTurnWithUsage(ctx, sessionID, turn, err, terminalToolUsage(&modelResult))
+				return failWithUsage(err, terminalToolUsage(&modelResult))
 			}
 			prior.PromptTokens += loopResult.PromptTokens
 			prior.CompletionTokens += loopResult.CompletionTokens
@@ -876,13 +930,14 @@ func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTur
 				priorUnrecorded.WebSearchRequests += loopResult.WebSearchRequests
 				priorUnrecorded.WebSearchCountIncomplete = priorUnrecorded.WebSearchCountIncomplete || loopResult.WebSearchCountIncomplete
 			}
+			settlement.track(resolved, nil, priorUnrecorded)
 			intermediateIndex++
 			modelCalls++
 
 			if !baseCostReady {
 				var baseSum SumCostResult
 				if err := workflow.ExecuteActivity(ctx, ActivitySumCost, SumCostInput{SessionID: sessionID, ExcludeTurn: turn}).Get(ctx, &baseSum); err != nil {
-					return failTurnWithUsage(ctx, sessionID, turn, err, terminalToolUsage(nil))
+					return failWithUsage(err, terminalToolUsage(nil))
 				}
 				baseCostUSD = baseSum.CostUSD
 				baseCostReady = true
@@ -897,12 +952,12 @@ func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTur
 			if turnCapAfterFinal >= 1 {
 				// Cost only: the turn cap waits for this turn's final response.
 				if check := checkCostCap(resolved, baseCostUSD+prior.CostUSD); check.Capped {
-					return cappedTurnWithUsage(ctx, sessionID, turn, check.CapKind, terminalToolUsage(nil))
+					return capWithUsage(check.CapKind, terminalToolUsage(nil))
 				}
 			} else if check, err := checkCaps(turn, resolved, baseCostUSD+prior.CostUSD); err != nil {
-				return failTurnWithUsage(ctx, sessionID, turn, err, terminalToolUsage(nil))
+				return failWithUsage(err, terminalToolUsage(nil))
 			} else if check.Capped {
-				return cappedTurnWithUsage(ctx, sessionID, turn, check.CapKind, terminalToolUsage(nil))
+				return capWithUsage(check.CapKind, terminalToolUsage(nil))
 			}
 
 			var rebuilt BuildContextResult
@@ -914,7 +969,7 @@ func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTur
 				ContextChainVersion: int(contextChainVersion),
 			}
 			if err := workflow.ExecuteActivity(ctx, ActivityBuildContext, rebuildIn).Get(ctx, &rebuilt); err != nil {
-				return failTurnWithUsage(ctx, sessionID, turn, err, terminalToolUsage(nil))
+				return failWithUsage(err, terminalToolUsage(nil))
 			}
 			if contextChainVersion >= 1 {
 				finalContextHeadID = rebuilt.ContextHeadID
@@ -946,14 +1001,18 @@ func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTur
 				loopCallIn.ResponseMaxCostUSD = resolved.MaxCostUSD
 				loopCallIn.ResponsePriorCostUSD = prior.CostUSD
 			}
-			if err := workflow.ExecuteActivity(workflow.WithActivityOptions(ctx, callModelActivityOptions), ActivityCallModel, loopCallIn).Get(ctx, &modelResult); err != nil {
-				return failTurnWithUsage(ctx, sessionID, turn, err, terminalToolUsage(nil))
+			if err := settlement.modelCall(ctx, loopCallIn, &modelResult); err != nil {
+				return failWithUsage(err, terminalToolUsage(nil))
+			}
+			settlement.track(resolved, &modelResult, priorUnrecorded)
+			if settlement != nil && ctx.Err() != nil {
+				return CommitTurnResult{}, ctx.Err()
 			}
 			if modelResult.Failure != "" && workflow.GetVersion(ctx, modelFailureUsageChangeID, workflow.DefaultVersion, 1) >= 1 {
-				return failTurnWithUsage(ctx, sessionID, turn, errors.New(modelResult.Failure), terminalModelUsage(resolved, modelResult, priorUnrecorded))
+				return failWithUsage(errors.New(modelResult.Failure), terminalModelUsage(resolved, modelResult, priorUnrecorded))
 			}
 			if responseContractVersion >= 1 && modelResult.Capped {
-				return cappedTurnWithUsage(ctx, sessionID, turn, modelResult.CapKind, terminalModelUsage(resolved, modelResult, priorUnrecorded))
+				return capWithUsage(modelResult.CapKind, terminalModelUsage(resolved, modelResult, priorUnrecorded))
 			}
 		}
 	} else if toolVersion >= 1 {
@@ -962,25 +1021,26 @@ func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTur
 		// tool calls once, never looping back to the model.
 		for i, call := range modelResult.Response.ToolCalls {
 			if err := dispatchToolCall(ctx, sessionID, turn, i, resolved, call, toolMode, toolUnlocked); err != nil {
-				return failTurnWithUsage(ctx, sessionID, turn, err, terminalToolUsage(&modelResult))
+				return failWithUsage(err, terminalToolUsage(&modelResult))
 			}
 		}
 	}
 
 	var commitResult CommitTurnResult
 	commitIn := CommitTurnInput{
-		SessionID:             sessionID,
-		Turn:                  turn,
-		Model:                 resolved.Model,
-		Response:              modelResult.Response,
-		PriorPromptTokens:     priorUnrecorded.PromptTokens,
-		PriorCompletionTokens: priorUnrecorded.CompletionTokens,
-		PriorCostUSD:          priorUnrecorded.CostUSD,
-		PriorCostEstimated:    priorUnrecorded.CostEstimated,
-		WebSearchMaxSearches:  webSearchLimit(resolved),
-		ContextChainVersion:   int(contextChainVersion),
-		UsageRecorded:         modelResult.UsageRecorded,
-		UnrecordedUsage:       modelResult.UnrecordedUsage,
+		SessionID:              sessionID,
+		Turn:                   turn,
+		Model:                  resolved.Model,
+		Response:               modelResult.Response,
+		PriorPromptTokens:      priorUnrecorded.PromptTokens,
+		PriorCompletionTokens:  priorUnrecorded.CompletionTokens,
+		PriorCostUSD:           priorUnrecorded.CostUSD,
+		PriorCostEstimated:     priorUnrecorded.CostEstimated,
+		WebSearchMaxSearches:   webSearchLimit(resolved),
+		ContextChainVersion:    int(contextChainVersion),
+		UsageRecorded:          modelResult.UsageRecorded,
+		UnrecordedUsage:        modelResult.UnrecordedUsage,
+		AcceptedCostAdjustment: modelResult.AcceptedCostAdjustment,
 
 		PriorWebSearchRequests:        priorUnrecorded.WebSearchRequests,
 		PriorWebSearchCountIncomplete: priorUnrecorded.WebSearchCountIncomplete,
@@ -993,13 +1053,17 @@ func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTur
 	if responseContractVersion >= 1 && modelResult.ResponseOutcome != nil {
 		commitIn.ResponseOutcome = modelResult.ResponseOutcome
 	}
-	if err := workflow.ExecuteActivity(ctx, ActivityCommitTurn, commitIn).Get(ctx, &commitResult); err != nil {
+	commitCtx := settlement.commitContext(ctx)
+	if err := workflow.ExecuteActivity(commitCtx, ActivityCommitTurn, commitIn).Get(commitCtx, &commitResult); err != nil {
 		if v == workflow.DefaultVersion {
 			return CommitTurnResult{}, err
 		}
 		return failTurn(ctx, sessionID, turn, err)
 	}
 
+	if settlement != nil {
+		settlement.pending = nil
+	}
 	if v >= 1 {
 		// "After" half of the same FR6/FR7 check: this turn's own cost
 		// (just committed above) is now included in SumCost's running
@@ -1222,13 +1286,17 @@ func updateSessionStatus(ctx workflow.Context, sessionID uuid.UUID, turn int, st
 // status_change reason (events.StatusChangeEventPayload.Reason); reason is
 // empty for every status except a single-turn done.
 func updateSessionStatusWithReason(ctx workflow.Context, sessionID uuid.UUID, turn int, status session.Status, terminal *session.TerminalReason, reason string) error {
+	return updateSessionStatusWithUsage(ctx, sessionID, turn, status, terminal, reason, nil)
+}
+
+func updateSessionStatusWithUsage(ctx workflow.Context, sessionID uuid.UUID, turn int, status session.Status, terminal *session.TerminalReason, reason string, usage *TerminalTurnUsage) error {
 	v := workflow.GetVersion(ctx, "session-workflow-status-transitions", workflow.DefaultVersion, 1)
 	if v == workflow.DefaultVersion {
 		// Pre-existing behavior for any run whose history predates this
 		// change: no status write.
 		return nil
 	}
-	if err := commitStatusChangeEvent(ctx, sessionID, turn, status, reason); err != nil {
+	if err := commitStatusChangeEvent(ctx, sessionID, turn, status, reason, usage); err != nil {
 		return err
 	}
 	return workflow.ExecuteActivity(ctx, ActivityUpdateSessionStatus, UpdateSessionStatusInput{
@@ -1245,7 +1313,7 @@ func updateSessionStatusWithReason(ctx workflow.Context, sessionID uuid.UUID, tu
 // those already commit an equivalent signal (cappedTurn/failTurn)
 // immediately before updateSessionStatus is even called, and FR1
 // explicitly does not duplicate it.
-func commitStatusChangeEvent(ctx workflow.Context, sessionID uuid.UUID, turn int, status session.Status, reason string) error {
+func commitStatusChangeEvent(ctx workflow.Context, sessionID uuid.UUID, turn int, status session.Status, reason string, usage *TerminalTurnUsage) error {
 	v := workflow.GetVersion(ctx, "session-workflow-status-change-event", workflow.DefaultVersion, 1)
 	if v == workflow.DefaultVersion {
 		return nil
@@ -1264,5 +1332,6 @@ func commitStatusChangeEvent(ctx workflow.Context, sessionID uuid.UUID, turn int
 		Turn:      turn,
 		EventType: events.StatusChangeEventType(string(status)),
 		Payload:   payload,
+		Usage:     usage,
 	}).Get(ctx, nil)
 }

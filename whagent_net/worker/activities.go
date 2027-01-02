@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"go.temporal.io/sdk/activity"
 
 	"github.com/whale-net/everything/libs/go/logging"
 	"github.com/whale-net/everything/libs/go/monty"
@@ -430,6 +431,8 @@ type CallModelResult struct {
 	UnrecordedUsage *session.TurnUsage
 	// Failure carries an unusable response to the terminal commit without retrying the model call.
 	Failure string
+	// AcceptedCostAdjustment reconciles per-call charges with the accepted answer's aggregate price.
+	AcceptedCostAdjustment llm.CostUSD
 }
 
 // CallModel is per-turn activity #3 (ARCHITECTURE.md "Session workflow"):
@@ -452,6 +455,23 @@ type CallModelResult struct {
 // were ever dispatched -- see ActivityDispatchTool's doc comment for the
 // dispatch step itself.
 func (a *Activities) CallModel(ctx context.Context, in CallModelInput) (CallModelResult, error) {
+	if activity.IsActivity(ctx) {
+		// Heartbeats deliver Stop to the provider request even while it is blocked.
+		hbCtx, stopHeartbeat := context.WithCancel(ctx)
+		defer stopHeartbeat()
+		go func() {
+			ticker := time.NewTicker(time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-hbCtx.Done():
+					return
+				case <-ticker.C:
+					activity.RecordHeartbeat(hbCtx)
+				}
+			}
+		}()
+	}
 	if a.Store == nil {
 		return CallModelResult{}, fmt.Errorf("worker: Activities.Store is nil")
 	}
@@ -545,6 +565,9 @@ func (a *Activities) CallModel(ctx context.Context, in CallModelInput) (CallMode
 				Failure:  "call model: unusable provider response",
 			}, nil
 		}
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return CallModelResult{}, ctxErr
+		}
 		return CallModelResult{}, fmt.Errorf("call model: %w", err)
 	}
 
@@ -585,8 +608,9 @@ type CommitTurnInput struct {
 	WebSearchMaxSearches int
 	// UsageRecorded reports that Response's cost is already in turn_usage
 	// (recorded on arrival by CallModel), so this commit adds none of it.
-	UsageRecorded   bool
-	UnrecordedUsage *session.TurnUsage
+	UsageRecorded          bool
+	UnrecordedUsage        *session.TurnUsage
+	AcceptedCostAdjustment llm.CostUSD
 
 	// PriorPromptTokens/PriorCompletionTokens/PriorCostUSD/
 	// PriorCostEstimated aggregate every earlier loop iteration's usage
@@ -695,7 +719,7 @@ func (a *Activities) CommitTurn(ctx context.Context, in CommitTurnInput) (Commit
 			Model:            in.Model,
 			PromptTokens:     own.PromptTokens + in.PriorPromptTokens,
 			CompletionTokens: own.CompletionTokens + in.PriorCompletionTokens,
-			CostUSD:          own.CostUSD + in.PriorCostUSD,
+			CostUSD:          own.CostUSD + in.PriorCostUSD + in.AcceptedCostAdjustment.Float64(),
 			CostEstimated:    own.CostEstimated || in.PriorCostEstimated,
 			GenerationID:     own.GenerationID,
 
