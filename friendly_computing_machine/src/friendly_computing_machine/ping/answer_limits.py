@@ -40,9 +40,51 @@ class ArrivalRefused:
 
 ArrivalCheck = Arrival | ArrivalRefused
 
+# Every line break Python recognizes, including Unicode separators.
+_LINE_BREAKS = frozenset("\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029")
+
+
+def _is_whole_minutes(minutes: object) -> bool:
+    return (
+        isinstance(minutes, int)
+        and not isinstance(minutes, bool)
+        and MIN_ARRIVAL_MINUTES <= minutes <= MAX_ARRIVAL_MINUTES
+    )
+
 
 def validate_arrival(minutes: object, note: object) -> ArrivalCheck:
     """Return the cleaned arrival and note, or the limit that was broken."""
-    raise NotImplementedError(
-        "validate_arrival: implemented in the Implementation lane"
-    )
+    if minutes is not None and not _is_whole_minutes(minutes):
+        return ArrivalRefused(
+            code=ArrivalLimit.MINUTES,
+            text=(
+                f"Enter a whole number from {MIN_ARRIVAL_MINUTES} "
+                f"to {MAX_ARRIVAL_MINUTES}."
+            ),
+        )
+    if note is None:
+        return Arrival(minutes=minutes, note=None)
+    if not isinstance(note, str):
+        return ArrivalRefused(
+            code=ArrivalLimit.NOTE_LINE_BREAK,
+            text="A note must be a single line.",
+        )
+    trimmed = note.strip()
+    if not trimmed:
+        return Arrival(minutes=minutes, note=None)
+    if minutes is None:
+        return ArrivalRefused(
+            code=ArrivalLimit.NOTE_NEEDS_ARRIVAL,
+            text="A note needs an arrival time in minutes.",
+        )
+    if any(char in _LINE_BREAKS for char in note):
+        return ArrivalRefused(
+            code=ArrivalLimit.NOTE_LINE_BREAK,
+            text="A note must be a single line.",
+        )
+    if len(trimmed) > MAX_NOTE_LENGTH:
+        return ArrivalRefused(
+            code=ArrivalLimit.NOTE_TOO_LONG,
+            text=f"A note must be at most {MAX_NOTE_LENGTH} characters.",
+        )
+    return Arrival(minutes=minutes, note=trimmed)
