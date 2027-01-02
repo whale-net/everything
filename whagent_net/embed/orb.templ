@@ -22,6 +22,7 @@ templ orbButton(open templ.Attributes) {
 	</style>
 	<button type="button" class="wa-orb-button" { open... }>Assistant</button>
 	<div id="wa-orb-panel"></div>
+	@templ.Raw("<script>" + orbCopyScript + "</script>")
 }
 
 // orbPanel is the panel shell. The conversation body loads on open and the
