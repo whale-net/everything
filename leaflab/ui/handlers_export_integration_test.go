@@ -914,6 +914,14 @@ type e2eLeafLabGRPCServer struct {
 	// owner's name and drop their location, and are included on opt-in or when
 	// the board (or one of its sensors) is named.
 	sharedBoards map[string]map[int64]e2eSharedBoard
+	// householdBoards models help-run household board shares: shared rows name
+	// the owner and drop their location unless a household location grant also
+	// covers the sensor.
+	householdBoards map[string]map[int64]e2eSharedBoard
+	// householdLocations models view-only household location shares by the
+	// sensors currently placed in the shared location: those rows keep their
+	// location_path and name the owner.
+	householdLocations map[string]map[int64]e2eSharedBoard
 	// revokeDuringStream ends the recipient's access after the first chunk.
 	revokeDuringStream bool
 }
@@ -961,14 +969,16 @@ func (s *e2eLeafLabGRPCServer) ExportReadings(req *leaflabapipb.ExportReadingsRe
 		for _, row := range rows {
 			boardOf[row.sensorID] = row.boardID
 		}
-		granted := s.sharedBoards[subject]
-		activeGrant := func(boardID int64) (e2eSharedBoard, bool) {
-			g, ok := granted[boardID]
+		active := func(grants map[int64]e2eSharedBoard, id int64) (e2eSharedBoard, bool) {
+			g, ok := grants[id]
 			if !ok || !g.active {
 				return e2eSharedBoard{}, false
 			}
 			return g, true
 		}
+		friendGranted := s.sharedBoards[subject]
+		householdGranted := s.householdBoards[subject]
+		locationGranted := s.householdLocations[subject]
 		ownedBoard := func(boardID int64) bool {
 			if subject == "" {
 				return false
@@ -980,12 +990,26 @@ func (s *e2eLeafLabGRPCServer) ExportReadings(req *leaflabapipb.ExportReadingsRe
 			}
 			return false
 		}
+		ownedSensor := func(sensorID int64) bool { return subject != "" && s.sensorOwner[sensorID] == subject }
+		boardGranted := func(boardID int64) (e2eSharedBoard, bool) {
+			if g, ok := active(householdGranted, boardID); ok {
+				return g, true
+			}
+			return active(friendGranted, boardID)
+		}
+		sensorGranted := func(sensorID int64) (e2eSharedBoard, bool) {
+			if g, ok := active(locationGranted, sensorID); ok {
+				return g, true
+			}
+			return boardGranted(boardOf[sensorID])
+		}
 		for _, id := range req.GetFilter().GetSensorIds() {
-			if subject == "" || s.sensorOwner[id] != subject {
-				if _, ok := activeGrant(boardOf[id]); !ok {
-					s.mu.Unlock()
-					return status.Errorf(codes.NotFound, "sensor %d not found", id)
-				}
+			if ownedSensor(id) {
+				continue
+			}
+			if _, ok := sensorGranted(id); !ok {
+				s.mu.Unlock()
+				return status.Errorf(codes.NotFound, "sensor %d not found", id)
 			}
 		}
 		namedBoards := map[int64]bool{}
@@ -994,7 +1018,7 @@ func (s *e2eLeafLabGRPCServer) ExportReadings(req *leaflabapipb.ExportReadingsRe
 			if ownedBoard(id) {
 				continue
 			}
-			if _, ok := activeGrant(id); !ok {
+			if _, ok := boardGranted(id); !ok {
 				s.mu.Unlock()
 				return status.Errorf(codes.NotFound, "board %d not found", id)
 			}
@@ -1009,17 +1033,29 @@ func (s *e2eLeafLabGRPCServer) ExportReadings(req *leaflabapipb.ExportReadingsRe
 			if restrict && !namedBoards[row.boardID] {
 				continue
 			}
-			if subject != "" && s.sensorOwner[row.sensorID] == subject {
+			if ownedSensor(row.sensorID) {
 				filtered = append(filtered, row)
 				continue
 			}
-			grant, shared := activeGrant(row.boardID)
-			if !shared {
+			locGrant, onSharedLocation := active(locationGranted, row.sensorID)
+			boardGrant, onSharedBoard := boardGranted(row.boardID)
+			if onSharedLocation {
+				if includeShared || namedBoards[row.boardID] {
+					row.ownerDisplayName = locGrant.ownerDisplayName
+					filtered = append(filtered, row)
+					continue
+				}
+				sharedLeftOut = true
+				continue
+			}
+			if !onSharedBoard {
 				continue
 			}
 			if includeShared || namedBoards[row.boardID] {
-				row.locationPath = ""
-				row.ownerDisplayName = grant.ownerDisplayName
+				if _, ok := active(locationGranted, row.sensorID); !ok {
+					row.locationPath = ""
+				}
+				row.ownerDisplayName = boardGrant.ownerDisplayName
 				filtered = append(filtered, row)
 				continue
 			}
@@ -1747,7 +1783,7 @@ func TestExportHTTPS_NotebookSharedContentOptIn(t *testing.T) {
 // rows, named-item opt-in and nonexistent items once access has ended.
 func TestExportHTTPS_CallerMatrix(t *testing.T) {
 	env := newExportE2EEnvWith(t, scopedExportExchanger{})
-	env.backend.sensorOwner = map[int64]string{1: "alice-sub", 2: "bob-sub"}
+	env.backend.sensorOwner = map[int64]string{1: "alice-sub", 2: "bob-sub", 3: "bob-sub"}
 	sharedRow := env.rows[0]
 	sharedRow.sensorID = 2
 	sharedRow.sensorName = "Bob Temp"
@@ -1757,16 +1793,39 @@ func TestExportHTTPS_CallerMatrix(t *testing.T) {
 	sharedRow.ownerDisplayName = "Bob Owner"
 	env.rows = append(env.rows, sharedRow)
 	env.backend.rows = append(env.backend.rows, sharedRow)
+	// Bob also shares a location with his household: sensor 3 sits there.
+	locationRow := env.rows[0]
+	locationRow.sensorID = 3
+	locationRow.sensorName = "Greenhouse Temp"
+	locationRow.boardID = 21
+	locationRow.boardName = "bob-greenhouse-board"
+	locationRow.locationPath = "Bob's Greenhouse"
+	locationRow.ownerDisplayName = "Bob Owner"
+	env.rows = append(env.rows, locationRow)
+	env.backend.rows = append(env.backend.rows, locationRow)
 	grant := e2eSharedBoard{ownerDisplayName: "Bob Owner", active: true}
+	ended := e2eSharedBoard{ownerDisplayName: "Bob Owner", active: false}
 	env.backend.sharedBoards = map[string]map[int64]e2eSharedBoard{
 		"carol-sub": {20: grant},
 		// dave is the former grantee: inactive grant row.
-		"dave-sub": {20: {ownerDisplayName: "Bob Owner", active: false}},
+		"dave-sub": {20: ended},
+	}
+	env.backend.householdBoards = map[string]map[int64]e2eSharedBoard{
+		// frank is a household member helping run board 20.
+		"frank-sub": {20: grant},
+		// hank is a former member: the ended grant stays inactive.
+		"hank-sub": {20: ended},
+	}
+	env.backend.householdLocations = map[string]map[int64]e2eSharedBoard{
+		// frank and gina reach the owner's sensor 3 through the shared location.
+		"frank-sub": {3: grant},
+		"gina-sub":  {3: grant},
+		"hank-sub":  {3: ended},
 	}
 
 	ctx := context.Background()
 	tokens := map[string]string{}
-	for _, sub := range []string{"alice-sub", "carol-sub", "dave-sub", "erin-sub"} {
+	for _, sub := range []string{"alice-sub", "carol-sub", "dave-sub", "erin-sub", "frank-sub", "gina-sub", "hank-sub"} {
 		raw, _, err := env.store.MintNamed(ctx, sub, sub+"-nb")
 		if err != nil {
 			t.Fatalf("MintNamed %s: %v", sub, err)
@@ -1907,6 +1966,135 @@ func TestExportHTTPS_CallerMatrix(t *testing.T) {
 				}
 				if strings.Contains(string(body), "recorded_at") || strings.Contains(string(body), "Bob Owner") {
 					t.Fatalf("%s 404 carried data: %q", sub, string(body))
+				}
+			}
+
+			readOwnerRow := func(t *testing.T, resp *http.Response, wantRows int) [][]string {
+				t.Helper()
+				if resp.StatusCode != http.StatusOK {
+					body, _ := io.ReadAll(resp.Body)
+					t.Fatalf("status = %d, want 200; body=%q", resp.StatusCode, string(body))
+				}
+				return readRows(t, resp)
+			}
+			drain := func(resp *http.Response) {
+				_, _ = io.ReadAll(resp.Body)
+				_ = resp.Body.Close()
+			}
+
+			// Household member: opt-in covers the shared board row (its
+			// unshared location withheld) and the shared location row naming
+			// the location and owner.
+			frankDef := env.doExport(t, exportFor(format, map[string][]string{"sensor_type": {"temperature"}}), tokens["frank-sub"])
+			if frankDef.StatusCode != http.StatusOK {
+				body, _ := io.ReadAll(frankDef.Body)
+				t.Fatalf("household member default status = %d, want 200; body=%q", frankDef.StatusCode, string(body))
+			}
+			if got := frankDef.Header.Get("X-Export-Shared-Left-Out"); got != "true" {
+				t.Fatalf("household member default notice = %q, want true", got)
+			}
+			if format == "csv" {
+				if rows := readRows(t, frankDef); len(rows) != 1 {
+					t.Fatalf("household member default rows = %d, want header only", len(rows)-1)
+				}
+			} else {
+				drain(frankDef)
+			}
+			frankOpt := env.doExport(t, exportFor(format, map[string][]string{
+				"sensor_type": {"temperature"}, "include-shared": {"true"},
+			}), tokens["frank-sub"])
+			if format == "csv" {
+				rows := readOwnerRow(t, frankOpt, 2)
+				if len(rows) != 3 {
+					t.Fatalf("household member opt-in rows = %d, want header + board + location row", len(rows)-1)
+				}
+				bySensor := map[string][]string{}
+				for _, rec := range rows[1:] {
+					bySensor[rec[4]] = rec
+				}
+				if rec := bySensor["2"]; rec[10] != "Bob Owner" || rec[8] != "" {
+					t.Fatalf("household member board row = %v, want Bob Owner and no unshared location", rec)
+				}
+				if rec := bySensor["3"]; rec[10] != "Bob Owner" || rec[8] != "Bob's Greenhouse" {
+					t.Fatalf("household member location row = %v, want Bob Owner and Bob's Greenhouse", rec)
+				}
+			} else {
+				drain(frankOpt)
+			}
+			frankNamed := env.doExport(t, exportFor(format, map[string][]string{"board_id": {"20"}}), tokens["frank-sub"])
+			if format == "csv" {
+				rows := readOwnerRow(t, frankNamed, 1)
+				if len(rows) != 2 || rows[1][6] != "20" || rows[1][8] != "" {
+					t.Fatalf("household member named board rows = %v, want the board 20 row with no location", rows)
+				}
+			} else if frankNamed.StatusCode != http.StatusOK {
+				t.Fatalf("household member named board status = %d, want 200", frankNamed.StatusCode)
+			} else {
+				drain(frankNamed)
+			}
+
+			// Location viewer: opt-in rows come only from the shared location and
+			// name it; the owner's other board stays out.
+			ginaDef := env.doExport(t, exportFor(format, map[string][]string{"sensor_type": {"temperature"}}), tokens["gina-sub"])
+			if got := ginaDef.Header.Get("X-Export-Shared-Left-Out"); got != "true" {
+				t.Fatalf("location viewer default notice = %q, want true", got)
+			}
+			if format == "csv" {
+				if rows := readRows(t, ginaDef); len(rows) != 1 {
+					t.Fatalf("location viewer default rows = %d, want header only", len(rows)-1)
+				}
+			} else {
+				drain(ginaDef)
+			}
+			ginaOpt := env.doExport(t, exportFor(format, map[string][]string{
+				"sensor_type": {"temperature"}, "include-shared": {"true"},
+			}), tokens["gina-sub"])
+			if format == "csv" {
+				rows := readOwnerRow(t, ginaOpt, 1)
+				if len(rows) != 2 || rows[1][4] != "3" || rows[1][8] != "Bob's Greenhouse" || rows[1][10] != "Bob Owner" {
+					t.Fatalf("location viewer opt-in rows = %v, want the shared location row naming location and owner", rows)
+				}
+			} else {
+				drain(ginaOpt)
+			}
+			ginaNamed := env.doExport(t, exportFor(format, map[string][]string{"sensor_id": {"3"}}), tokens["gina-sub"])
+			if format == "csv" {
+				rows := readOwnerRow(t, ginaNamed, 1)
+				if len(rows) != 2 || rows[1][4] != "3" || rows[1][8] != "Bob's Greenhouse" {
+					t.Fatalf("location viewer named sensor rows = %v, want the shared location row", rows)
+				}
+			} else if ginaNamed.StatusCode != http.StatusOK {
+				t.Fatalf("location viewer named sensor status = %d, want 200", ginaNamed.StatusCode)
+			} else {
+				drain(ginaNamed)
+			}
+
+			// Former member: an ended household grant gives no shared rows and no
+			// stale notice, and naming the owner's item is NotFound.
+			hankDef := env.doExport(t, exportFor(format, map[string][]string{"sensor_type": {"temperature"}}), tokens["hank-sub"])
+			if got := hankDef.Header.Get("X-Export-Shared-Left-Out"); got != "" {
+				t.Fatalf("former member default notice = %q, want absent", got)
+			}
+			if format == "csv" {
+				if rows := readRows(t, hankDef); len(rows) != 1 {
+					t.Fatalf("former member default rows = %d, want header only", len(rows)-1)
+				}
+			} else {
+				drain(hankDef)
+			}
+			for _, named := range []string{"20", "3"} {
+				param := "board_id"
+				if named == "3" {
+					param = "sensor_id"
+				}
+				resp := env.doExport(t, exportFor(format, map[string][]string{param: {named}}), tokens["hank-sub"])
+				body, _ := io.ReadAll(resp.Body)
+				_ = resp.Body.Close()
+				if resp.StatusCode != http.StatusNotFound {
+					t.Fatalf("former member named %s %s status = %d, want 404; body=%q", param, named, resp.StatusCode, string(body))
+				}
+				if strings.Contains(string(body), "Bob Owner") || strings.Contains(string(body), "Bob's Greenhouse") {
+					t.Fatalf("former member 404 carried data: %q", string(body))
 				}
 			}
 		})

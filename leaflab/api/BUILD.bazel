@@ -314,6 +314,7 @@ go_test(
         "access_inventory_test.go",
         "access_rule_integration_test.go",
         "caller_matrix_integration_test.go",
+        "caller_matrix_household_integration_test.go",
         "shared_access_edges_integration_test.go",
         "board_region_integration_test.go",
         "board_reads_owner_integration_test.go",
