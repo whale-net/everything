@@ -3841,3 +3841,68 @@ func TestMigration042_RevokesOnlyUnboundCredentials(t *testing.T) {
 	require.NoError(t, runner.Migrate(41))
 	check()
 }
+
+// ── 043_note_kind_deploy ─────────────────────────────────────────────────
+
+// TestMigration043_AdmitsDeployNoteKind rolls the task_note.kind CHECK
+// forward and back: a deploy note is refused before 043, admitted by it,
+// its rows are dropped by 043's Down() while other kinds survive, and it
+// is admitted again once 043 is re-applied.
+func TestMigration043_AdmitsDeployNoteKind(t *testing.T) {
+	ctx := context.Background()
+	db := dbtest.NewPostgres(ctx, t, dbtest.Options{})
+	sqlDB, err := sql.Open("pgx", db.ConnString)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	runner := migrate.NewRunner(sqlDB, schema.Migrations, schema.Dir)
+	require.NoError(t, runner.Migrate(42), "apply every migration through exactly 042")
+
+	var scopeID, milestoneID, taskID uuid.UUID
+	require.NoError(t, db.Pool.QueryRow(ctx, `
+		INSERT INTO scope (repo_full_name, default_branch) VALUES ('note-kind-043/repo', 'main') RETURNING id
+	`).Scan(&scopeID))
+	var productID uuid.UUID
+	require.NoError(t, db.Pool.QueryRow(ctx, `
+		INSERT INTO product (scope_id, name, vision) VALUES ($1, 'P', 'V') RETURNING id
+	`, scopeID).Scan(&productID))
+	require.NoError(t, db.Pool.QueryRow(ctx, `
+		INSERT INTO milestone_ref (scope_id, product_id, name, kind) VALUES ($1, $2, 'M1', 'milestone') RETURNING id
+	`, scopeID, productID).Scan(&milestoneID))
+
+	const subjectCols = `created_by_acting_iss, created_by_acting_sub, created_by_acting_kind, created_by_on_behalf_of_iss, created_by_on_behalf_of_sub, created_by_on_behalf_of_kind`
+	const subjectVals = `'https://issuer.example.com', 'agent-1', 'service', 'https://issuer.example.com', 'agent-1', 'service'`
+	require.NoError(t, db.Pool.QueryRow(ctx, `
+		INSERT INTO task (scope_id, milestone_id, title, lane_sequence, current_lane, `+subjectCols+`)
+		VALUES ($1, $2, 'T1', ARRAY['Scaffold', 'Implementation'], 'Scaffold', `+subjectVals+`)
+		RETURNING id
+	`, scopeID, milestoneID).Scan(&taskID))
+
+	insertNote := func(kind string) error {
+		t.Helper()
+		_, err := db.Pool.Exec(ctx, `
+			INSERT INTO task_note (scope_id, task_id, kind, body, `+subjectCols+`)
+			VALUES ($1, $2, $3, 'a note', `+subjectVals+`)
+		`, scopeID, taskID, kind)
+		return err
+	}
+	countKind := func(kind string) (n int) {
+		t.Helper()
+		require.NoError(t, db.Pool.QueryRow(ctx, "SELECT count(*) FROM task_note WHERE kind = $1", kind).Scan(&n))
+		return n
+	}
+
+	assert.Error(t, insertNote("deploy"), "before 043 the CHECK must refuse a deploy note")
+
+	require.NoError(t, runner.Steps(1), "apply migration 043")
+	require.NoError(t, insertNote("deploy"), "043's CHECK must admit a deploy note")
+	require.NoError(t, insertNote("comment"))
+	assert.Error(t, insertNote("bogus-kind"), "043 must keep refusing kinds outside the enumeration")
+
+	require.NoError(t, runner.Steps(-1), "roll back exactly migration 043")
+	assert.Zero(t, countKind("deploy"), "043's Down() must delete deploy rows before restoring the narrower CHECK")
+	assert.Equal(t, 1, countKind("comment"), "043's Down() must leave other kinds alone")
+	assert.Error(t, insertNote("deploy"), "after Down() the CHECK must refuse deploy again")
+
+	require.NoError(t, runner.Steps(1), "re-apply migration 043 after Down() -- must be re-runnable")
+	assert.NoError(t, insertNote("deploy"), "a re-applied 043 must admit deploy again")
+}

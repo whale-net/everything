@@ -209,3 +209,44 @@ func TestAmendNoteHandler_GatedAndScopedFromSession(t *testing.T) {
 	assert.Equal(t, scopeID, tasks.amendNoteParams.ScopeID)
 	assert.Equal(t, "fixed", tasks.amendNoteParams.Body)
 }
+
+// TestRecordNoteHandler_DeployKind_PassesThrough proves record_note's REST
+// half accepts the deploy kind: it reaches the store unchanged on a task
+// target.
+func TestRecordNoteHandler_DeployKind_PassesThrough(t *testing.T) {
+	sessions, _, sessionIDStr := newTestSession(t)
+	taskID := uuid.New()
+
+	tasks := &fakeTaskStore{recordNoteResult: store.Note{ID: uuid.New(), TaskID: &taskID, Kind: store.NoteKindDeploy}}
+	rec := doGatedRequest(t, handlers.RecordNoteHandler(tasks), sessions, sessionIDStr,
+		`{"task_id": "`+taskID.String()+`", "kind": "deploy", "body": "new env var PAYMENTS_URL (prod, before rollout)"}`)
+
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+	assert.Equal(t, store.NoteKindDeploy, tasks.gotRecordNoteParams.Kind)
+}
+
+// TestListTaskNotesHandler_DeployKind_ReadsBack proves a deploy note reads
+// back with kind "deploy" wherever a task's notes are listed.
+func TestListTaskNotesHandler_DeployKind_ReadsBack(t *testing.T) {
+	taskID := uuid.New()
+	tasks := &fakeTaskStore{
+		getTaskByIDResult: store.Task{ID: taskID, ScopeID: uuid.New()},
+		notesForTask: []store.Note{
+			{ID: uuid.New(), TaskID: &taskID, Kind: store.NoteKindDeploy, Body: "new secret PAYMENTS_KEY", CurrentStatus: store.NoteLifecycleStatusNoted},
+		},
+	}
+
+	rec := doTaskNotesGetRequest(t, handlers.ListTaskNotesHandler(tasks), taskID.String())
+
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var resp struct {
+		Notes []struct {
+			Kind   string `json:"kind"`
+			Status string `json:"status"`
+		} `json:"notes"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	require.Len(t, resp.Notes, 1)
+	assert.Equal(t, "deploy", resp.Notes[0].Kind)
+	assert.Equal(t, "noted", resp.Notes[0].Status)
+}
