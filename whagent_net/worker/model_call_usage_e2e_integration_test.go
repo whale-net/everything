@@ -10,6 +10,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -87,8 +89,9 @@ type usageE2ECase struct {
 	// def is the agent definition; ToolSet is filled in by runUsageE2E.
 	def     session.AgentDefinition
 	replies []usageE2EReply
-	// refuseCorrectionWrite rejects the $0.02 charge in the per-call ledger.
-	refuseCorrectionWrite bool
+	// refuseLedgerWrite rejects $0.02 charges in the per-call ledger.
+	refuseLedgerWrite bool
+	prices            *llm.PriceTable
 	// stopAt, when non-nil, sends Stop once it is closed (mid-call cancel).
 	stopAt      chan struct{}
 	queueSecond bool
@@ -121,7 +124,8 @@ func runUsageE2E(t *testing.T, c usageE2ECase) usageE2EResult {
 
 	act := newSearchToolsTestActivities(t, store)
 	act.LLM = llm.NewClient("k", providerURL)
-	if c.refuseCorrectionWrite {
+	act.Prices = c.prices
+	if c.refuseLedgerWrite {
 		_, err := db.Pool.Exec(ctx, `ALTER TABLE model_call_usage ADD CHECK (cost_usd <> 0.02)`)
 		require.NoError(t, err)
 	}
@@ -173,7 +177,7 @@ func runUsageE2E(t *testing.T, c usageE2ECase) usageE2EResult {
 // assertUsageE2EEveryResponseOnce checks the three readers agree on want, each
 // response counted once: SumCost (the cap input), the session usage read
 // (Summary) and the /cost report (UsageReport).
-func assertUsageE2EEveryResponseOnce(t *testing.T, r usageE2EResult, want float64, responses int64, turns int32) {
+func assertUsageE2EEveryResponseOnce(t *testing.T, r usageE2EResult, want float64, responses, searches int64, turns int32) {
 	t.Helper()
 	ctx := context.Background()
 	total, err := r.store.Usage().SumCost(ctx, r.sessionID)
@@ -186,7 +190,8 @@ func assertUsageE2EEveryResponseOnce(t *testing.T, r usageE2EResult, want float6
 	assert.InDelta(t, want, usage.GetUsage().GetCostUsd(), 0.0000001)
 	assert.Equal(t, turns, usage.GetUsage().GetTurnsUsed())
 	assert.False(t, usage.GetUsage().GetCostEstimated())
-	assert.Equal(t, responses, usage.GetUsage().GetWebSearchRequests())
+	assert.Equal(t, searches, usage.GetUsage().GetWebSearchRequests())
+	assert.False(t, usage.GetUsage().GetWebSearchCountIncomplete())
 
 	report, err := api.GetUsageReport(ctx, &pb.GetUsageReportRequest{Period: pb.UsagePeriod_USAGE_PERIOD_ALL_TIME})
 	require.NoError(t, err)
@@ -199,11 +204,13 @@ func assertUsageE2EEveryResponseOnce(t *testing.T, r usageE2EResult, want float6
 // usageE2EDef is the baseline agent definition: generous caps, one tool.
 func usageE2EDef(agentID string) session.AgentDefinition {
 	return session.AgentDefinition{
-		AgentID:           agentID,
-		Model:             modelPtr("test-model"),
-		MaxTurns:          100,
-		MaxCostUSD:        100,
-		MaxToolIterations: 20,
+		AgentID:              agentID,
+		Model:                modelPtr("test-model"),
+		MaxTurns:             100,
+		MaxCostUSD:           100,
+		MaxToolIterations:    20,
+		WebSearch:            true,
+		WebSearchMaxSearches: 3,
 	}
 }
 
@@ -216,7 +223,7 @@ func TestSessionWorkflow_ProviderErrorOnSecondCallKeepsAllCharges(t *testing.T) 
 	}})
 	assert.Equal(t, int64(4), r.hits.Load(), "the second model call exhausts its activity retry budget")
 	assert.Equal(t, "failed", r.status)
-	assertUsageE2EEveryResponseOnce(t, r, 0.10, 4, 1)
+	assertUsageE2EEveryResponseOnce(t, r, 0.10, 4, 4, 1)
 }
 
 // TestSessionWorkflow_SessionCostCapMidLoop_TripsAtSameResponseCountingEachOnce
@@ -235,7 +242,7 @@ func TestSessionWorkflow_SessionCostCapMidLoop_TripsAtSameResponseCountingEachOn
 
 	assert.Equal(t, int64(3), r.hits.Load(), "the cap must trip on the third response, before a fourth call")
 	assert.Equal(t, "capped", r.status)
-	assertUsageE2EEveryResponseOnce(t, r, 0.03, 3, 1)
+	assertUsageE2EEveryResponseOnce(t, r, 0.03, 3, 3, 1)
 }
 
 // TestSessionWorkflow_ToolIterationCapCountsEveryResponseOnce proves the tool
@@ -252,7 +259,7 @@ func TestSessionWorkflow_ToolIterationCapCountsEveryResponseOnce(t *testing.T) {
 
 	assert.Equal(t, int64(2), r.hits.Load(), "the iteration cap ends the turn before a third call")
 	assert.Equal(t, "capped", r.status)
-	assertUsageE2EEveryResponseOnce(t, r, 0.02, 2, 1)
+	assertUsageE2EEveryResponseOnce(t, r, 0.02, 2, 2, 1)
 }
 
 // TestSessionWorkflow_ToolFailureAfterFirstResponse_ChargeKeptAndTurnFails
@@ -264,7 +271,7 @@ func TestSessionWorkflow_ToolFailureAfterFirstResponse_ChargeKeptAndTurnFails(t 
 	}})
 
 	assert.Equal(t, "failed", r.status)
-	assertUsageE2EEveryResponseOnce(t, r, 0.01, 1, 1)
+	assertUsageE2EEveryResponseOnce(t, r, 0.01, 1, 1, 1)
 }
 
 // TestSessionWorkflow_StopWhileSecondCallRuns_ChargeOfFirstKept proves Stop
@@ -280,20 +287,20 @@ func TestSessionWorkflow_StopWhileSecondCallRuns_ChargeOfFirstKept(t *testing.T)
 
 	assert.Equal(t, "stopped", r.status)
 	assert.Equal(t, int64(2), r.hits.Load())
-	assertUsageE2EEveryResponseOnce(t, r, 0.01, 1, 1)
+	assertUsageE2EEveryResponseOnce(t, r, 0.01, 1, 1, 1)
 }
 
 func TestSessionWorkflow_CorrectionWriteFailureSettlesUsageWithoutProviderRetry(t *testing.T) {
 	def := usageE2EDef("usage-e2e-correction-write")
 	attemptLimit := int32(3)
 	def.ResponseSettings = &pb.ResponseSettings{Schema: modelCallUsageSchema(), AttemptLimit: &attemptLimit}
-	r := runUsageE2E(t, usageE2ECase{def: def, refuseCorrectionWrite: true, replies: []usageE2EReply{
+	r := runUsageE2E(t, usageE2ECase{def: def, refuseLedgerWrite: true, replies: []usageE2EReply{
 		usageE2EBody(modelCallUsageBody("not JSON", 0.01)),
 		usageE2EBody(modelCallUsageNoChoicesBody(0.02)),
 	}})
 	assert.Equal(t, "failed", r.status)
 	assert.Equal(t, int64(2), r.hits.Load())
-	assertUsageE2EEveryResponseOnce(t, r, 0.03, 2, 1)
+	assertUsageE2EEveryResponseOnce(t, r, 0.03, 2, 1, 1)
 	var calls int
 	require.NoError(t, r.db.Pool.QueryRow(context.Background(), `SELECT count(*) FROM model_call_usage`).Scan(&calls))
 	assert.Equal(t, 1, calls, "the second charge must come from the terminal commit")
@@ -316,7 +323,7 @@ func TestSessionWorkflow_RecordedInFlightTurnDoesNotConsumeAnExtraTurnSlot(t *te
 	var capKind string
 	require.NoError(t, r.db.Pool.QueryRow(ctx, `SELECT cap_kind FROM sessions WHERE session_id = $1`, r.sessionID).Scan(&capKind))
 	assert.Equal(t, string(session.CapKindTurns), capKind)
-	assertUsageE2EEveryResponseOnce(t, r, 0.03, 3, 2)
+	assertUsageE2EEveryResponseOnce(t, r, 0.03, 3, 3, 2)
 }
 
 func TestSessionWorkflow_CorrectionFailureKeepsChargesOfRejectedResponses(t *testing.T) {
@@ -331,7 +338,7 @@ func TestSessionWorkflow_CorrectionFailureKeepsChargesOfRejectedResponses(t *tes
 	}})
 	assert.Equal(t, "failed", r.status)
 	assert.Equal(t, int64(4), r.hits.Load())
-	assertUsageE2EEveryResponseOnce(t, r, 0.03, 2, 1)
+	assertUsageE2EEveryResponseOnce(t, r, 0.03, 2, 1, 1)
 }
 
 func TestSessionWorkflow_CorrectionCostCapDoesNotCountPriorToolResponsesTwice(t *testing.T) {
@@ -347,5 +354,85 @@ func TestSessionWorkflow_CorrectionCostCapDoesNotCountPriorToolResponsesTwice(t 
 	}})
 	assert.Equal(t, "capped", r.status)
 	assert.Equal(t, int64(4), r.hits.Load())
-	assertUsageE2EEveryResponseOnce(t, r, 0.04, 4, 1)
+	assertUsageE2EEveryResponseOnce(t, r, 0.04, 4, 2, 1)
+}
+
+func TestSessionWorkflow_CorrectionDoesNotEstimateSearchCharges(t *testing.T) {
+	def := usageE2EDef("usage-e2e-correction-search-disabled")
+	def.ResponseSettings = &pb.ResponseSettings{Schema: modelCallUsageSchema()}
+	path := filepath.Join(t.TempDir(), "prices.json")
+	require.NoError(t, os.WriteFile(path, []byte(`{
+		"test-model": {"prompt_usd_per_million": 1, "completion_usd_per_million": 2},
+		"web_search": {"usd_per_search": 0.007}}`), 0o600))
+	prices, err := llm.LoadPriceTable(path)
+	require.NoError(t, err)
+	r := runUsageE2E(t, usageE2ECase{def: def, prices: prices, replies: []usageE2EReply{
+		usageE2EBody(modelCallUsageBody("not JSON", 0.01)),
+		usageE2EBody(`{"id":"correction","object":"chat.completion","choices":[{"index":0,"finish_reason":"stop",` +
+			`"message":{"role":"assistant","content":"{\"text\":\"valid\"}"}}],"usage":{"prompt_tokens":10,"completion_tokens":5}}`),
+	}})
+	require.Equal(t, int64(2), r.hits.Load())
+	ctx := context.Background()
+	var cost float64
+	var estimated, incomplete bool
+	var searches int64
+	require.NoError(t, r.db.Pool.QueryRow(ctx, `SELECT cost_usd, cost_estimated, web_search_requests, web_search_count_incomplete
+		FROM model_call_usage WHERE session_id = $1 AND generation_id = 'correction'`, r.sessionID).Scan(&cost, &estimated, &searches, &incomplete))
+	assert.InDelta(t, 0.000020, cost, 0.0000001, "only tokens should be charged for the correction")
+	assert.True(t, estimated)
+	assert.Zero(t, searches)
+	assert.False(t, incomplete, "the correction could not search")
+	summary, err := r.store.Usage().Summary(ctx, r.sessionID)
+	require.NoError(t, err)
+	assert.InDelta(t, 0.010020, summary.CostUSD, 0.0000001)
+	assert.Equal(t, int64(1), summary.WebSearchRequests, "the initial search still counts")
+	assert.False(t, summary.WebSearchCountIncomplete)
+}
+
+func TestSessionWorkflow_ToolLoopTerminalEventsSettleUnrecordedUsage(t *testing.T) {
+	badRequest := func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "provider failure", http.StatusBadRequest) }
+	for _, tc := range []struct {
+		name          string
+		def           func(*session.AgentDefinition)
+		replies       []usageE2EReply
+		wantStatus    session.Status
+		wantCap       session.CapKind
+		wantCost      float64
+		wantResponses int64
+	}{
+		{
+			name: "dispatch failure", wantStatus: session.StatusFailed, wantCost: 0.05, wantResponses: 3,
+			replies: []usageE2EReply{usageE2EToolCall(0.02), usageE2EToolCall(0.01), usageE2EBody(usageE2EToolCompletion(0.02, "unknown_tool"))},
+		},
+		{
+			name: "iteration cap", wantStatus: session.StatusCapped, wantCap: session.CapKindToolIterations, wantCost: 0.05, wantResponses: 3,
+			def:     func(d *session.AgentDefinition) { d.MaxToolIterations = 3 },
+			replies: []usageE2EReply{usageE2EToolCall(0.02), usageE2EToolCall(0.01), usageE2EToolCall(0.02)},
+		},
+		{
+			name: "cost cap", wantStatus: session.StatusCapped, wantCap: session.CapKindCost, wantCost: 0.05, wantResponses: 3,
+			def:     func(d *session.AgentDefinition) { d.MaxCostUSD = 0.045 },
+			replies: []usageE2EReply{usageE2EToolCall(0.02), usageE2EToolCall(0.01), usageE2EToolCall(0.02)},
+		},
+		{
+			name: "provider failure", wantStatus: session.StatusFailed, wantCost: 0.02, wantResponses: 1,
+			replies: []usageE2EReply{usageE2EToolCall(0.02), badRequest, badRequest, badRequest},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			def := usageE2EDef("usage-e2e-tool-loop-unrecorded")
+			if tc.def != nil {
+				tc.def(&def)
+			}
+			r := runUsageE2E(t, usageE2ECase{def: def, refuseLedgerWrite: true, replies: tc.replies})
+			assert.Equal(t, string(tc.wantStatus), r.status)
+			assert.Equal(t, int64(len(tc.replies)), r.hits.Load())
+			if tc.wantCap != "" {
+				var capKind string
+				require.NoError(t, r.db.Pool.QueryRow(context.Background(), `SELECT cap_kind FROM sessions WHERE session_id = $1`, r.sessionID).Scan(&capKind))
+				assert.Equal(t, string(tc.wantCap), capKind)
+			}
+			assertUsageE2EEveryResponseOnce(t, r, tc.wantCost, tc.wantResponses, tc.wantResponses, 1)
+		})
+	}
 }

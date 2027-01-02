@@ -213,7 +213,7 @@ func TestActivities_CallModel_ResponseAfterStopIsRecorded(t *testing.T) {
 	require.NoError(t, err)
 	require.ErrorIs(t, requestCtx.Err(), context.Canceled)
 	require.True(t, res.UsageRecorded, "a response returned after Stop must still be recorded")
-	assertUsageE2EEveryResponseOnce(t, usageE2EResult{store: store, db: db, sessionID: sess.SessionID}, 0.004, 1, 1)
+	assertUsageE2EEveryResponseOnce(t, usageE2EResult{store: store, db: db, sessionID: sess.SessionID}, 0.004, 1, 1, 1)
 }
 
 func TestActivities_WorkerKilledAfterRecordBeforeCommit(t *testing.T) {
@@ -268,7 +268,7 @@ func TestActivities_WorkerKilledAfterRecordBeforeCommit(t *testing.T) {
 	defer pool.Close()
 	restarted := &Activities{Store: session.New(pool, nil), LLM: llm.NewClient("k", url)}
 	usage := usageE2EResult{store: restarted.Store, db: db, sessionID: sess.SessionID}
-	assertUsageE2EEveryResponseOnce(t, usage, 0.004, 1, 1)
+	assertUsageE2EEveryResponseOnce(t, usage, 0.004, 1, 1, 1)
 	in := CallModelInput{SessionID: sess.SessionID, Turn: 1, EventIDs: []uuid.UUID{eventID}, Model: "test-model"}
 	res, err := restarted.CallModel(ctx, in)
 	require.NoError(t, err)
@@ -276,7 +276,7 @@ func TestActivities_WorkerKilledAfterRecordBeforeCommit(t *testing.T) {
 	_, err = restarted.CommitTurn(ctx, CommitTurnInput{SessionID: in.SessionID, Turn: in.Turn, Model: in.Model, Response: res.Response, UsageRecorded: res.UsageRecorded})
 	require.NoError(t, err)
 	assert.Equal(t, int64(2), calls.Load())
-	assertUsageE2EEveryResponseOnce(t, usage, 0.010, 2, 1)
+	assertUsageE2EEveryResponseOnce(t, usage, 0.010, 2, 2, 1)
 }
 
 // modelCallUsageSchema is a one-field object schema the correction loop
