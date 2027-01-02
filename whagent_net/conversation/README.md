@@ -39,6 +39,27 @@ one. A refused or unaccepted send keeps the same session. A session capped
 for spend is kept too: a fresh one would reset the cap. A hook error refuses
 the send and releases nothing. An empty `HostContext` sends no context.
 
+## Read
+
+`Read` returns the user's messages, the latest accepted turn's state and
+`Replaced`. It reads only the session the user's record names, through
+`GetSession` and `ReadTranscript` (paged by `next_from_seq`). `host_context`
+events are never messages.
+
+- **Turn state.** `pending` from the moment a send is accepted, even before the
+  transcript shows it. `complete` once a non-empty assistant message has the
+  turn, or when there is no turn. `failed` when the turn was capped or errored
+  with no reply, or the session ended with no reply.
+- **Replaced.** Set from the record until the next accepted turn clears it.
+- **Unavailable.** A store, session or transcript read that fails returns
+  `ErrUnavailable` and no conversation, never an empty one.
+- **Identity.** A missing issuer or subject returns `ErrNotLinked`. A record
+  for another identity reads as no conversation; no session RPC is made.
+- **Private sessions are not checked on read.** Requirement 2b2fce67 covers the
+  send side only. A record is stored only for a session started private, so
+  `Read` reads no other session. If a session is later seen as non-private, the
+  send path still refuses and clears it (see Private sessions above).
+
 ## Logs
 
 Every not-accepted send writes one operational record in the worker's
@@ -57,3 +78,6 @@ unavailable and misconfigured are ERROR.
   `SetPrivateSessions(false)`; `SetSessionPrivate`, `EndSession`, `CapSession`
   and `CapOnNextSend` shape a session, and `FailRPC` makes an RPC fail. `Calls`,
   `Sessions`, `StartRequests` and `SentTurns` read back what was sent.
+- `CommitTranscript` adds a committed event to a session's transcript, which
+  `ReadTranscript` returns. `SendTurn` commits nothing, so a test decides when a
+  turn shows up. `SetTranscriptPageSize` pages `ReadTranscript`.

@@ -25,6 +25,8 @@ type fakeSession struct {
 	pendingCap whagentpb.CapKind
 	turns      int32
 	sent       []*whagentpb.SendTurnRequest
+	// transcript is the committed event log, in seq order.
+	transcript []*whagentpb.TranscriptEvent
 }
 
 // snapshot copies the session into the proto the RPCs return.
@@ -44,14 +46,16 @@ func (s *fakeSession) snapshot() *whagentpb.Session {
 }
 
 // FakeWhagent is an in-memory whagent-net SessionService for host tests. It
-// implements StartSession, GetSession and SendTurn; any other RPC reaches the
-// nil embedded client and panics. New sessions are private unless
-// SetPrivateSessions says otherwise.
+// implements StartSession, GetSession, SendTurn and ReadTranscript; any other
+// RPC reaches the nil embedded client and panics. New sessions are private
+// unless SetPrivateSessions says otherwise. SendTurn commits no transcript
+// event; CommitTranscript does, so a test decides when a turn shows up.
 type FakeWhagent struct {
 	whagentpb.SessionServiceClient
 
 	mu         sync.Mutex
 	privateNew bool
+	pageSize   int32
 	sessions   map[string]*fakeSession
 	order      []string
 	calls      map[string]int
@@ -83,6 +87,35 @@ func (f *FakeWhagent) SetSessionPrivate(sessionID string, private bool) {
 	if s, ok := f.sessions[sessionID]; ok {
 		s.private = private
 	}
+}
+
+// SetTranscriptPageSize caps the events ReadTranscript returns per page; zero
+// means no cap.
+func (f *FakeWhagent) SetTranscriptPageSize(n int32) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.pageSize = n
+}
+
+// CommitTranscript appends ev to sessionID's committed transcript, with the
+// next seq and an event id. ev's type, turn, payload and outcome are kept;
+// unknown ids are ignored.
+func (f *FakeWhagent) CommitTranscript(sessionID string, ev *whagentpb.TranscriptEvent) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	s, ok := f.sessions[sessionID]
+	if !ok {
+		return
+	}
+	seq := int64(len(s.transcript) + 1)
+	s.transcript = append(s.transcript, &whagentpb.TranscriptEvent{
+		EventId:         fmt.Sprintf("fake-event-%s-%d", sessionID, seq),
+		Seq:             seq,
+		Turn:            ev.GetTurn(),
+		Type:            ev.GetType(),
+		Payload:         ev.GetPayload(),
+		ResponseOutcome: ev.GetResponseOutcome(),
+	})
 }
 
 // EndSession moves a session to state, clearing any cap kind.
@@ -197,6 +230,37 @@ func (f *FakeWhagent) GetSession(_ context.Context, req *whagentpb.GetSessionReq
 		return nil, status.Error(codes.NotFound, "session not found")
 	}
 	return &whagentpb.GetSessionResponse{Session: s.snapshot()}, nil
+}
+
+// ReadTranscript returns sessionID's committed events from req's from_seq,
+// one page at a time (see SetTranscriptPageSize). NextFromSeq resumes after
+// the last event returned; it echoes from_seq when there is nothing new.
+// NotFound for an unknown id.
+func (f *FakeWhagent) ReadTranscript(_ context.Context, req *whagentpb.ReadTranscriptRequest, _ ...grpc.CallOption) (*whagentpb.ReadTranscriptResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.enter("ReadTranscript"); err != nil {
+		return nil, err
+	}
+	s, ok := f.sessions[req.GetSessionId()]
+	if !ok {
+		return nil, status.Error(codes.NotFound, "session not found")
+	}
+	var page []*whagentpb.TranscriptEvent
+	for _, ev := range s.transcript {
+		if ev.GetSeq() < req.GetFromSeq() {
+			continue
+		}
+		if f.pageSize > 0 && len(page) == int(f.pageSize) {
+			break
+		}
+		page = append(page, ev)
+	}
+	next := req.GetFromSeq()
+	if len(page) > 0 {
+		next = page[len(page)-1].GetSeq() + 1
+	}
+	return &whagentpb.ReadTranscriptResponse{Events: page, NextFromSeq: next}, nil
 }
 
 // SendTurn records a turn on a running session. A session that has ended, or

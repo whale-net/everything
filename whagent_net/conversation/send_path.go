@@ -143,7 +143,7 @@ func (c *Client) resolve(ctx context.Context, user User) (sessionID string, repl
 			// Not stored as the user's conversation.
 			return "", false, tr, &Result{Outcome: OutcomeMisconfigured, Cause: CauseMisconfigured}
 		}
-		rec = Record{SessionID: tr.sessionID, Issuer: user.Issuer, Subject: user.Subject}
+		rec = Record{SessionID: tr.sessionID, Issuer: user.Issuer, Subject: user.Subject, Replaced: replaced}
 		if err := c.cfg.Store.Put(ctx, user.ID, rec); err != nil {
 			return "", false, tr, &Result{Outcome: OutcomeUnavailable, Cause: CauseUnavailable}
 		}
@@ -212,7 +212,8 @@ func (c *Client) sendFailure(ctx context.Context, tr sendTrace, err error) (Resu
 }
 
 // recordTurn stores turn as the session's latest accepted turn, keeping the
-// highest seen, since concurrent sends can finish in either order.
+// highest seen, since concurrent sends can finish in either order. An
+// accepted turn also clears Replaced.
 func (c *Client) recordTurn(ctx context.Context, user User, sessionID string, turn int32) {
 	unlock, err := c.cfg.Store.Lock(ctx, user.ID)
 	if err != nil {
@@ -225,10 +226,13 @@ func (c *Client) recordTurn(ctx context.Context, user User, sessionID string, tu
 		c.logTurnNotRecorded(ctx, sessionID, turn)
 		return
 	}
-	if !found || rec.SessionID != sessionID || turn <= rec.LatestTurn {
+	if !found || rec.SessionID != sessionID || (turn <= rec.LatestTurn && !rec.Replaced) {
 		return
 	}
-	rec.LatestTurn = turn
+	if turn > rec.LatestTurn {
+		rec.LatestTurn = turn
+	}
+	rec.Replaced = false
 	if err := c.cfg.Store.Put(ctx, user.ID, rec); err != nil {
 		c.logTurnNotRecorded(ctx, sessionID, turn)
 	}
