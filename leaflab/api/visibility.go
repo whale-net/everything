@@ -73,9 +73,10 @@ func (b VisibleBoard) ClampPeriod(from time.Time, to *time.Time) (time.Time, boo
 	return b.Clamp(from), true
 }
 
-// VisibleRegion is a region the caller owns. ParentID is nil when the parent
-// belongs to another owner, so an owned region under a foreign one reads as
-// top level and never exposes the foreign location.
+// VisibleRegion is a region the caller may see: owned, or shared with the
+// caller's household (M17-05). ParentID is nil when the parent is not also
+// visible, so a region under a foreign or unshared parent reads as top level
+// and never exposes the parent.
 type VisibleRegion struct {
 	RegionID         int64
 	Name             string
@@ -83,15 +84,25 @@ type VisibleRegion struct {
 	PathIDs          []int64
 	Path             string
 	OwnerDisplayName string
+	// Shared is true when access comes from a household location share
+	// (M17-05), not ownership. AccessLevel reports view for a shared one.
+	Shared      bool
+	AccessLevel AccessLevel
+	// HistoryFrom is when the location entered the shared subtree: a shared
+	// location's readings and placement periods start no earlier than this.
+	// Zero for an owned region.
+	HistoryFrom time.Time
 }
 
-// ownedRegionRow is one owned region as read from the region table, before
-// its path is resolved against the caller's other owned regions.
+// ownedRegionRow is one visible region as read from the region table, before
+// its path is resolved against the caller's other visible regions.
 type ownedRegionRow struct {
 	RegionID         int64
 	Name             string
 	ParentID         *int64
 	OwnerDisplayName string
+	Shared           bool
+	HistoryFrom      time.Time
 }
 
 // buildVisibleRegions resolves each owned region's path, walking up only
@@ -125,6 +136,10 @@ func buildVisibleRegions(rows []ownedRegionRow) map[int64]VisibleRegion {
 				parentID = &pid
 			}
 		}
+		access := AccessChange
+		if r.Shared {
+			access = AccessView
+		}
 		out[r.RegionID] = VisibleRegion{
 			RegionID:         r.RegionID,
 			Name:             r.Name,
@@ -132,6 +147,9 @@ func buildVisibleRegions(rows []ownedRegionRow) map[int64]VisibleRegion {
 			PathIDs:          ids,
 			Path:             strings.Join(names, " / "),
 			OwnerDisplayName: r.OwnerDisplayName,
+			Shared:           r.Shared,
+			AccessLevel:      access,
+			HistoryFrom:      r.HistoryFrom,
 		}
 	}
 	return out
@@ -222,8 +240,9 @@ func contentOwnersForBoards(boards map[int64]VisibleBoard) []*pb.ContentOwner {
 	return out
 }
 
-// ListVisibleRegions returns the regions userID may see, keyed by region_id,
-// with paths resolved through visible ancestors only. userID 0 returns an empty map.
+// ListVisibleRegions returns the regions userID may see -- owned regions and
+// locations shared with their household (M17-05) -- keyed by region_id, with
+// paths resolved through visible ancestors only. userID 0 returns an empty map.
 func (r *Repository) ListVisibleRegions(ctx context.Context, userID int64) (map[int64]VisibleRegion, error) {
 	if userID == 0 {
 		return map[int64]VisibleRegion{}, nil
@@ -232,11 +251,13 @@ func (r *Repository) ListVisibleRegions(ctx context.Context, userID int64) (map[
 	if err != nil {
 		return nil, fmt.Errorf("list visible regions for user %d: %w", userID, err)
 	}
-	owned := make([]ownedRegionRow, 0, len(res.regions))
+	owned := make([]ownedRegionRow, 0, len(res.regions)+len(res.householdLocationRegions))
+	ownedIDs := make(map[int64]bool, len(res.regions))
 	for regionID, g := range res.regions {
 		if !res.regionAnswer(Thing{Kind: ThingRegion, ID: regionID}).MaySee {
 			continue
 		}
+		ownedIDs[regionID] = true
 		owned = append(owned, ownedRegionRow{
 			RegionID:         regionID,
 			Name:             g.name,
@@ -244,7 +265,89 @@ func (r *Repository) ListVisibleRegions(ctx context.Context, userID int64) (map[
 			OwnerDisplayName: g.ownerDisplayName,
 		})
 	}
+	for regionID, g := range res.householdLocationRegions {
+		// Owned access wins over the household location grant for the owner.
+		if ownedIDs[regionID] {
+			continue
+		}
+		if !res.householdLocationAnswer(Thing{Kind: ThingRegion, ID: regionID}).MaySee {
+			continue
+		}
+		owned = append(owned, ownedRegionRow{
+			RegionID:         regionID,
+			Name:             g.name,
+			ParentID:         g.parentID,
+			OwnerDisplayName: g.ownerDisplayName,
+			Shared:           true,
+			HistoryFrom:      g.from,
+		})
+	}
 	return buildVisibleRegions(owned), nil
+}
+
+// VisibleSensor is the caller's access to one sensor reached through a
+// household location share rather than its board (M17-05): the owner's sensor
+// currently placed in a shared location or one of the owner's locations
+// beneath it. Limit carries the location window on its readings and placement
+// periods.
+type VisibleSensor struct {
+	SensorID         int64
+	BoardID          int64
+	OwnerDisplayName string
+	AccessLevel      AccessLevel
+	Limit            *ReadingLimit
+	// RootRegionIDs are the shared locations this sensor sits under; region
+	// intervals are walked down from them over recorded tree history.
+	RootRegionIDs []int64
+}
+
+// ListVisibleSensors returns the sensors userID reaches only through a
+// household location share (M17-05), keyed by sensor id. Sensors on a board
+// the caller may already see stay on that board's answer. userID 0 returns an
+// empty map.
+func (r *Repository) ListVisibleSensors(ctx context.Context, userID int64) (map[int64]VisibleSensor, error) {
+	out := map[int64]VisibleSensor{}
+	if userID == 0 {
+		return out, nil
+	}
+	res, err := r.loadAccessResolver(ctx, userID)
+	if err != nil {
+		return nil, fmt.Errorf("list visible sensors for user %d: %w", userID, err)
+	}
+	for sensorID, g := range res.householdLocationSensors {
+		if res.boardAnswer(Thing{Kind: ThingBoard, ID: g.boardID}).MaySee {
+			continue
+		}
+		limit := g.limit
+		limit.RegionIDs = append([]int64(nil), g.limit.RegionIDs...)
+		out[sensorID] = VisibleSensor{
+			SensorID:         sensorID,
+			BoardID:          g.boardID,
+			OwnerDisplayName: g.ownerDisplayName,
+			AccessLevel:      AccessView,
+			Limit:            &limit,
+			RootRegionIDs:    append([]int64(nil), g.rootRegionIDs...),
+		}
+	}
+	return out, nil
+}
+
+// regionShareLeftOut reports whether a region read left out locations shared
+// with the caller's household because neither include_shared nor the named
+// root asked for them (M17-05).
+func (s *LeafLabAPIServer) regionShareLeftOut(ctx context.Context, scope sensorReadScope, req *pb.GetRegionTreeRequest) (bool, error) {
+	if req.GetIncludeShared() {
+		return false, nil
+	}
+	if req.RootRegionId != 0 && scope.regions[req.RootRegionId].Shared {
+		return false, nil
+	}
+	for _, r := range scope.regions {
+		if r.Shared {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // HiddenSensorIDs returns the sensors on userID's visible boards that are
@@ -350,6 +453,22 @@ func (s *LeafLabAPIServer) visibleSensor(ctx context.Context, sensorID int64) (V
 	return v, nil
 }
 
+// visibleLocationSensor returns the sensor if the caller reaches it only
+// through a household location share (M17-05). ok is false when it is not
+// such a sensor.
+func (s *LeafLabAPIServer) visibleLocationSensor(ctx context.Context, sensorID int64) (VisibleSensor, bool, error) {
+	readerID, err := s.callerUserIDForRead(ctx)
+	if err != nil {
+		return VisibleSensor{}, false, err
+	}
+	sensors, err := s.repo.ListVisibleSensors(ctx, readerID)
+	if err != nil {
+		return VisibleSensor{}, false, status.Errorf(codes.Internal, "list visible sensors: %v", err)
+	}
+	v, ok := sensors[sensorID]
+	return v, ok, nil
+}
+
 // visibleRegion returns the region if the caller owns it, else NotFound.
 func (s *LeafLabAPIServer) visibleRegion(ctx context.Context, regionID int64) (VisibleRegion, error) {
 	readerID, err := s.callerUserIDForRead(ctx)
@@ -361,7 +480,7 @@ func (s *LeafLabAPIServer) visibleRegion(ctx context.Context, regionID int64) (V
 		return VisibleRegion{}, status.Errorf(codes.Internal, "list visible regions: %v", err)
 	}
 	v, ok := regions[regionID]
-	if !ok {
+	if !ok || v.Shared {
 		return VisibleRegion{}, status.Errorf(codes.NotFound, "region %d not found", regionID)
 	}
 	return v, nil
