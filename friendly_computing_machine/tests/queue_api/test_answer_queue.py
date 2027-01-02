@@ -607,6 +607,48 @@ def test_answer_join_limits_refuse_and_write_nothing(
     assert slack.calls == []
 
 
+def test_answer_join_minute_and_note_limit_edges_are_accepted(answer_queue_db) -> None:
+    now = _answer_now()
+    _link_person(TEAM, USER_A, USER_B)
+    seed_slack_users({USER_A: "Ada", USER_B: "Grace"}, team_id=TEAM)
+    snapshot = make_queue(
+        now=now,
+        duration=datetime.timedelta(hours=4),
+        capacity=3,
+        title="Limit edges",
+        mentions=[(USER_A, True), (USER_B, True)],
+        message_ts=TS_AGENT,
+    )
+    client = _answer_client(AnswerSlack())
+
+    shortest = _post_answer(
+        client,
+        "join",
+        {
+            "queue": make_queue_reference(snapshot.queue.id, TEAM, USER_A),
+            "idempotency_key": "k-edge-min",
+            "arrival_minutes": 1,
+        },
+    )
+    assert shortest["code"] == "ok"
+    assert shortest["note"] is None
+
+    # 120 characters after trimming is the longest note; the padding is not counted.
+    longest = _post_answer(
+        client,
+        "join",
+        {
+            "queue": make_queue_reference(snapshot.queue.id, TEAM, USER_B),
+            "idempotency_key": "k-edge-max",
+            "arrival_minutes": 180,
+            "note": "  " + "x" * 120 + "  ",
+        },
+    )
+    assert longest["code"] == "ok"
+    assert longest["note"] == {USER_TEXT_KEY: "x" * 120}
+    assert longest["minutes_until_arrival"] in (179, 180)
+
+
 def test_answer_join_blank_note_counts_as_no_note(answer_queue_db) -> None:
     now = _answer_now()
     _link_person(TEAM, USER_A)
@@ -1074,6 +1116,61 @@ def test_answer_unlimited_queue_has_no_fifteen_minute_cutoff(answer_queue_db) ->
     assert body["places_left"] == "no limit"
     assert len(_declines(answer_queue_db, snapshot.queue.id)) == 1
     assert _active_signups(answer_queue_db, snapshot.queue.id) == []
+
+
+def test_answer_fifteen_minute_cutoff_is_more_than_fifteen_minutes(
+    answer_queue_db,
+) -> None:
+    now = _answer_now()
+    _link_person(TEAM, USER_A)
+    seed_slack_users({USER_A: "Ada"}, team_id=TEAM)
+    inside = make_queue(
+        now=now - datetime.timedelta(minutes=14, seconds=30),
+        duration=datetime.timedelta(hours=1),
+        capacity=2,
+        title="Inside cut-off",
+        joined=[USER_A],
+        mentions=[(USER_A, True)],
+        message_ts=TS_AGENT,
+    )
+    outside = make_queue(
+        now=now - datetime.timedelta(minutes=15, seconds=30),
+        duration=datetime.timedelta(hours=1),
+        capacity=2,
+        title="Outside cut-off",
+        joined=[USER_A],
+        mentions=[(USER_A, True)],
+        message_ts=TS_BUTTON,
+    )
+    client = _answer_client(AnswerSlack())
+
+    still_allowed = _post_answer(
+        client,
+        "decline",
+        {
+            "queue": make_queue_reference(inside.queue.id, TEAM, USER_A),
+            "idempotency_key": "k-cutoff-inside",
+        },
+    )
+    assert still_allowed["code"] == "ok"
+    assert still_allowed["gave_up_place"] is True
+
+    refused = _post_answer(
+        client,
+        "decline",
+        {
+            "queue": make_queue_reference(outside.queue.id, TEAM, USER_A),
+            "idempotency_key": "k-cutoff-outside",
+        },
+    )
+    assert refused == {
+        "code": "too_late_to_leave",
+        "message": TOO_LATE_OPEN_TEXT,
+    }
+    assert [s.slack_user_id for s in _active_signups(answer_queue_db, outside.queue.id)] == [
+        USER_A
+    ]
+    assert _declines(answer_queue_db, outside.queue.id) == []
 
 
 def test_answer_key_reused_refuses_different_inputs_and_writes_nothing(
