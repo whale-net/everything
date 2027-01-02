@@ -13,7 +13,8 @@ Edit rows drive the automatic redraw state of a queue:
   the record while ``redraw_version`` is higher.
 
 A refused row with ``drawn_version`` set is the tombstone of a closed queue
-that was given up on; automatic redraws skip it until the record changes.
+that was given up on for that version; automatic redraws skip it while
+``redraw_version`` is unchanged.
 """
 
 import datetime
@@ -239,12 +240,22 @@ def _running_young(last: PingQueueMessageEdit | None, now: datetime.datetime) ->
     )
 
 
+def _tombstoned(queue: PingQueue, last: PingQueueMessageEdit | None) -> bool:
+    """A gave-up refusal still covering the queue's current record version."""
+    return (
+        last is not None
+        and last.outcome == _REFUSED
+        and last.drawn_version is not None
+        and last.drawn_version >= queue.redraw_version
+    )
+
+
 def _given_up(
     queue: PingQueue, last: PingQueueMessageEdit | None, now: datetime.datetime
 ) -> bool:
     if queue.closed_at is None or queue.redraw_requested_at is None:
         return False
-    if last is None or last.outcome != _REFUSED or last.drawn_version is not None:
+    if last is None or last.outcome != _REFUSED or _tombstoned(queue, last):
         return False
     changed_at = _as_aware(queue.redraw_requested_at)
     return now > changed_at + CLOSED_QUEUE_GIVE_UP_AFTER
@@ -323,7 +334,7 @@ def _due_kind(
             return "change"
         return None
     if last.outcome == _REFUSED:
-        if last.drawn_version is not None:
+        if _tombstoned(queue, last):
             return None
         finished = _as_aware(last.finished_at or last.started_at)
         if now < finished + REFUSED_EDIT_RETRY_DELAY:
