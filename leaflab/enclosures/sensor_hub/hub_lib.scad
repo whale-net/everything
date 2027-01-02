@@ -130,10 +130,7 @@ module hub_body(bus = "hole") {
                 translate([mux_x0, 0, 0]) scale([-1, 1, 1]) mount_tab();
             }
             // Mux board bosses.
-            for (sx = [-1, 1], sy = [-1, 1])
-                translate([sx * (mux_board_l/2 - mux_hole_inset),
-                           sy * (mux_board_w/2 - mux_hole_inset), floor_t])
-                    cylinder(d = mux_boss_d, h = mux_boss_h);
+            mux_bosses();
         }
         // Mux cavity.
         translate([0, 0, floor_t])

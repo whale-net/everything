@@ -26,9 +26,11 @@ module rrect(w, h, r) {
 
 module mount_tab() {
     // One ear, flush with the box floor, with a slot for tape or a zip tie.
+    // Its root reaches into the wall at x < 0 so the two fuse solid.
     difference() {
         hull() {
-            cube([tab_out, tab_w, tab_t]);
+            translate([-wall/2, -tab_w/2, 0])
+                cube([tab_out + wall/2, tab_w, tab_t]);
             translate([tab_out - 1, -tab_w/2 + 2, 0]) cylinder(r = 2, h = tab_t);
             translate([tab_out - 1, tab_w/2 - 2, 0]) cylinder(r = 2, h = tab_t);
         }

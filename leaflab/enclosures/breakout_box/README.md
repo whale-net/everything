@@ -15,7 +15,7 @@ hung with a 3M Command strip later.
 
 | File | Part | Inside (mm) | Notes |
 | --- | --- | --- | --- |
-| `mux_box.scad` | Mux enclosure body | 36 × 26 × 16 | Four 3 mm bosses for the TCA9548A M3 holes; Ø6 main-bus exit, four Ø4.2 channel exits |
+| `mux_box.scad` | Mux enclosure body | 36 × 26 × 16 | Four 3 mm bosses for the TCA9548A M3 holes, cut flat beside the header rows to clear their solder joints; Ø6 main-bus exit, four Ø4.2 channel exits |
 | `mux_lid.scad` | Mux friction-fit lid | — | Plain lid |
 | `sensor_box.scad` | Sensor enclosure body | 22 × 16 × 14 | One Ø4.5 cable exit; fits SHT31-D or BH1750 |
 | `sensor_lid.scad` | Sensor friction-fit lid | — | Four vent slots for air and light |

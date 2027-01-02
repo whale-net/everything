@@ -37,8 +37,10 @@ rail, and a future chopstick light-sensor holder can use the other.
 ## Add-on sensor box
 
 `pot_sensor_box.scad` is a separate part that slides down onto a rim expansion
-rail, the same dovetail socket the shell offers. Its back is cut to the fluted
-shell with 0.3 mm clearance. The SHT31-D (temperature/humidity) and BH1750
+rail, the same dovetail socket the shell offers, and sits parallel to the pot
+wall. Its back is cut to the fluted shell with 0.3 mm clearance, plus what it
+needs to slide on over the wider rim (up to 1.3 mm on the steepest pots). Print
+the box with the same liner values as the pot: the rail leans with the wall. The SHT31-D (temperature/humidity) and BH1750
 (light) each drop in through a narrow slot in the box top and rest on a holder
 ledge inside the cavity; the opening is covered by the vented `pot_sensor_lid.scad`
 (plug 0.3 mm undersize for a friction fit). Two Ø4.5 sensor cable exits and one
@@ -61,8 +63,10 @@ Each blank has a 2.5 mm border around the slot and a 0.3 mm clearance plug.
 
 `mount.scad` defines the dovetail rail (`mount_rail`) and the matching slide-on
 channel (`mount_socket_cut`). `mount_count` (default 2) places rails at 0° and
-180°; set it to 0 for no rails or 1 for the mux-side rail only. Both the rail
-and its stop shelf have 45° undersides, so they print upright without support.
+180°; set it to 0 for no rails or 1 for the mux-side rail only. `mount_at`
+places parts in a frame tilted with the wall (+Z runs up the wall), so rails,
+bay and add-ons stay parallel to it at any taper. The rail stands on a stop
+shelf with a 45° underside, so it prints upright without support.
 
 ## Dimensions
 
@@ -70,22 +74,22 @@ All values are millimetres and live at the top of the relevant file.
 
 | Feature | Default |
 | --- | --- |
-| Liner footprint | 90 bottom → 120 top, 100 tall (conical nursery pot); customizable 75–95 bottom, 105–145 top, 80–130 tall |
+| Liner footprint | 90 bottom → 120 top, 100 tall (conical nursery pot); customizable 75–150 bottom, 105–200 top, 80–130 tall |
 | Shell | Round conical cavity, 1.5 radial clearance, 12-flute wavy outer extrusion, 3 mm lobe depth, 2.4 minimum wall |
-| Bottom drain + liner standoffs | Ø34 drain, four Ø9 × 6 standoffs on a Ø64 ring |
+| Bottom drain + liner standoffs | Ø34 drain, four Ø9 × 6 standoffs on a Ø64 ring that widens with the liner base |
 | Dished underside | 4 mm raised center so the base never sits flat in runoff; prints upright without supports |
-| Optional feet | Four Ø8 × 2.6 sockets in the dished base for the printable feet |
-| Mux bay | 34 × 38 × 20 inside, for a 21.4 × 31.5 TCA9548A (HW-617) on 4 mm bosses; 45° underside chamfer, top meets the rail stop shelf with no gap so bay and rail fuse solid |
+| Optional feet | Four Ø8 × 2.6 sockets on a Ø60 ring that widens with the liner base |
+| Mux bay | 34 × 38 × 20 inside, for a 21.4 × 31.5 TCA9548A (HW-617) on 4 mm bosses cut flat beside the header rows; parallel to the pot wall, 45° underside chamfer, top meets the rail stop shelf with no gap so bay and rail fuse solid |
 | Mux bay ports | Power slot 12 × 10 on -Y; two 10 × 8 cable slots per wall |
 | Add-on sensor box | 34 × 13 × 12 cavity, floor and walls 2.4, rails on the rim expansion tab; top board slots with holder ledges; vented friction-fit lid |
-| Mount rails | Dovetail 20 × 4 mm, 14 tall, 0/1/2 rails, bottom fixed 18 mm below the rim, 45° chamfered underside and stop shelf |
+| Mount rails | Dovetail 20 × 4 mm, 14 tall, 0/1/2 rails parallel to the pot wall, bottom fixed 18 mm below the rim, 45° chamfered stop shelf |
 
 ## Customizing the liner size
 
 | Variable | Default | Range | Meaning |
 | --- | --- | --- | --- |
-| `liner_base_d` | 90 | 75–95 | Outside diameter at the liner base |
-| `liner_top_d` | 120 | 105–145 | Outside diameter at the liner rim |
+| `liner_base_d` | 90 | 75–150 | Outside diameter at the liner base |
+| `liner_top_d` | 120 | 105–200 | Outside diameter at the liner rim |
 | `liner_h` | 100 | 80–130 | Outside height of the liner |
 | `mount_count` | 2 | 0–2 | Number of rim dovetail rails |
 
@@ -93,7 +97,11 @@ Measure the liner's outside bottom and top diameter and its outside height,
 then render with those values, e.g.
 `openscad -D liner_base_d=80 -D liner_top_d=110 -D liner_h=90 smart_pot.scad`.
 The rail height and mux bay follow the rim automatically. Set
-`-D mount_count=0` to print no rim rails.
+`-D mount_count=0` to print no rim rails. A liner that is wider at the base than
+at the rim gets a straight-sided shell, so it can still drop in.
+
+The shell is about 20 mm wider than the liner rim, and the mux bay adds more on
+one side: a 150/200 mm pot needs roughly a 241 × 220 mm bed.
 
 ## Print and assemble
 
@@ -124,6 +132,26 @@ down. If you want extra height off wet surfaces, print the four pegs in
 Check the fit of your actual nursery pot and TCA9548A before committing a long
 print — the defaults assume the common 90/120 mm tapered pot and the 2×12 HW-617
 board.
+
+## Fit checks
+
+`bazel test //leaflab/enclosures/smart_pot/...` renders the parts at the ends of
+every liner range and at a 95/145 mm pot:
+
+| Test | Fails when |
+| --- | --- |
+| `smart_pot_mesh_test`, `pot_sensor_box_mesh_test` | The part is not one solid, or does not sit flat on the bed |
+| `pot_fit_proud_test` | The pot wall swallows part of the dovetail rail |
+| `pot_fit_sbox_test` | The sensor box hits the pot, seated or while sliding on |
+| `pot_fit_parallel_test` | A gap opens between the seated box and the wall |
+| `pot_fit_bay_test` | The mux bay breaks through into the liner cavity |
+| `pot_fit_mux_test` | A mux boss touches the board's header solder joints |
+| `pot_fit_fused_test` | The mux bay pulls away from the wall behind it |
+| `pot_fit_rail_test` | The stop shelf is missing under the rail |
+| `pot_fit_liner_test`, `pot_fit_growth_test` | The liner does not fit the cavity |
+| `pot_fit_collisions_test` | Bay, rails, drain, foot sockets, standoffs or liner run into each other |
+
+See `//tools/openscad` for the shared rules and helpers behind them.
 
 See [HOWTO.md](HOWTO.md) for the print, assembly, wiring, and troubleshooting walkthrough.
 

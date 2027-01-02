@@ -1,6 +1,6 @@
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("//tools/openscad:openscad.bzl", "scad_library", "scad_object")
-load("//tools/openscad:sim.bzl", "scad_sim_test")
+load("//tools/openscad:sim.bzl", "scad_mesh_test", "scad_sim_test")
 
 scad_library(
     name = "box_lib",
@@ -11,83 +11,108 @@ scad_library(
 scad_library(
     name = "mux_dims",
     srcs = ["mux_dims.scad"],
-    deps = [":box_lib"],
     visibility = ["//leaflab/enclosures:__subpackages__"],
+    deps = [":box_lib"],
 )
 
 scad_library(
     name = "sensor_dims",
     srcs = ["sensor_dims.scad"],
-    deps = [":box_lib"],
     visibility = ["//leaflab/enclosures:__subpackages__"],
+    deps = [":box_lib"],
 )
 
 scad_object(
     name = "mux_box",
+    srcs = ["mux_box.scad"],
     visibility = [
         "//leaflab/enclosures:__subpackages__",
         "//leaflab/models:__pkg__",
     ],
-    srcs = ["mux_box.scad"],
     deps = [":mux_dims"],
 )
 
 scad_object(
     name = "mux_lid",
+    srcs = ["mux_lid.scad"],
     visibility = [
         "//leaflab/enclosures:__subpackages__",
         "//leaflab/models:__pkg__",
     ],
-    srcs = ["mux_lid.scad"],
     deps = [":mux_dims"],
 )
 
 scad_object(
     name = "sensor_box",
+    srcs = ["sensor_box.scad"],
     visibility = [
         "//leaflab/enclosures:__subpackages__",
         "//leaflab/models:__pkg__",
     ],
-    srcs = ["sensor_box.scad"],
     deps = [":sensor_dims"],
 )
 
 scad_object(
     name = "sensor_lid",
+    srcs = ["sensor_lid.scad"],
     visibility = [
         "//leaflab/enclosures:__subpackages__",
         "//leaflab/models:__pkg__",
     ],
-    srcs = ["sensor_lid.scad"],
     deps = [":sensor_dims"],
 )
 
 scad_sim_test(
     name = "mux_fit_test",
     srcs = ["mux_fit.scad"],
+    params = {
+        "mux_board_l": [
+            "24",
+            "31.5",
+            "40",
+        ],
+        "mux_board_w": [
+            "20.5",
+            "21.4",
+            "30",
+        ],
+        "mux_hole_inset": [
+            "3",
+            "4.5",
+            "6",
+        ],
+    },
     deps = [
         ":box_lib",
         ":mux_dims",
+        "//tools/openscad:checks",
     ],
-    params = {
-        "mux_board_l": ["24", "31.5", "40"],
-        "mux_board_w": ["20.5", "21.4", "30"],
-        "mux_hole_inset": ["3", "4.5", "6"],
-    },
 )
 
 scad_sim_test(
     name = "sensor_fit_test",
     srcs = ["sensor_fit.scad"],
+    params = {
+        "sensor_ix": [
+            "18",
+            "22",
+            "30",
+        ],
+        "sensor_iy": [
+            "12",
+            "16",
+            "24",
+        ],
+        "sensor_ih": [
+            "12",
+            "14",
+            "24",
+        ],
+    },
     deps = [
         ":box_lib",
         ":sensor_dims",
     ],
-    params = {
-        "sensor_ix": ["18", "22", "30"],
-        "sensor_iy": ["12", "16", "24"],
-        "sensor_ih": ["12", "14", "24"],
-    },
 )
 
 build_test(
@@ -100,9 +125,94 @@ build_test(
     ],
 )
 
+scad_mesh_test(
+    name = "mux_box_mesh_test",
+    src = "mux_box.scad",
+    params = {
+        "mux_board_l": [
+            "24",
+            "31.5",
+            "40",
+        ],
+        "mux_board_w": [
+            "20.5",
+            "21.4",
+            "30",
+        ],
+        "mux_hole_inset": [
+            "3",
+            "4.5",
+            "6",
+        ],
+    },
+    deps = [":mux_dims"],
+)
+
+scad_mesh_test(
+    name = "mux_lid_mesh_test",
+    src = "mux_lid.scad",
+    params = {
+        "mux_board_l": [
+            "24",
+            "31.5",
+            "40",
+        ],
+        "mux_board_w": [
+            "20.5",
+            "21.4",
+            "30",
+        ],
+    },
+    deps = [":mux_dims"],
+)
+
+scad_mesh_test(
+    name = "sensor_box_mesh_test",
+    src = "sensor_box.scad",
+    params = {
+        "sensor_ix": [
+            "18",
+            "22",
+            "30",
+        ],
+        "sensor_iy": [
+            "12",
+            "16",
+            "24",
+        ],
+        "sensor_ih": [
+            "12",
+            "14",
+            "24",
+        ],
+    },
+    deps = [":sensor_dims"],
+)
+
+scad_mesh_test(
+    name = "sensor_lid_mesh_test",
+    src = "sensor_lid.scad",
+    params = {
+        "sensor_ix": [
+            "18",
+            "22",
+            "30",
+        ],
+        "sensor_iy": [
+            "12",
+            "16",
+            "24",
+        ],
+    },
+    deps = [":sensor_dims"],
+)
+
 filegroup(
     name = "models_catalog_test_sources",
-    srcs = glob(["*.scad"]) + glob(["*.stl"], allow_empty = True) + ["BUILD.bazel"],
+    srcs = glob(["*.scad"]) + glob(
+        ["*.stl"],
+        allow_empty = True,
+    ) + ["BUILD.bazel"],
     visibility = ["//leaflab/models:__pkg__"],
 )
 

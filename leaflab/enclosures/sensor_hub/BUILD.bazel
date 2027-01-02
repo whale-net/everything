@@ -1,6 +1,6 @@
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("//tools/openscad:openscad.bzl", "scad_library", "scad_object")
-load("//tools/openscad:sim.bzl", "scad_sim_test")
+load("//tools/openscad:sim.bzl", "scad_mesh_test", "scad_sim_test")
 
 scad_library(
     name = "hub_lib",
@@ -13,57 +13,70 @@ scad_library(
 
 scad_object(
     name = "hub_body",
+    srcs = ["hub_body.scad"],
     visibility = [
         "//leaflab/enclosures:__subpackages__",
         "//leaflab/models:__pkg__",
     ],
-    srcs = ["hub_body.scad"],
     deps = [":hub_lib"],
 )
 
 scad_object(
     name = "hub_body_terminal",
+    srcs = ["hub_body_terminal.scad"],
     visibility = [
         "//leaflab/enclosures:__subpackages__",
         "//leaflab/models:__pkg__",
     ],
-    srcs = ["hub_body_terminal.scad"],
     deps = [":hub_lib"],
 )
 
 scad_object(
     name = "hub_lid_mux",
+    srcs = ["hub_lid_mux.scad"],
     visibility = [
         "//leaflab/enclosures:__subpackages__",
         "//leaflab/models:__pkg__",
     ],
-    srcs = ["hub_lid_mux.scad"],
     deps = [":hub_lib"],
 )
 
 scad_object(
     name = "hub_lid_humid",
+    srcs = ["hub_lid_humid.scad"],
     visibility = [
         "//leaflab/enclosures:__subpackages__",
         "//leaflab/models:__pkg__",
     ],
-    srcs = ["hub_lid_humid.scad"],
     deps = [":hub_lib"],
 )
 
 scad_sim_test(
     name = "hub_fit_test",
     srcs = ["hub_fit.scad"],
+    params = {
+        "mux_board_l": [
+            "24",
+            "31.5",
+            "40",
+        ],
+        "mux_board_w": [
+            "20.5",
+            "21.4",
+            "30",
+        ],
+        "mux_hole_inset": [
+            "3",
+            "4.5",
+            "6",
+        ],
+    },
     deps = [
         ":hub_lib",
         "//leaflab/enclosures/breakout_box:box_lib",
         "//leaflab/enclosures/breakout_box:mux_dims",
+        "//tools/openscad:checks",
     ],
-    params = {
-        "mux_board_l": ["24", "31.5", "40"],
-        "mux_board_w": ["20.5", "21.4", "30"],
-        "mux_hole_inset": ["3", "4.5", "6"],
-    },
 )
 
 build_test(
@@ -76,9 +89,82 @@ build_test(
     ],
 )
 
+scad_mesh_test(
+    name = "hub_body_mesh_test",
+    src = "hub_body.scad",
+    params = {
+        "mux_board_l": [
+            "24",
+            "31.5",
+            "40",
+        ],
+        "mux_board_w": [
+            "20.5",
+            "21.4",
+            "30",
+        ],
+        "mux_hole_inset": [
+            "3",
+            "4.5",
+            "6",
+        ],
+    },
+    deps = [":hub_lib"],
+)
+
+scad_mesh_test(
+    name = "hub_body_terminal_mesh_test",
+    src = "hub_body_terminal.scad",
+    params = {
+        "mux_board_l": [
+            "24",
+            "31.5",
+            "40",
+        ],
+        "mux_board_w": [
+            "20.5",
+            "21.4",
+            "30",
+        ],
+        "mux_hole_inset": [
+            "3",
+            "4.5",
+            "6",
+        ],
+    },
+    deps = [":hub_lib"],
+)
+
+scad_mesh_test(
+    name = "hub_lid_mux_mesh_test",
+    src = "hub_lid_mux.scad",
+    params = {
+        "mux_board_l": [
+            "24",
+            "31.5",
+            "40",
+        ],
+        "mux_board_w": [
+            "20.5",
+            "21.4",
+            "30",
+        ],
+    },
+    deps = [":hub_lib"],
+)
+
+scad_mesh_test(
+    name = "hub_lid_humid_mesh_test",
+    src = "hub_lid_humid.scad",
+    deps = [":hub_lib"],
+)
+
 filegroup(
     name = "models_catalog_test_sources",
-    srcs = glob(["*.scad"]) + glob(["*.stl"], allow_empty = True) + ["BUILD.bazel"],
+    srcs = glob(["*.scad"]) + glob(
+        ["*.stl"],
+        allow_empty = True,
+    ) + ["BUILD.bazel"],
     visibility = ["//leaflab/models:__pkg__"],
 )
 

@@ -2,6 +2,7 @@
 //
 // Every piece of the top-level union must render empty.
 include <carrier_lib.scad>
+use <../../../tools/openscad/checks.scad>
 
 $fn = 32;
 
@@ -31,6 +32,13 @@ module block_pin_gauges() {
     for (sy = block_sides, cx = block_cxs, i = [0 : tb_poles - 1])
         translate([block_pole_x(cx, i), sy * block_pin_y, seat_z + 0.05])
             cylinder(d = hole_d - 0.1, h = board_t - 0.1);
+}
+
+module solder_joints() {
+    // A joint under every drilled hole: block pins, bus rails or the lead.
+    for (x = hole_xs, y = hole_ys)
+        translate([x, y, seat_z - 2])
+            cylinder(d = 2, h = 1.95);
 }
 
 module expected_void() {
@@ -83,6 +91,7 @@ module expected_lid_plug() {
 }
 
 union() {
+    no_merge() { carrier_body(); solder_joints(); }
     // Lid plug clears the body walls; the board sits clear of body material;
     // every block pin lands on a perfboard hole.
     intersection() { carrier_body(); lid_seated_plug(); }

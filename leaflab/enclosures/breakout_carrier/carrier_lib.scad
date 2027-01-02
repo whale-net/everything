@@ -39,7 +39,9 @@ in_hole_y = 0;
 
 /* [Derived layout] */
 post = 5;
-post_x = board_l/2 - 6;
+// Posts stand just outboard of the last drilled column, under the surface pads,
+// so every solder joint hangs free.
+post_x = max(hole_xs) + 1.2 + post/2;
 post_y = board_w/2 - 5;
 corner_clr = 0.4;
 block_cxs = [-21.59, 21.59];       // two blocks per long edge

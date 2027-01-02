@@ -1,6 +1,6 @@
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("//tools/openscad:openscad.bzl", "scad_library", "scad_object")
-load("//tools/openscad:sim.bzl", "scad_sim_test")
+load("//tools/openscad:sim.bzl", "scad_mesh_test", "scad_sim_test")
 
 scad_library(
     name = "mount",
@@ -19,71 +19,85 @@ scad_library(
 
 scad_library(
     name = "smart_pot_parts",
-    srcs = ["smart_pot.scad", "pot_sensor_box.scad", "pot_sensor_lid.scad"],
-    deps = [":mount", ":ports", ":sbox"],
+    srcs = [
+        "pot_sensor_box.scad",
+        "pot_sensor_lid.scad",
+        "smart_pot.scad",
+    ],
+    deps = [
+        ":mount",
+        ":ports",
+        ":sbox",
+    ],
 )
 
 scad_object(
     name = "smart_pot",
+    srcs = ["smart_pot.scad"],
+    out = "smart_pot.stl",
     visibility = [
         "//leaflab/enclosures:__subpackages__",
         "//leaflab/models:__pkg__",
     ],
-    srcs = ["smart_pot.scad"],
-    out = "smart_pot.stl",
-    deps = [":mount", ":ports"],
+    deps = [
+        ":mount",
+        ":ports",
+    ],
 )
 
 scad_object(
     name = "pot_sensor_box",
+    srcs = ["pot_sensor_box.scad"],
     visibility = [
         "//leaflab/enclosures:__subpackages__",
         "//leaflab/models:__pkg__",
     ],
-    srcs = ["pot_sensor_box.scad"],
-    deps = [":mount", ":sbox"],
+    deps = [
+        ":mount",
+        ":sbox",
+    ],
 )
 
 scad_object(
     name = "pot_sensor_lid",
+    srcs = ["pot_sensor_lid.scad"],
     visibility = [
         "//leaflab/enclosures:__subpackages__",
         "//leaflab/models:__pkg__",
     ],
-    srcs = ["pot_sensor_lid.scad"],
     deps = [":sbox"],
 )
 
 scad_object(
     name = "cable_blank",
+    srcs = ["cable_blank.scad"],
+    out = "cable_blank.stl",
     visibility = [
         "//leaflab/enclosures:__subpackages__",
         "//leaflab/models:__pkg__",
     ],
-    srcs = ["cable_blank.scad"],
-    out = "cable_blank.stl",
     deps = [":ports"],
 )
 
 scad_object(
     name = "power_blank",
+    srcs = ["power_blank.scad"],
+    out = "power_blank.stl",
     visibility = [
         "//leaflab/enclosures:__subpackages__",
         "//leaflab/models:__pkg__",
     ],
-    srcs = ["power_blank.scad"],
-    out = "power_blank.stl",
     deps = [":ports"],
 )
 
 scad_object(
     name = "feet",
+    srcs = ["feet.scad"],
+    out = "feet.stl",
     visibility = [
         "//leaflab/enclosures:__subpackages__",
         "//leaflab/models:__pkg__",
     ],
-    srcs = ["feet.scad"],
-    out = "feet.stl",
 )
 
 build_test(
@@ -98,22 +112,110 @@ build_test(
     ],
 )
 
-scad_sim_test(
-    name = "pot_fit_test",
-    srcs = ["pot_fit.scad"],
-    deps = [":smart_pot_parts"],
-    params = {
-        "check": ['"liner"', '"growth"', '"rail"', '"collisions"', '"sbox"'],
-        "liner_base_d": ["75", "90", "95"],
-        "liner_top_d": ["105", "120", "145"],
-        "liner_h": ["80", "100", "130"],
-    },
+# Ends of the customizer ranges plus a mid-size pot, so every steep, short and
+# wide combination is covered.
+LINER_SWEEP = {
+    "liner_base_d": [
+        "75",
+        "95",
+        "150",
+    ],
+    "liner_top_d": [
+        "105",
+        "145",
+        "200",
+    ],
+    "liner_h": [
+        "80",
+        "90",
+        "130",
+    ],
+}
+
+[
+    scad_sim_test(
+        name = "pot_fit_{}_test".format(check),
+        srcs = ["pot_fit.scad"],
+        params = dict(
+            LINER_SWEEP,
+            check = ['"{}"'.format(check)],
+        ),
+        deps = [
+            ":smart_pot_parts",
+            "//tools/openscad:checks",
+        ],
+    )
+    for check in [
+        "liner",
+        "growth",
+        "rail",
+        "proud",
+        "bay",
+        "fused",
+        "mux",
+        "sbox",
+        "parallel",
+        "collisions",
+    ]
+]
+
+scad_mesh_test(
+    name = "smart_pot_mesh_test",
+    src = "smart_pot.scad",
+    params = dict(
+        LINER_SWEEP,
+        mount_count = [
+            "0",
+            "1",
+            "2",
+        ],
+    ),
+    deps = [
+        ":mount",
+        ":ports",
+    ],
 )
 
+scad_mesh_test(
+    name = "pot_sensor_box_mesh_test",
+    src = "pot_sensor_box.scad",
+    params = LINER_SWEEP,
+    deps = [
+        ":mount",
+        ":sbox",
+    ],
+)
+
+scad_mesh_test(
+    name = "pot_sensor_lid_mesh_test",
+    src = "pot_sensor_lid.scad",
+    deps = [":sbox"],
+)
+
+scad_mesh_test(
+    name = "cable_blank_mesh_test",
+    src = "cable_blank.scad",
+    deps = [":ports"],
+)
+
+scad_mesh_test(
+    name = "power_blank_mesh_test",
+    src = "power_blank.scad",
+    deps = [":ports"],
+)
+
+scad_mesh_test(
+    name = "feet_mesh_test",
+    src = "feet.scad",
+    solids = 4,
+)
 
 filegroup(
     name = "models_catalog_test_sources",
-    srcs = glob(["*.scad"]) + glob(["*.stl"], allow_empty = True) + ["BUILD.bazel"],
+    srcs = glob(["*.scad"]) + glob(
+        ["*.stl"],
+        allow_empty = True,
+    ) + ["BUILD.bazel"],
     visibility = ["//leaflab/models:__pkg__"],
 )
 

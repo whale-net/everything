@@ -25,7 +25,7 @@ holes at the left end of the board. Unused ports take the friction-fit blank.
 | File | Part | Notes |
 | --- | --- | --- |
 | `perfboard.scad` | Parametric strip-perfboard generator | 6 drilled rows, even column count following `board_l` (26 drilled columns + one pad column at each short end at 80 mm), 2.54 mm pitch; edit the top parameters for a different batch |
-| `carrier_body.scad` | Carrier enclosure body | 92 × 40 × 22 inside at the default board (derived from board length + 12, width + 20), four board posts + corner guides, four 18 × 8 cable ports (two per long wall), Ø6 ESP32 lead entry |
+| `carrier_body.scad` | Carrier enclosure body | 92 × 40 × 22 inside at the default board (derived from board length + 12, width + 20), four board posts outboard of the last drilled column (clear of every solder joint) + corner guides, four 18 × 8 cable ports (two per long wall), Ø6 ESP32 lead entry |
 | `carrier_lid.scad` | Friction-fit lid | Plain lid, plug up for printing |
 | `port_blank.scad` | Cable-port blanking lid | Friction-fit; print one per unused port |
 | `carrier_lib.scad` | Shared library | Dimensions, `carrier_body()`, `port_blank()`, bus-row constants |

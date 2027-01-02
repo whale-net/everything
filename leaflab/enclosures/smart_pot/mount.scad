@@ -6,8 +6,8 @@
 
 /* [Shared pot profile] */
 // Offered on both smart_pot and its accessories; ranges in customizer notation.
-liner_base_d = 90;        // [75:5:95]
-liner_top_d = 120;        // [105:5:145]
+liner_base_d = 90;        // [75:5:150]
+liner_top_d = 120;        // [105:5:200]
 liner_h = 100;            // [80:5:130]
 liner_clearance = 1.5;
 wall = 2.4;
@@ -27,16 +27,19 @@ mount_clearance = 0.35;
 // shell everywhere, without reaching through the inner wall.
 mount_embed = 2*flute_amp + wall/2;  // Rail embed into the shell
 mount_stop_over = 2;      // Stop shelf overhang past the rail face
-// Shelf height at the shell, so its underside runs out at 45° to the tip.
-mount_stop_t = mount_rail_t + mount_stop_over;
 // Number of rim rails: 0 none, 1 on the mux side, 2 on opposite sides.
 mount_count = 2;          // [0:1:2]
 mount_angles = [for (i = [0 : mount_count - 1]) i * 180];
 
 eps = 0.05;
 
-function r_in(z) = liner_base_d/2 + liner_clearance
-    + ((liner_top_d - liner_base_d)/2) * z / liner_h;
+// Never narrows upward, so a liner can always drop in from the top.
+wall_slope = max(0, liner_top_d - liner_base_d)/2 / liner_h;
+wall_tilt = atan(wall_slope);  // Lean of the wall from vertical, degrees
+// Drop per mm outward of a face that prints at 45° once tilted with the wall.
+chamfer_k = tan(45 + wall_tilt);
+
+function r_in(z) = liner_base_d/2 + liner_clearance + wall_slope * z;
 function r_mid(z) = r_in(z) + wall + flute_amp;
 function r_crest(z) = r_mid(z) + flute_amp;
 
@@ -46,11 +49,12 @@ function wavy_ring(z, base, amp) = [
         [r * cos(a), r * sin(a), z]
 ];
 
-module pot_outer_solid(grow = 0) {
-    // Fluted frustum. grow adds clearance for parts that mate to the shell.
+module pot_outer_solid(grow = 0, h = liner_h) {
+    // Fluted frustum. grow adds clearance for parts that mate to the shell;
+    // h past liner_h continues the wall above the rim.
     n = profile_n;
     pts = concat(wavy_ring(0, r_mid(0) + grow, flute_amp),
-                 wavy_ring(liner_h, r_mid(liner_h) + grow, flute_amp));
+                 wavy_ring(h, r_mid(h) + grow, flute_amp));
     faces = concat(
         [for (i = [0 : n - 1]) let (j = (i + 1) % n) [i, n + i, n + j, j]],
         [[for (i = [0 : n - 1]) i]],
@@ -66,36 +70,44 @@ function rail_profile() = [
     [0, mount_rail_neck/2],
 ];
 
-module mount_rail() {
-    // Positive rail. Local origin is on the pot crest at rail-bottom height;
-    // +X points outward from the pot, +Z is up. Both undersides are 45°
-    // chamfers so the rail prints upright (base first) without supports.
-    translate([-mount_embed, -mount_rail_neck/2, 0])
-        cube([mount_embed, mount_rail_neck, mount_rail_h]);
-    // Dovetail body: the bottom face rises at 45° from the shell out to the
-    // full-profile outer face.
-    intersection() {
-        linear_extrude(height = mount_rail_h) polygon(rail_profile());
-        rotate([90, 0, 0])
-            linear_extrude(height = mount_rail_w + 2, center = true)
-                polygon([[0, 0], [mount_rail_t, mount_rail_t],
-                         [mount_rail_t, mount_rail_h], [0, mount_rail_h]]);
-    }
-    // Stop shelf: flat seating top at z = 0, 45° underside from the shell to
-    // the outer edge.
+module mount_dovetail() {
+    // The part of the rail that stands proud of the shell. Its bottom face
+    // rests entirely on the stop shelf.
+    linear_extrude(height = mount_rail_h) polygon(rail_profile());
+}
+
+module mount_stop_shelf() {
+    // Flat seating top at z = 0; the underside runs back to the shell at 45°
+    // from vertical in print orientation.
+    x0 = -mount_embed;
+    x1 = mount_rail_t + mount_stop_over;
     rotate([90, 0, 0])
         linear_extrude(height = mount_rail_w + 2*mount_stop_over, center = true)
-            polygon([[-mount_embed, -mount_stop_t],
-                     [0, -mount_stop_t],
-                     [mount_stop_t, 0],
-                     [-mount_embed, 0]]);
+            polygon([[x0, -(x1 - x0)*chamfer_k], [x1, 0], [x0, 0]]);
+}
+
+module mount_rail() {
+    // Positive rail in the mount_at frame. Prints with the pot, base first,
+    // without supports.
+    translate([-mount_embed, -mount_rail_neck/2, 0])
+        cube([mount_embed, mount_rail_neck, mount_rail_h]);
+    mount_dovetail();
+    mount_stop_shelf();
 }
 
 module mount_at(angle = 0) {
-    // Positions children in the local frame of a mount at `angle` around Z.
-    r = r_crest(mount_z0);
-    translate([r * cos(angle), r * sin(angle), mount_z0])
-        rotate([0, 0, angle]) children();
+    // Local frame of a mount at `angle` around Z: origin on the flute crest at
+    // rail-bottom height, +X square out from the wall, +Z up along the wall.
+    rotate([0, 0, angle])
+        translate([r_crest(mount_z0), 0, mount_z0])
+            rotate([0, wall_tilt, 0]) children();
+}
+
+module pot_in_mount_frame(angle = 0) {
+    // Inverse of mount_at: brings pot geometry into the mount's local frame.
+    rotate([0, -wall_tilt, 0])
+        translate([-r_crest(mount_z0), 0, -mount_z0])
+            rotate([0, 0, -angle]) children();
 }
 
 module mount_socket_cut(height = 30) {

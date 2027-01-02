@@ -2,6 +2,7 @@
 //
 // Every piece of the top-level union must render empty.
 include <hub_lib.scad>
+use <../../../tools/openscad/checks.scad>
 
 $fn = 32;
 
@@ -20,6 +21,17 @@ assert(tb_chase_x1 > -mux_ix/2 && tb_chase_x1 < divider_x0,
 module board_gauge() {
     translate([-mux_board_l/2, -mux_board_w/2, floor_t + mux_boss_h + 0.05])
         cube([mux_board_l, mux_board_w, board_t]);
+}
+
+module header_joints() {
+    // Solder joints under the two HW-617 header rows, 1.27 mm in from the long
+    // edges. That board has its M3 holes 4.5 mm in; smaller insets, and boards
+    // too short for a 12-pin row, have unknown header positions.
+    if (mux_hole_inset >= 4.5 && mux_board_l >= 12 * 2.54)
+        for (i = [-5.5 : 5.5], s = [-1, 1])
+            translate([i * 2.54, s * (mux_board_w/2 - 1.27),
+                       floor_t + mux_boss_h - 1.5])
+                cylinder(d = 2, h = 1.49);
 }
 
 module pilot_pins() {
@@ -92,6 +104,7 @@ module expected_lid_plug() {
 }
 
 module bay_checks(bus) {
+    no_merge() { hub_body(bus); header_joints(); }
     intersection() { hub_body(bus); board_gauge(); }
     intersection() { hub_body(bus); lid_seated_plug(); }
     intersection() { hub_body(bus); pilot_pins(); }

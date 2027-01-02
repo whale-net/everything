@@ -23,7 +23,7 @@ var (
 		Unit:    "mm",
 		Default: 90,
 		Min:     75,
-		Max:     95,
+		Max:     150,
 		Step:    5,
 	}
 	paramLinerTopD = Parameter{
@@ -33,7 +33,7 @@ var (
 		Unit:    "mm",
 		Default: 120,
 		Min:     105,
-		Max:     145,
+		Max:     200,
 		Step:    5,
 	}
 	paramLinerH = Parameter{

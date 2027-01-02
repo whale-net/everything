@@ -96,7 +96,42 @@ non-colliding faces — coplanar touching faces can produce a non-empty
 `intersection()` and fail the check.
 
 Each parameter combination is rendered with its own OpenSCAD invocation, so
-test failures identify the exact sampled pose.
+test failures identify the exact sampled pose. A scenario that uses an undefined
+module, function or variable fails, because it would otherwise render empty and
+pass.
+
+### Unintended merges
+
+`checks.scad` has helpers for scenarios that compare parts. Add
+`//tools/openscad:checks` to `deps` and `use` it by relative path:
+
+```openscad
+use <../../../tools/openscad/checks.scad>
+
+no_merge() { pot_wall(); rail(); drain(); }   // no two children may overlap
+must_cover() { pot(); shelf_probe(); }        // first must contain second
+```
+
+Inside one part's `union()` overlaps are usually wanted, so name the features
+that must stay distinct; nothing can infer them from the finished mesh.
+
+### Mesh checks
+
+`scad_mesh_test` renders a printable part and checks the result itself: the
+number of separate solids (`solids`, default 1) and that its lowest point is
+z = 0 (`on_bed`, default true). Too few solids means separate parts merged; too
+many means a loose piece or a sealed void.
+
+```starlark
+load("//tools/openscad:sim.bzl", "scad_mesh_test")
+
+scad_mesh_test(
+    name = "bracket_mesh_test",
+    src = "bracket.scad",
+    params = {"width": ["20", "40"]},
+    deps = [":bracket_lib"],
+)
+```
 
 ## Browser engine
 

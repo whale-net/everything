@@ -1,5 +1,5 @@
 load("//tools/openscad:openscad.bzl", "scad_library", "scad_object")
-load("//tools/openscad:sim.bzl", "scad_sim_test")
+load("//tools/openscad:sim.bzl", "scad_mesh_test", "scad_sim_test")
 
 scad_library(
     name = "enclosure",
@@ -22,6 +22,23 @@ scad_sim_test(
     name = "fit_test",
     size = "small",
     srcs = ["fit_test.scad"],
+    params = {"check": [
+        '"shells"',
+        '"latch"',
+        '"pcb"',
+        '"ports"',
+    ]},
     deps = [":enclosure"],
-    params = {"check": ['"shells"', '"latch"', '"pcb"', '"ports"']},
+)
+
+scad_mesh_test(
+    name = "base_mesh_test",
+    src = "base.scad",
+    deps = [":enclosure"],
+)
+
+scad_mesh_test(
+    name = "lid_mesh_test",
+    src = "lid.scad",
+    deps = [":enclosure"],
 )
