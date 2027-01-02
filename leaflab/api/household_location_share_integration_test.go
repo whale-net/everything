@@ -869,3 +869,116 @@ func TestHouseholdLocationShare_RealDB_ExportNamedLocationSensor(t *testing.T) {
 		assert.Equal(t, householdShareOwnerName, row[10])
 	}
 }
+
+// TestHouseholdLocationShare_RealDB_OwnerOwnShareKeepsOwnedAccess covers an
+// owner who shares their own location with their household: owned access wins
+// over the household location grant, so the location stays named and
+// changeable on every read and write path and the board timeline keeps the
+// owner's own placement from before the share, while the household still gets
+// the view-only grant.
+func TestHouseholdLocationShare_RealDB_OwnerOwnShareKeepsOwnedAccess(t *testing.T) {
+	s := newHouseholdShareScene(t)
+	base := time.Now().Add(-24 * time.Hour)
+	placedAt := base.Add(time.Hour)
+	householdLocationShareBackdateOwnership(t, s.pool, s.boardID, base)
+	_, err := s.pool.Exec(s.ctx, `UPDATE sensor SET registered_at = $2 WHERE sensor_id = $1`, s.sensorID, base)
+	require.NoError(t, err)
+	_, err = s.pool.Exec(s.ctx, `UPDATE sensor_name_history SET valid_from = $2 WHERE sensor_id = $1 AND valid_to IS NULL`, s.sensorID, base)
+	require.NoError(t, err)
+	_, err = s.pool.Exec(s.ctx, `UPDATE sensor_region_history SET valid_from = $2 WHERE sensor_id = $1 AND valid_to IS NULL`, s.sensorID, placedAt)
+	require.NoError(t, err)
+	s.shareRegion(s.regionID)
+
+	// The rule still answers the owner's own location with owned access.
+	ownAns, err := s.repo.Access(s.ctx, s.ownerID, Thing{Kind: ThingRegion, ID: s.regionID})
+	require.NoError(t, err)
+	assert.True(t, ownAns.MayChange)
+	assert.Equal(t, AccessChange, ownAns.Level)
+	require.NotNil(t, ownAns.Grant)
+	assert.Equal(t, GrantOwner, ownAns.Grant.Kind)
+
+	ownerRegions, err := s.repo.ListVisibleRegions(s.ctx, s.ownerID)
+	require.NoError(t, err)
+	own, ok := ownerRegions[s.regionID]
+	require.True(t, ok)
+	assert.False(t, own.Shared, "owned access wins over the household location grant")
+	assert.Equal(t, AccessChange, own.AccessLevel)
+	assert.True(t, own.HistoryFrom.IsZero())
+
+	// GetRegionTree names the owner's own location without include_shared.
+	tree, err := s.srv.GetRegionTree(s.ownerCtx, &pb.GetRegionTreeRequest{})
+	require.NoError(t, err)
+	assert.False(t, tree.GetSharedLeftOut())
+	node := householdLocationShareRegionNode(tree.GetRegions(), s.regionID)
+	require.NotNil(t, node)
+	assert.Equal(t, string(AccessChange), node.GetAccessLevel())
+	assert.Equal(t, householdShareRegionName, node.GetFullPath())
+
+	// The household still sees the same location view-only.
+	memberTree, err := s.srv.GetRegionTree(s.memberCtx, &pb.GetRegionTreeRequest{IncludeShared: true})
+	require.NoError(t, err)
+	memberNode := householdLocationShareRegionNode(memberTree.GetRegions(), s.regionID)
+	require.NotNil(t, memberNode)
+	assert.Equal(t, string(AccessView), memberNode.GetAccessLevel())
+
+	// The board timeline keeps the owner's own placement from before the share.
+	timeline, err := s.srv.GetBoardSensorTimeline(s.ownerCtx, &pb.GetBoardSensorTimelineRequest{BoardId: s.boardID})
+	require.NoError(t, err)
+	require.Len(t, timeline.GetSensors(), 1)
+	var placed *pb.SensorTimelinePeriod
+	for _, p := range timeline.GetSensors()[0].GetPeriods() {
+		if p.GetRegionName() == householdShareRegionName {
+			placed = p
+			break
+		}
+	}
+	require.NotNil(t, placed, "the owner's placed period names the location")
+	assert.WithinDuration(t, placedAt, placed.GetStart().AsTime(), time.Millisecond,
+		"own placement is not clipped to the share start")
+
+	// Every write path naming the owner's own shared location still resolves it.
+	_, err = s.srv.CreateRegion(s.ownerCtx, &pb.CreateRegionRequest{Name: "hh-loc-owner-child", ParentRegionId: s.regionID})
+	require.NoError(t, err)
+	elsewhere, err := s.srv.CreateRegion(s.ownerCtx, &pb.CreateRegionRequest{Name: "hh-loc-owner-elsewhere"})
+	require.NoError(t, err)
+	require.NotZero(t, elsewhere.GetRegionId())
+	_, err = s.srv.SetBoardRegion(s.ownerCtx, &pb.SetBoardRegionRequest{BoardId: s.boardID, RegionId: &elsewhere.RegionId})
+	require.NoError(t, err)
+	_, err = s.srv.SetBoardRegion(s.ownerCtx, &pb.SetBoardRegionRequest{BoardId: s.boardID, RegionId: &s.regionID})
+	require.NoError(t, err)
+	_, err = s.srv.ReparentRegion(s.ownerCtx, &pb.ReparentRegionRequest{RegionId: elsewhere.RegionId, ParentRegionId: s.regionID})
+	require.NoError(t, err)
+	_, err = s.srv.RenameRegion(s.ownerCtx, &pb.RenameRegionRequest{RegionId: s.regionID, Name: "hh-share-room-renamed"})
+	require.NoError(t, err)
+}
+
+// TestHouseholdLocationShare_RealDB_ListSensorsLastHeardStaysInSharedLocation
+// covers a sensor heard in an unshared location after its last reading inside
+// the shared one: ListSensors reports only the latest reading recorded in the
+// shared location, never the later time from elsewhere.
+func TestHouseholdLocationShare_RealDB_ListSensorsLastHeardStaysInSharedLocation(t *testing.T) {
+	s := newHouseholdShareScene(t)
+	now := time.Now()
+	base := now.Add(-24 * time.Hour)
+	typeID := seedSensorType(t, s.pool, "temperature")
+	shareID := s.shareRegion(s.regionID)
+	householdLocationShareBackdateShare(t, s.pool, shareID, base)
+	householdLocationShareBackdateOwnership(t, s.pool, s.boardID, base)
+	otherRegion, err := s.repo.CreateRegion(s.ctx, "hh-loc-lastheard-elsewhere", nil, s.ownerID)
+	require.NoError(t, err)
+
+	probe := householdLocationShareSensor(t, s.repo, s.pool, s.boardID, typeID, "hh-loc-lastheard-probe", s.regionID)
+	insideAt := base.Add(time.Hour)
+	householdLocationShareSeedReading(t, s.pool, probe, 10.0, insideAt)
+	require.NoError(t, s.repo.PlaceSensor(s.ctx, probe, otherRegion))
+	householdLocationShareSeedReading(t, s.pool, probe, 500.0, base.Add(2*time.Hour))
+	require.NoError(t, s.repo.PlaceSensor(s.ctx, probe, s.regionID))
+
+	sensors, err := s.srv.ListSensors(s.memberCtx, &pb.ListSensorsRequest{IncludeShared: true})
+	require.NoError(t, err)
+	row := householdShareSensorByID(t, sensors.GetSensors(), probe)
+	assert.Equal(t, s.regionID, row.GetRegionId())
+	require.NotNil(t, row.GetLastHeard())
+	assert.WithinDuration(t, insideAt, row.GetLastHeard().AsTime(), time.Millisecond,
+		"last heard is the latest reading inside the shared location, not elsewhere")
+}

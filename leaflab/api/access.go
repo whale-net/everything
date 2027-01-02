@@ -453,6 +453,7 @@ func (r *Repository) loadHouseholdBoardGrants(ctx context.Context, res *accessRe
 // res.householdLocationRegions from the open household shares of locations
 // held by the caller's own open household, walking the owner's locations
 // beneath each shared one over recorded region_parent_history (M17-05).
+// A share of the caller's own location is skipped: owned access wins.
 func (r *Repository) loadHouseholdLocationGrants(ctx context.Context, res *accessResolver, userID int64) error {
 	rows, err := r.db.Query(ctx, `
 		SELECT hs.household_share_id, hs.region_id, hs.valid_from,
@@ -466,6 +467,7 @@ func (r *Repository) loadHouseholdLocationGrants(ctx context.Context, res *acces
 		JOIN leaflab_user u ON u.leaflab_user_id = rg.owner_leaflab_user_id
 		WHERE hs.valid_to IS NULL
 		  AND hs.region_id IS NOT NULL
+		  AND rg.owner_leaflab_user_id <> $1
 		ORDER BY hs.household_share_id
 	`, userID)
 	if err != nil {
@@ -727,6 +729,9 @@ func (a *accessResolver) householdLocationAnswer(thing Thing) AccessAnswer {
 	case ThingRegion:
 		g, ok := a.householdLocationRegions[thing.ID]
 		if !ok {
+			return ans
+		}
+		if _, owned := a.regions[thing.ID]; owned {
 			return ans
 		}
 		limit := &ReadingLimit{

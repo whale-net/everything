@@ -252,10 +252,12 @@ func (r *Repository) ListVisibleRegions(ctx context.Context, userID int64) (map[
 		return nil, fmt.Errorf("list visible regions for user %d: %w", userID, err)
 	}
 	owned := make([]ownedRegionRow, 0, len(res.regions)+len(res.householdLocationRegions))
+	ownedIDs := make(map[int64]bool, len(res.regions))
 	for regionID, g := range res.regions {
 		if !res.regionAnswer(Thing{Kind: ThingRegion, ID: regionID}).MaySee {
 			continue
 		}
+		ownedIDs[regionID] = true
 		owned = append(owned, ownedRegionRow{
 			RegionID:         regionID,
 			Name:             g.name,
@@ -264,6 +266,10 @@ func (r *Repository) ListVisibleRegions(ctx context.Context, userID int64) (map[
 		})
 	}
 	for regionID, g := range res.householdLocationRegions {
+		// Owned access wins over the household location grant for the owner.
+		if ownedIDs[regionID] {
+			continue
+		}
 		if !res.householdLocationAnswer(Thing{Kind: ThingRegion, ID: regionID}).MaySee {
 			continue
 		}

@@ -40,6 +40,7 @@ type readingQueryStore interface {
 	BucketReadings(ctx context.Context, sensorID int64, from, to time.Time, bounds []time.Time) ([]bucketAgg, error)
 	CountValidReadingsInRegions(ctx context.Context, sensorID int64, from, to time.Time, regions []regionInterval, limit int) (int, error)
 	CountInvalidReadingsInRegions(ctx context.Context, sensorID int64, from, to time.Time, regions []regionInterval) (uint32, error)
+	LatestReadingAtInRegions(ctx context.Context, sensorID int64, from, to time.Time, regions []regionInterval) (*time.Time, error)
 	RawReadingsInRegions(ctx context.Context, sensorID int64, from, to time.Time, regions []regionInterval) ([]ReadingPoint, error)
 	BucketReadingsInRegions(ctx context.Context, sensorID int64, from, to time.Time, regions []regionInterval, bounds []time.Time) ([]bucketAgg, error)
 }

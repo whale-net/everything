@@ -829,6 +829,37 @@ func (r *Repository) CountInvalidReadingsInRegions(ctx context.Context, sensorID
 	return uint32(count), nil
 }
 
+// LatestReadingAtInRegions returns the latest recorded_at of any reading of
+// sensorID in [from, to) matching regions (if non-empty), or nil when none.
+func (r *Repository) LatestReadingAtInRegions(ctx context.Context, sensorID int64, from, to time.Time, regions []regionInterval) (*time.Time, error) {
+	var at *time.Time
+	var err error
+	if len(regions) == 0 {
+		err = r.db.QueryRow(ctx, `
+			SELECT MAX(recorded_at)
+			FROM sensor_reading
+			WHERE sensor_id = $1
+			  AND recorded_at >= $2
+			  AND recorded_at < $3
+		`, sensorID, from, to).Scan(&at)
+	} else {
+		clause, rArgs := regionFilterClause("sr", regions, from, to, 4)
+		args := append([]any{sensorID, from, to}, rArgs...)
+		err = r.db.QueryRow(ctx, fmt.Sprintf(`
+			SELECT MAX(sr.recorded_at)
+			FROM sensor_reading sr
+			WHERE sr.sensor_id = $1
+			  AND sr.recorded_at >= $2
+			  AND sr.recorded_at < $3
+			  AND %s
+		`, clause), args...).Scan(&at)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("latest reading for sensor %d: %w", sensorID, err)
+	}
+	return at, nil
+}
+
 // RawReadings returns valid readings in [from, to), ascending by recorded_at.
 func (r *Repository) RawReadings(ctx context.Context, sensorID int64, from, to time.Time) ([]ReadingPoint, error) {
 	return r.RawReadingsInRegions(ctx, sensorID, from, to, nil)

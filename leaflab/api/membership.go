@@ -235,8 +235,9 @@ func (s *LeafLabAPIServer) visibleSensorRows(ctx context.Context, scope sensorRe
 // locationSensorRows returns the summary rows for sensors the caller reaches
 // only through a household location share (M17-05): the owner's sensors
 // currently placed in a shared location or one of the owner's locations
-// beneath it, their location shown as the shared location's path. regionID,
-// when set, keeps only sensors inside that location's subtree.
+// beneath it, their location shown as the shared location's path and their
+// last heard narrowed to readings recorded inside it. regionID, when set,
+// keeps only sensors inside that location's subtree.
 func (s *LeafLabAPIServer) locationSensorRows(ctx context.Context, scope sensorReadScope, filter SensorFilter, regionID *int64) ([]SensorSummaryRow, error) {
 	if len(scope.locationSensors) == 0 {
 		return nil, nil
@@ -260,12 +261,40 @@ func (s *LeafLabAPIServer) locationSensorRows(ctx context.Context, scope sensorR
 		}
 		row.CurrentLocationPath = region.Path
 		row.PlacedSomewhereNotShared = false
-		if row.LastHeardAt != nil && vs.Limit != nil && !vs.Limit.From.IsZero() && row.LastHeardAt.Before(vs.Limit.From) {
-			row.LastHeardAt = nil
+		lastHeard, err := s.locationSensorLastHeard(ctx, row.SensorID, row.LastHeardAt, vs)
+		if err != nil {
+			return nil, status.Errorf(codes.Internal, "location sensor last heard: %v", err)
 		}
+		row.LastHeardAt = lastHeard
 		out = append(out, row)
 	}
 	return out, nil
+}
+
+// locationSensorLastHeard narrows a location-shared sensor's last heard time
+// to the latest reading recorded inside the shared subtree within its window
+// (M17-05): a reading taken elsewhere is not disclosed. raw is the sensor's
+// latest reading overall, so no visible reading can be later than it.
+func (s *LeafLabAPIServer) locationSensorLastHeard(ctx context.Context, sensorID int64, raw *time.Time, vs VisibleSensor) (*time.Time, error) {
+	if raw == nil || vs.Limit == nil || !vs.Limit.Limited() {
+		return raw, nil
+	}
+	from, to, ok := windowBounds(time.Time{}, raw.Add(time.Nanosecond), vs.Limit)
+	if !ok {
+		return nil, nil
+	}
+	var regions []regionInterval
+	if len(vs.Limit.RegionIDs) > 0 {
+		intervals, err := s.repo.QueryRegionIntervals(ctx, vs.RootRegionIDs, vs.Limit.RegionIDs, from, to)
+		if err != nil {
+			return nil, fmt.Errorf("query location region intervals: %w", err)
+		}
+		regions = limitRegionIntervals(intervals, vs.Limit)
+		if len(regions) == 0 {
+			return nil, nil
+		}
+	}
+	return s.repo.LatestReadingAtInRegions(ctx, sensorID, from, to, regions)
 }
 
 // ListSensorTypes returns the alphabetically ordered distinct sensor types of
