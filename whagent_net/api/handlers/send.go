@@ -102,4 +102,8 @@ func (s *SessionServer) authorizeTurn(ctx context.Context, sessionID string) (*s
 type sendTurnSignal struct {
 	Input            string
 	ResponseOverride *pb.TurnResponseOverride
+	HostContext      string
 }
+
+// MaxHostContextBytes caps host_context on SendTurn (UTF-8 bytes).
+const MaxHostContextBytes = 8192
