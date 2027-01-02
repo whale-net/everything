@@ -38,7 +38,7 @@ calling it.
 
 ```mermaid
 graph LR
-    A["release.yml builds<br/>and pushes"] --> B["recording step<br/>(best-effort)"]
+    A["release-v2.yml builds<br/>and pushes"] --> B["finalize-app/chart<br/>records"]
     B --> C["registry has the<br/>artifact + digest"]
     C --> D["promote.yml<br/>(human-triggered)"]
     D --> E["promotion recorded<br/>+ outbox row"]
@@ -54,76 +54,41 @@ and integration tests.
 
 ### 1. Build and release
 
-Nothing changes here. Run the release as always — `docs/RELEASE.md` and the
-`Release` GitHub Actions workflow, unaffected either way by whether the
-registry is on.
+Releases are triggered from the App Registry UI. The Temporal
+`ReleaseWorkflow` resolves the plan and dispatches `release-v2.yml`, which
+builds and pushes every artifact by digest; see
+[`../../docs/RELEASE.md`](../../docs/RELEASE.md). `release-v2.yml` does not
+create git tags or GitHub Releases.
 
-### 2. Recording (automatic, best-effort)
+### 2. Recording (automatic)
 
-If `APP_REGISTRY_CICD_OPT_IN=true`, `release.yml` records the pushed
-image/chart after publishing it — see
-[`docs/CI_CD.md`](../../docs/CI_CD.md#app-registry) for exactly which steps.
-Every individual recording step is still `continue-on-error` by design (a
-registry outage must never fail a release) — but the `plan-release`,
-`release`, and `release-helm-charts` jobs each end with one **App Registry
-recording health** step that is deliberately NOT `continue-on-error`. It runs
-last, after every real push/tag/upload in that job has already happened, and
-checks every App Registry step's own outcome; if any of them failed, this
-step fails too. **A release job going red because of this step never means
-the release itself failed** — check whether "App Registry recording health"
-is specifically the red step before assuming otherwise.
+If `APP_REGISTRY_CICD_OPT_IN=true`, `release-v2.yml` reports target progress
+to the registry (`ReportTargetProgress`) and signals the Temporal workflow
+when the build finishes (`NotifyBuildComplete`). The worker's
+`FinalizePublish` then records each artifact via `finalize-app` /
+`finalize-chart` (`BeginPublish`/`RecordArtifact`/`FailPublish`) — CI no
+longer runs best-effort per-step recording.
 
-Before this existed, a recording failure was invisible at the job level —
-every individual step's red `X` was masked by its own `continue-on-error`,
-so the job (and the whole run) stayed green regardless. That silent-failure
-window is why issue #547, #570, and the `BeginPublish` chart-repository bug
-all shipped and ran for a while before anyone noticed. The health-check step
-does not change what best-effort recording means; it only makes a real
-recording failure show up as a red run instead of an annotation nobody read.
+To check whether a specific release got recorded:
 
-To check whether a specific release actually got recorded:
+1. Check the release run in the App Registry UI, or run
+   `app-registry builds status <workflow-run-id> --incomplete`.
+2. Confirm the artifact from the registry side:
 
-1. Open the release run in GitHub Actions. A red **App Registry recording
-   health** step (last step of `release`/`release-helm-charts`/
-   `plan-release`) means at least one recording step failed this run — go to
-   step 4. A green run with that step present and green means every
-   recording step that ran succeeded.
-2. Find the specific failed step: the `Record build and artifact in App
-   Registry` (or `Record chart artifacts in App Registry`) step, or one of
-   `Assert apps/charts` / `Begin publish` / `Fail publish`.
-3. A skipped step (greyed out, "This step was skipped") means the opt-in
-   was off — expected, not a failure, and does not trip the health check.
-4. A step that ran and shows `✅ Recorded ... in App Registry` at the end
-   succeeded.
-5. A step that ran and shows a red `X` failed. The run's summary page (the
-   `::warning::`/`::error::` annotations GitHub surfaces at the top of the
-   run, and the `$GITHUB_STEP_SUMMARY` section below the job list) tells you
-   which kind:
-   - **`::error:: App Registry: version skew (... not implemented)`** (issue
-     #570) — the deployed `app-registry-api` doesn't have an RPC this CLI
-     build calls. **This will not clear on retry or re-run** — CI's CLI is
-     built from the commit being released, the server is whatever was last
-     deployed, and re-running the same release just calls the same missing
-     method again. Roll `app-registry-api` forward to a build that has the
-     RPC, or set `APP_REGISTRY_CICD_OPT_IN=false` until it is deployed. This
-     is an `::error::`, not a `::warning::`, specifically so it doesn't read
-     as "try again later" — see
-     [ARCHITECTURE.md "Version skew vs. outage"](architecture/16-availability-and-bootstrap.md#version-skew-vs-outage-issue-570).
-   - **`::warning:: App Registry: <owner> not registered yet`** — as of AR-7c
-     (issue #558), this should no longer happen in normal operation:
-     `release.yml` now calls `AssertApps` from a dedicated `app-registry-assert`
-     job that runs once, before every job that later resolves an owner by
-     full name (see "AR-7c: AssertApps closed issue #547" below). If you see
-     it anyway, check that job's `Assert apps/charts in App Registry` step
-     log first — a registry outage there means every downstream App
-     Registry step this run depends on it will likely fail the same way.
-   - **`::warning:: App Registry: recording skipped (registry error)`** — a
-     genuine, transient outage: connectivity, auth, or a timeout. Check the
-     step log for the underlying gRPC error (`Unauthenticated`,
-     `Unavailable`, `DeadlineExceeded`, etc.). Re-running later is a
-     reasonable next step here, unlike the version-skew case above.
-   The job outcome now tells you THAT something failed; the step log (or the
-   run summary) still tells you WHICH failure it was and what to do about it.
+```bash
+app-registry artifacts get <domain>-<name> --kind image|chart --version vX.Y.Z
+# NotFound means it was never recorded
+```
+
+3. If an artifact is missing, check the GitHub Actions run logs and the
+   worker logs. The most common causes are the builder credential being
+   wrong or expired (`Unauthenticated`) — see
+   [DEPLOY.md §4](DEPLOY.md#4-ci-credentials) — or CLI/API version skew
+   (`::error:: App Registry: version skew (... not implemented)`). Version
+   skew will not clear on retry: roll `app-registry-api` forward to a build
+   with the RPC, or set `APP_REGISTRY_CICD_OPT_IN=false` until it is
+   deployed. See
+   [ARCHITECTURE.md "Version skew vs. outage"](architecture/16-availability-and-bootstrap.md#version-skew-vs-outage-issue-570).
 
 **"Why didn't my reconcile apply?" (issue #545).** The `reconcile-app-registry`
 job in `ci.yml` runs green but `app-registry apps list`/`get` still shows
@@ -186,59 +151,21 @@ for the not-found-vs-empty contract.
 
 ### AR-7c: AssertApps closed issue #547
 
-**Retired runbook.** Before AR-7c (issue #558), `release.yml` had no path to
-write app/chart identity itself — `ReconcileApps` only ran from `ci.yml` on
-push to `main`, so a release for a genuinely new app/chart could reach
-`RecordArtifact`'s owner lookup before that commit's reconcile had finished,
-or even started, and fail with a distinct `App Registry: <owner> not
-registered yet` warning (CLI exit code 3, `ReasonOwnerNotReconciled`). This
-runbook entry described what to do about it (wait for `main` CI and re-run,
-or accept the identity self-healing while the specific artifact stayed
-unrecorded).
+Before AR-7c (issue #558), a release for a genuinely new app/chart could
+reach `RecordArtifact`'s owner lookup before that commit's `main` reconcile
+had finished, failing with `App Registry: <owner> not registered yet` (CLI
+exit code 3, `ReasonOwnerNotReconciled`).
 
-As of AR-7c, `release.yml` calls the new `AppRegistry.AssertApps` RPC (via
-`.github/actions/app-registry-assert`) as the **first** App Registry call of
-a release run — before any `Record build`/`Begin publish`/`Record artifact`
-call that resolves an owner by full name. `AssertApps` is additive and safe
-from any ref (see ARCHITECTURE.md "AssertApps (additive) vs. ReconcileApps
-(absence sweep)"), so by the time those calls run, the owner's identity
-already exists. `ReasonOwnerNotReconciled` / exit code 3 should no longer be
-reachable from a normal `release.yml` run.
-
-Originally this ran as a step inside each of the `release` matrix job and
-`release-helm-charts` — repeating the exact same repo-wide manifest
-discovery + RPC once per app plus once more for charts. Issue #622 hoisted
-it into its own `app-registry-assert` job that runs once, upfront; `release`
-and `release-helm-charts` `needs:` it, which preserves the same
-before-any-owner-lookup ordering guarantee at a fraction of the cost.
-
-**If you still see it:** the `app-registry-assert` job itself likely failed
-— a registry outage fails every App Registry step it touches, this one
-included. It is still `continue-on-error` (an outage there must not block
-the release), but its own **App Registry recording health**-equivalent (the
-job's `Assert apps/charts in App Registry` step going red, which every
-downstream job's own health-check step also surfaces via
-`needs.app-registry-assert.outputs.outcome`) makes this visible rather than
-silent. Check that job's log before assuming this is the old #547 gap
-reopening. The underlying mechanism (exit code 3,
+`AssertApps` is now invoked during release plan resolution, before any call
+that resolves an owner by full name. It is additive and safe from any ref
+(see ARCHITECTURE.md "AssertApps (additive) vs. ReconcileApps (absence
+sweep)"), so `ReasonOwnerNotReconciled` / exit code 3 should no longer be
+reachable through the normal release path. If it still appears, check the
+`plan-release` logs and the worker logs — a registry outage fails every App
+Registry call it touches. The underlying mechanism (exit code 3,
 `apierrors.ReasonOwnerNotReconciled`) is unchanged and still fires if
 `resolveOwner` (`server/handlers/artifact.go`) genuinely can't find the
-owner — it is just no longer reachable through the intended path.
-
-To confirm a specific artifact recorded, from the registry side rather than
-the log:
-
-```bash
-app-registry artifacts get <domain>-<name> --kind image|chart --version vX.Y.Z
-# NotFound means it was never recorded (opt-in off, or a step failed)
-```
-
-**What a failed recording looks like in practice:** a release ships, the
-`release`/`release-helm-charts` job goes red on its **App Registry recording
-health** step (the release itself still succeeded — real images/charts were
-still pushed), and `app-registry artifacts get` for that version returns
-`NotFound`. The most common cause is the builder credential being wrong or
-expired (`Unauthenticated`) — see [DEPLOY.md §4](DEPLOY.md#4-ci-credentials).
+owner.
 
 ### 3. Promote to an environment
 
@@ -383,8 +310,8 @@ app-registry builds status <workflow-run-id> --attempt 2   # a specific re-run a
 ```
 
 `<workflow-run-id>` is the numeric id in the GitHub Actions run URL
-(`.../actions/runs/<workflow-run-id>`), the same value `release.yml` passes
-as `github.run_id`. Each artifact in the output carries a `state`:
+(`.../actions/runs/<workflow-run-id>`), the same value the release workflow
+passes as `github.run_id`. Each artifact in the output carries a `state`:
 
 | State | Meaning |
 |---|---|
@@ -398,14 +325,10 @@ that definitely built something, most likely means `APP_REGISTRY_CICD_OPT_IN`
 was off for that run — check the run's own logs for skipped App Registry
 steps, same as the "Is the registry actually in use" checks above.
 
-**Why every target shows up, even one whose matrix leg never started at
-all.** `plan-release`'s "Begin publish batch in App Registry" step calls
-`BeginPublishBatch` (`app-registry artifacts begin-publish-batch`) once,
-before the release matrix fans out, transitioning every planned app to
-`publishing` up front. This is what makes a leg that GitHub Actions never
-even got around to scheduling still show up as an incomplete child here —
-without it (AR-7b's original, narrower behavior), that leg would have no row
-at all, indistinguishable from "not part of this run." See
+**Why every target shows up, even one whose build leg never started at
+all.** Plan resolution allocates a version for every planned target
+(`AllocateVersion`), so a target that never made it to `FinalizePublish`
+still has an `allocated` row and shows up as an incomplete child here. See
 [ARCHITECTURE.md "The run log"](architecture/08-release-lifecycle/04-run-log.md)
 for the full mechanism.
 
@@ -415,22 +338,21 @@ Re-run the failed jobs (GitHub Actions → the run → "Re-run failed jobs", or
 "Re-run all jobs" if the plan step itself needs to redo work). This is a
 **resume, not a blind retry**:
 
-- An app already `published` needs no action — `release-multiarch` still
-  runs for it (there is no per-app skip in the build step itself), but the
-  recording calls for it are idempotent replays, not new writes: `Begin
-  publish` and `Record artifact` each carry their own
-  `<workflow_run_id>-<attempt>-<owner>-<kind>-<begin|record>` key (issue
-  #575 — the two used to share one key, and a re-run's `Record artifact`
-  call would silently replay `Begin publish`'s stored response instead of
-  actually recording anything), so a re-run replays each RPC's own prior
-  response rather than either one replaying the other's.
-- An app still `publishing` or `failed` re-attempts its push and recording
-  normally — `BeginPublish`'s `failed -> publishing` transition (or a
-  same-target idempotent replay of an already-`publishing` row) picks up
-  right where it left off.
-- The chart release (`release-helm-charts`) runs after every app leg, so it
-  naturally waits for a re-run's app legs to finish before resolving image
-  digests — no separate chart-side action needed.
+- An artifact already `published` needs no action — the build matrix still
+  runs for it, but the worker's finalize calls replay idempotently rather
+  than writing again: `BeginPublish` and `RecordArtifact` each carry their
+  own `<workflow_run_id>-<attempt>-<owner>-<kind>-<begin|record>` key
+  (issue #575 — the two used to share one key, and a re-run's
+  `RecordArtifact` call would silently replay `BeginPublish`'s stored
+  response instead of actually recording anything), so a re-run replays
+  each RPC's own prior response rather than either one replaying the
+  other's.
+- An artifact still `publishing` or `failed` re-attempts its push and
+  recording normally — `BeginPublish`'s `failed -> publishing` transition
+  (or a same-target idempotent replay of an already-`publishing` row) picks
+  up right where it left off.
+- Chart finalization resolves member image digests from the registry, so it
+  runs after app publication — no separate chart-side action needed.
 
 **Do not manually re-push an already-published image "to be safe."**
 Re-pushing eight images because the ninth failed is exactly the failure mode
@@ -539,7 +461,7 @@ simply missing history until something needs it:
 
 ### Case 3: a row stuck `publishing` from a release that reported green (issue #575)
 
-Before the fix in issue #575, `release.yml` gave `Begin publish` and `Record
+Before the fix in issue #575, the v1 release workflow gave `Begin publish` and `Record
 artifact` (or the chart equivalents) the SAME idempotency key for a leg, so
 `Record artifact`'s call silently replayed `Begin publish`'s already-stored
 response instead of actually recording anything — no error, the RPC returned
@@ -736,10 +658,8 @@ Carried forward from `PLAN.md`'s former "Carry-over items" section.
     rollout ended up unconditional rather than soak-gated (see
     PLAN-HISTORY.md's AR-5a section), so this check never happened.
   - The release workflow's version-allocation concurrency group is untouched.
-  - v1 (`release-app`/`release-charts`, `release.yml`) still creates local
-    git tags on every release, kept as a disaster-recovery record — neither
-    command ever pushes them to origin, so this costs nothing to keep. v2
-    (`finalize-app`/`finalize-chart`) never created tags to begin with.
+  - `finalize-app`/`finalize-chart` never create git tags; App Registry is
+    the version-of-record.
 
   `AllocateVersion`, `CheckChartHermeticity`, and `RecordArtifact`'s
   prior-`BeginPublish` requirement apply unconditionally to every domain —
@@ -750,38 +670,13 @@ Carried forward from `PLAN.md`'s former "Carry-over items" section.
   PLAN-HISTORY.md's "AR-5" section for how `AllocateVersion` itself was built
   and wired in (issue #829, PR #831).
 
-## App Registry v2 release job — migration checklist
+## App Registry v2 release job — v1 retired
 
-Informal, **ongoing** tracker for [plan #912](https://github.com/whale-net/everything/issues/912)'s
-FR5: which domains dispatch releases through `.github/workflows/release.yml`
-(v1) vs `.github/workflows/release-v2.yml` (v2). No schema or tooling — the
-`WorkflowFile` a `GitHubDispatcher` dispatches against
-(`tools/app_registry/worker/release/github.go`) is a single **global**
-setting (`RELEASE_GITHUB_WORKFLOW_FILE`, default and required value
-`release-v2.yml` — see `tools/app_registry/ENV.md`), not something repointed
-per domain. The actual gate on a domain's cutover is whether `TriggerRelease`
-(`tools/app_registry/server/handlers/release.go`) is ever called for that
-domain's real releases — i.e. whether the App Registry UI/API is used to
-trigger the domain's releases at all — not a config value to flip. Not a
-gate on #912's FR7 retirement; kept only for visibility during v2's
-build-out. `release-v2.yml` has real, non-stub job bodies (ported in by
-PR #924) — cutover is gated on the domain actually calling `TriggerRelease`,
-not on job-body readiness.
-
-| Domain | Dispatch target | Notes |
-|---|---|---|
-| `demo` | v1 (`release.yml`) | Not yet migrated |
-| `manman` | v1 (`release.yml`) | Not yet migrated |
-| `manmanv2` | v2 (`release-v2.yml`, Temporal-dispatched) | `TriggerRelease` is live for this domain's real releases (`release_run_target` rows exist for `manmanv2` apps/charts as of 2026-08-22). |
-| `friendly_computing_machine` | v1 (`release.yml`) | Not yet migrated |
-| `leaflab` | v2 (`release-v2.yml`, Temporal-dispatched) | `TriggerRelease` is live for this domain's real releases (`release_run_target` rows exist for `leaflab` as of 2026-08-22). |
-| `firmware` | v1 (`release.yml`) | Not yet migrated |
-| `tools` (release tooling itself) | v1 (`release.yml`) | Not yet migrated — no `tools-*` CLI release target has appeared in `release_run_target` yet. |
-| `app-registry` | v2 (`release-v2.yml`, Temporal-dispatched) | `TriggerRelease` is live for this domain's real releases (`release_run_target` rows exist for `app-registry` as of 2026-08-22). |
-
-*Table last refreshed 2026-08-22 (moved here, unrevalidated, from the former
-`PLAN.md` on 2026-09-03) — re-check `release_run_target` before trusting a
-domain's row if it's been a while.*
+The legacy `.github/workflows/release.yml` (v1) workflow has been removed.
+`release-v2.yml` is the sole release workflow, dispatched by App Registry's
+Temporal `ReleaseWorkflow` (`RELEASE_GITHUB_WORKFLOW_FILE` defaults to and
+must remain `release-v2.yml` — see `tools/app_registry/ENV.md`). Use the App
+Registry UI to trigger releases.
 
 ## Backfilling pre-M4 binary versions
 

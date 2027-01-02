@@ -57,7 +57,7 @@ promote, rather than every image ever pushed.
 
 `ReconcileApps` needs the complete, current manifest set -- anything absent
 from what it's given gets flagged `MISSING` -- so it runs from `ci.yml` on
-every push to `main`, never from `release.yml`, which can be dispatched
+every push to `main`, never from a release workflow, which can be dispatched
 against an arbitrary (possibly older) ref. See ARCHITECTURE.md "Rejected
 alternatives" for why a release-scoped registration call was ruled out.
 

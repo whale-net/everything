@@ -81,8 +81,8 @@ any other value means real Bazel discovery.
 
 It is read in two places in `ci.yml`: the `reconcile-app-registry` job (passed
 to `.github/actions/app-registry-reconcile`, which runs `manifest-set`) and the
-`plan-docker` job, which is currently disabled. `release.yml` and
-`release-v2.yml` don't read it. Flipping it changes production CI behavior, so
+`plan-docker` job, which is currently disabled. `release-v2.yml` doesn't read
+it. Flipping it changes production CI behavior, so
 it's a human decision:
 
 ```bash

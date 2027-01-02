@@ -46,7 +46,7 @@ every call returns `Unauthenticated`.
 | `app-registry-firmware-publisher-dev` / `-prod` | CI firmware publishing (`RecordFirmwareArtifact` plus `RequestBlobUpload`/`CommitBlobUpload`; cannot record other kinds, `RecordBuild` or promote) | Confidential, **Service accounts roles** only, assigned the single `app-registry-firmware-publisher` realm role, audience mapper → `app-registry-api`, short-lived tokens | **now** |
 
 > **Builder clients are environment-scoped, like the promoter clients below**
-> (issue #539). `release.yml`'s recording steps set
+> (issue #539). CI's recording steps set
 > `GRPC_AUTH_CLIENT_ID: app-registry-builder-${{ vars.APP_REGISTRY_BUILDER_ENV || 'dev' }}`
 > — `APP_REGISTRY_BUILDER_ENV` is a repository variable selecting which
 > builder identity CI authenticates as. Only `dev` is wired up in CI today
@@ -412,13 +412,12 @@ in [ENV.md](ENV.md) "GitHub Actions read credential".
 
 > ### Resolved in AR-3d
 >
-> Earlier versions of this doc warned that `.github/workflows/release.yml` set
-> no `GRPC_AUTH_*` variables, so the moment the server ran `oidc` the AR-2c
+> Earlier versions of this doc warned that the release workflow set no
+> `GRPC_AUTH_*` variables, so the moment the server ran `oidc` the AR-2c
 > recording steps would fail `Unauthenticated` while `continue-on-error` hid
 > it — a release staying green while recording silently went stale.
 >
-> The `Record build and artifact in App Registry` and `Record chart artifacts
-> in App Registry` steps now set `GRPC_AUTH_MODE: oidc` and read the builder
+> The recording steps now set `GRPC_AUTH_MODE: oidc` and read the builder
 > client's credentials from the repository secret/variable named below. Their
 > `continue-on-error` and `APP_REGISTRY_CICD_OPT_IN` gating are unchanged —
 > recording is still best-effort and still off by default. What changed is
@@ -429,8 +428,7 @@ in [ENV.md](ENV.md) "GitHub Actions read credential".
 > promoter secret the same way.
 
 These five env vars, and the reconcile/record-build/record-artifact call
-shapes themselves, are duplicated across `release.yml`, `ci.yml`, and
-`promote.yml`. Rather than keep them in sync by hand, they're wired through
+shapes themselves, are duplicated across `ci.yml` and `promote.yml`. Rather than keep them in sync by hand, they're wired through
 composite actions in `.github/actions/`:
 
 | Action | Wraps |
@@ -451,12 +449,12 @@ accepts a `--fast` flag that statically parses `BUILD.bazel` files instead of sh
 variable `RELEASE_HELPER_FAST_MODE` (default/unset = off); no other composite action passes it
 through today.
 
-**`app-registry-reconcile` runs from `ci.yml`, not `release.yml`.** It's a
-`build-release-tools` → `reconcile-app-registry` job pair gated
+**`app-registry-reconcile` runs from `ci.yml`, not a release workflow.** It's
+a `build-release-tools` → `reconcile-app-registry` job pair gated
 `if: github.event_name == 'push' && github.ref == 'refs/heads/main'`, so it
 only ever fires once per merge to `main`, against that merge's exact tree.
-It deliberately does **not** run as part of a release: `release.yml` is a
-`workflow_dispatch` that can target any ref, including an old tag for a
+It deliberately does **not** run as part of a release: a release workflow is
+`workflow_dispatch`-based and can target any ref, including an old tag for a
 hotfix, and `ReconcileApps` treats whatever manifest set it's given as the
 complete truth -- reconciling an old commit would flag every app added
 since as `MISSING`. See ARCHITECTURE.md "Rejected alternatives" for the
@@ -478,7 +476,7 @@ promoting. Getting it wrong defeats the entire credential model.
 
 | Secret | Location | Why |
 |---|---|---|
-| builder client secret (`APP_REGISTRY_BUILDER_CLIENT_SECRET`) | **Repository** secret | Every release job needs it; it grants recording only — wired into `release.yml`'s reconcile/build/artifact recording steps, each a call to one of the `.github/actions/app-registry-*` composite actions (see below) |
+| builder client secret (`APP_REGISTRY_BUILDER_CLIENT_SECRET`) | **Repository** secret | Every release job needs it; it grants recording only — wired into CI's App Registry composite actions and release jobs (see below) |
 | `app-registry-promoter-prod` secret (`APP_REGISTRY_PROMOTER_CLIENT_SECRET`) | **Environment** secret on the `prod` GitHub Environment | Only a job declaring `environment: prod` can read it, and that declaration triggers the environment's required reviewers — `promote.yml` declares `environment: ${{ inputs.environment }}` for exactly this reason |
 | `app-registry-promoter-stage` / `-dev` (`APP_REGISTRY_PROMOTER_CLIENT_SECRET`) | Environment secret on the matching Environment, same secret name, different Environment | Same, per environment — the Environment scoping is what selects the right client, not the secret name |
 | admin client secret | Not in GitHub | Human-operated; keep it out of CI entirely |
@@ -501,7 +499,7 @@ Repository *variables* (not secrets):
 | `APP_REGISTRY_ADDRESS` | the API's ingress host:port — **must include the port** (e.g. `dev-app-registry.whalenet.dev:443`); `libs/go/grpcclient`'s TLS auto-detect only fires on `:443` or an `https://` prefix, so a bare hostname dials plaintext against a TLS-only ingress and hangs (issue #539) |
 | `APP_REGISTRY_AUTH_TOKEN_URL` | the Keycloak token endpoint, e.g. `https://<host>/realms/<realm>/protocol/openid-connect/token` — same for every client, so it is a variable, not a secret |
 | `APP_REGISTRY_CICD_OPT_IN` | `true` to enable recording — see below |
-| `APP_REGISTRY_BUILDER_ENV` | which builder client `release.yml` authenticates as: `dev` or `prod`, matching a provisioned `app-registry-builder-<env>` client. Falls back to `dev` when unset — only `dev` is wired up in CI today. |
+| `APP_REGISTRY_BUILDER_ENV` | which builder client CI release tooling authenticates as: `dev` or `prod`, matching a provisioned `app-registry-builder-<env>` client. Falls back to `dev` when unset — only `dev` is wired up in CI today. |
 
 ---
 
@@ -645,13 +643,13 @@ Temporal fan-out workflow (`app-registry-archive-resource-*` children) on the
 same task queue. Restart the worker after changing retention or schedule
 settings.
 
-### Legacy `cleanup-releases.yml` CI workflow
+### Legacy release cleanup
 
-`.github/workflows/cleanup-releases.yml` is retired: it has no delete path,
-no repository-write permissions, and only prints a pointer to the Temporal
-archive queue and the admin Archive Queue. Do not re-add CI-driven
-`cleanup-releases` deletion; the `release_helper_go cleanup-releases` command
-remains available for manual/offline operations only.
+`.github/workflows/cleanup-releases.yml` has been removed. Do not re-add
+CI-driven `cleanup-releases` deletion; retention runs through the App
+Registry's Temporal archive queue and the admin Archive Queue. The
+`release_helper_go cleanup-releases` command remains available for
+manual/offline operations only.
 
 ---
 

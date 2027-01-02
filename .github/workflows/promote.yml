@@ -23,7 +23,7 @@ name: Promote (Deprecated)
 # the right environment's secret does not authenticate -- so decoupling the
 # two does not weaken the security scoping above.
 #
-# Unlike the best-effort AR-2c recording steps in release.yml, the promote
+# Unlike release recording (which is best-effort), the promote
 # step below is NOT continue-on-error: a promotion that silently fails while
 # the workflow shows green is exactly the failure mode this system exists to
 # prevent.
@@ -179,4 +179,4 @@ jobs:
         "$APP_REGISTRY_CLI" "${ARGS[@]}"
 
     # No continue-on-error anywhere above: a failed promotion must fail the
-    # job loudly, unlike the best-effort recording steps in release.yml.
+    # job loudly, unlike best-effort release recording.

@@ -80,13 +80,11 @@ List every releasable chart with
 
 ## Releasing charts
 
-Charts are released by the same workflows as apps; see
-[RELEASE.md](RELEASE.md). In `release.yml`, set the `helm_charts` input
-(chart name, domain, or `all`). Leave it empty to skip charts. App and chart
-releases can run in the same dispatch or separately.
+Charts are released through the same App Registry release path as apps; see
+[RELEASE.md](RELEASE.md). The release plan can include apps, charts, or both.
 
-The `release-helm-charts` job runs `release_helper_go release-charts`, which
-for each chart:
+The App Registry worker's finalize step runs `release_helper_go
+finalize-chart`, which for each chart:
 
 1. allocates the chart's own next version (charts are versioned independently
    of their apps);

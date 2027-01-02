@@ -9,26 +9,20 @@ name: Release v2
 # logic straight into these jobs without a second structural rewrite.
 # Job bodies below are ported from release.yml (Implementation phase of
 # #914); shared composite actions (./.github/actions/*) are referenced
-# unchanged, not forked (FR4). See the v1->v2 migration checklist in
-# tools/app_registry/OPERATIONS.md ("App Registry v2 release job -- migration
-# checklist") for which domains dispatch through v1 vs v2 at any point
-# in time.
+# unchanged, not forked (FR4). See the v1 retirement note in
+# tools/app_registry/OPERATIONS.md ("App Registry v2 release job -- v1
+# retired"). The legacy v1 release workflow (release.yml) has been removed;
+# this is the sole release workflow.
 #
-# Isolation from v1 (release.yml), enforced by this file:
-#   - `concurrency.group` is `release-v2`, distinct from release.yml's
-#     `release` (FR2, C2) -- a v1 run and a v2 run for the same commit
-#     never cancel or block each other.
+# Machine-only dispatch:
+#   - `concurrency.group` is `release-v2` (FR2, C2).
 #   - Triggers: `workflow_dispatch` here is a *machine-only* dispatch
 #     endpoint for Temporal's GitHubDispatcher.Dispatch
 #     (tools/app_registry/worker/release/github.go, which POSTs to
-#     `.../actions/workflows/<WorkflowFile>/dispatches` -- WorkflowFile
-#     is configurable and will point at `release-v2.yml` once a domain
-#     cuts over per the migration checklist). It is not a human entry
-#     point -- authorize-trigger below enforces that identically to
-#     release.yml's `authorize-trigger` job (bot-identity check on
-#     `github.triggering_actor`). This workflow declares no other
-#     trigger, so it never fires on any event release.yml itself
-#     responds to (FR3).
+#     `.../actions/workflows/<WorkflowFile>/dispatches`; WorkflowFile is
+#     `release-v2.yml`). It is not a human entry point -- authorize-trigger
+#     below enforces that (bot-identity check on `github.triggering_actor`).
+#     This workflow declares no other trigger (FR3).
 #
 # Build-completion notification: the final notify-temporal job forwards
 # this run's terminal state to App Registry's NotifyBuildComplete RPC
@@ -99,10 +93,9 @@ env:
   APP_REGISTRY_CICD_OPT_IN: ${{ vars.APP_REGISTRY_CICD_OPT_IN }}
 
 jobs:
-  # Job skeleton mirrors release.yml's (FR1). Machine-only dispatch is
-  # enforced identically to release.yml's authorize-trigger job (bot-
-  # identity check on github.triggering_actor) -- release-v2.yml never
-  # exposes a human-usable workflow_dispatch entry point either.
+  # Machine-only dispatch is enforced via a bot-identity check on
+  # github.triggering_actor -- release-v2.yml never exposes a human-usable
+  # workflow_dispatch entry point.
   authorize-trigger:
     name: Authorize Trigger (machine-only)
     runs-on: ubuntu-latest
@@ -259,7 +252,7 @@ jobs:
   #     "digest-check"/"digest_unchanged" reference remains anywhere in
   #     release-v2.yml. It was already dead code pre-#980 in v2 (v2 never
   #     produced the digest-check artifact this step consumed -- only
-  #     v1's release.yml does), so its removal has no behavioral effect.
+  #     the removed v1 workflow did), so its removal has no behavioral effect.
   plan-release:
     name: Plan Release
     runs-on: ubuntu-latest

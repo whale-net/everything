@@ -2,7 +2,7 @@ name: Bazel Cache Image (POC)
 
 # Builds and pushes the bazel-cache-warmed devcontainer image described in
 # docs/BAZEL_CACHE_IMAGE.md. This is additive infrastructure: nothing in
-# release.yml/release-v2.yml or ci.yml's required jobs consumes this image
+# release-v2.yml or ci.yml's required jobs consumes this image
 # by default. Consumption is opt-in behind the `BAZEL_CACHE_IMAGE_ENABLED`
 # repo variable -- see ci.yml's `test-bazel-cache-image` job -- so merging
 # this workflow changes no existing pipeline's behavior.

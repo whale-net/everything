@@ -87,23 +87,6 @@ func triggerNames(t *testing.T, path string, on *yaml.Node) []string {
 	}
 }
 
-// dispatchScopedTriggers are GitHub event types that are inherently scoped
-// to the single workflow file a caller names, not broadcast to every
-// workflow that declares them: dispatching release-v2.yml's
-// workflow_dispatch can never also start release.yml, no matter how many
-// other workflow files also declare a `workflow_dispatch:` trigger. FR3's
-// "no trigger release.yml itself responds to" concern is about events that
-// *would* fire both workflows for the same commit (push, schedule,
-// pull_request, ...) -- it isn't violated by both files opting into the
-// same dispatch-style event name, which is why both are allowed to (and
-// currently do) declare `workflow_dispatch`. What actually keeps
-// release-v2.yml from being a second human entry point for the same
-// release is the bot-identity gate below, not trigger-name disjointness.
-var dispatchScopedTriggers = map[string]bool{
-	"workflow_dispatch":   true,
-	"repository_dispatch": true,
-}
-
 // requiresBotIdentity does a light textual check that path's job(s) reject
 // non-bot triggering_actor values, i.e. that a dispatch-scoped trigger is
 // gated to machine callers rather than being a human entry point. This is
@@ -119,76 +102,39 @@ func requiresBotIdentity(t *testing.T, dir, path string) bool {
 		strings.Contains(string(data), `[bot]`)
 }
 
-// TestReleaseV2IsolatedFromReleaseV1 is the automated check for FR2/FR3/C2:
-// release-v2.yml must never cancel/block a release.yml run for the same
-// commit (distinct concurrency.group), and must never fire on a broadcast
-// event release.yml itself responds to (disjoint trigger sets, excluding
-// dispatch-scoped events -- see dispatchScopedTriggers). Both properties
-// are enforced by review today; this test makes a regression in either one
-// fail CI instead of waiting for a human to notice two releases colliding.
-func TestReleaseV2IsolatedFromReleaseV1(t *testing.T) {
-	dir := githubDir(t)
+// TestLegacyReleaseWorkflowsRemoved guards the retirement of v1: releases go
+// through App Registry's Temporal pipeline (release-v2.yml), and artifact
+// retention goes through the worker's archive workflows, so neither legacy
+// workflow should ever reappear.
+func TestLegacyReleaseWorkflowsRemoved(t *testing.T) {
+	dir := filepath.Join(githubDir(t), "workflows")
+	for _, name := range []string{"release.yml", "cleanup-releases.yml"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
+			t.Errorf("%s must not exist -- releases and retention go through App Registry", name)
+		}
+	}
+}
 
-	v1Path := filepath.Join("workflows", "release.yml")
+// TestReleaseV2IsMachineOnly ensures the sole release workflow stays
+// dispatchable only by the registry worker (not a human entry point) and
+// keeps its own concurrency group.
+func TestReleaseV2IsMachineOnly(t *testing.T) {
+	dir := githubDir(t)
 	v2Path := filepath.Join("workflows", "release-v2.yml")
-	v1 := decodeWorkflowIsolation(t, dir, v1Path)
 	v2 := decodeWorkflowIsolation(t, dir, v2Path)
 
-	if v1.Concurrency.Group == "" {
-		t.Fatalf("release.yml: no concurrency.group found -- did the file move or get restructured?")
-	}
 	if v2.Concurrency.Group == "" {
-		t.Fatalf("release-v2.yml: no concurrency.group found -- did the file move or get restructured?")
-	}
-	if v1.Concurrency.Group == v2.Concurrency.Group {
-		t.Errorf("release.yml and release-v2.yml share concurrency.group %q -- a v1 run and a v2 run for the same commit would cancel/block each other (FR2, C2)", v1.Concurrency.Group)
-	}
-
-	if len(v1.Triggers) == 0 {
-		t.Fatalf("release.yml: no triggers found under `on:` -- did the file move or get restructured?")
+		t.Fatal("release-v2.yml: no concurrency.group found -- did the file move or get restructured?")
 	}
 	if len(v2.Triggers) == 0 {
-		t.Fatalf("release-v2.yml: no triggers found under `on:` -- did the file move or get restructured?")
-	}
-
-	v1Set := map[string]bool{}
-	for _, e := range v1.Triggers {
-		v1Set[e] = true
+		t.Fatal("release-v2.yml: no triggers found under `on:` -- did the file move or get restructured?")
 	}
 	for _, e := range v2.Triggers {
-		if dispatchScopedTriggers[e] {
-			continue
-		}
-		if v1Set[e] {
-			t.Errorf("release-v2.yml declares broadcast trigger %q, which release.yml also responds to -- both would fire for the same event (FR3)", e)
+		if e != "workflow_dispatch" {
+			t.Errorf("release-v2.yml declares trigger %q -- it must only be dispatched by App Registry", e)
 		}
 	}
-
-	// For any dispatch-scoped trigger both files share, the substitute
-	// isolation guarantee is that neither is a human entry point.
-	for e := range dispatchScopedTriggers {
-		if !v1Set[e] {
-			continue
-		}
-		v2Has := false
-		for _, t2 := range v2.Triggers {
-			if t2 == e {
-				v2Has = true
-				break
-			}
-		}
-		if !v2Has {
-			continue
-		}
-		// Interim state (plan #912): release.yml's human-trigger gate was
-		// deliberately reverted so v1 stays usable while release-v2.yml is
-		// still stabilizing -- see docs/RELEASE.md's "Release Methods" note.
-		// The invariant this test actually protects, a human being able to
-		// fire two *different* pipelines for the same commit, only requires
-		// that at most one of the two files be an open human entry point at
-		// a time; it does not require both to carry the gate.
-		if !requiresBotIdentity(t, dir, v1Path) && !requiresBotIdentity(t, dir, v2Path) {
-			t.Errorf("neither release.yml nor release-v2.yml has a bot-identity gate on github.triggering_actor for %q -- both would be human entry points, risking two pipelines racing the same commit", e)
-		}
+	if !requiresBotIdentity(t, dir, v2Path) {
+		t.Error("release-v2.yml has no bot-identity gate on github.triggering_actor -- it would be an open human entry point")
 	}
 }

@@ -85,7 +85,6 @@ ChartMuseum (`ARCHIVE_CHARTMUSEUM_*`, falling back to
 delete permission; refcount check across `artifact_version_blob` and
 `firmware_provenance.storage_key` before deletion). The API server, UI, MCP,
 and CI hold no archive delete credential. The legacy
-`.github/workflows/cleanup-releases.yml` delete path is retired and only
-points to the Temporal archive workflow/admin Archive Queue. See
+`.github/workflows/cleanup-releases.yml` workflow has been removed. See
 [`../ENV.md`](../ENV.md) "Artifact archive lifecycle" and
 [`../DEPLOY.md`](../DEPLOY.md) §7 for variable and secret placement.

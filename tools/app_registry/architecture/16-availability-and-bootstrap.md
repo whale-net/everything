@@ -28,7 +28,7 @@ not block the image/chart from actually publishing.
 
 | RPC | Registry outage during a release |
 |---|---|
-| Recording (`RecordBuild`/`BeginPublish`/`BeginPublishBatch`/`RecordArtifact`) | Individual steps stay `continue-on-error` at the GitHub Actions layer (a transient outage warns, it does not hard-fail the push), but each job's own **App Registry recording health** step turns the job red afterward — see OPERATIONS.md "Recording (automatic, best-effort)". An unrecorded image also makes every later chart release pinning it reject at `RecordArtifact` time (and, via `CheckChartHermeticity`, at compose time too), so "skip it and carry on" is not actually safe in practice, even though the CI step itself does not hard-fail. |
+| Recording (`RecordBuild`/`BeginPublish`/`RecordArtifact`) | Recorded by the worker's `FinalizePublish` shell-outs (`finalize-app`/`finalize-chart`) — see OPERATIONS.md "Recording (automatic)". An unrecorded image also makes every later chart release pinning it reject at `RecordArtifact` time (and, via `CheckChartHermeticity`, at compose time too), so "skip it and carry on" is not actually safe in practice. |
 | `CheckChartHermeticity` | Not fatal to the chart build on a transport/auth error — logged as a warning, the build proceeds (see "Compose-time chart hermeticity" below). Only an actual `enforced = true` response naming violations fails the build. |
 | `AllocateVersion` | Release-critical for every domain: the registry hands out the version number, and any error is fatal to the release rather than falling back to tag-scanning. |
 
