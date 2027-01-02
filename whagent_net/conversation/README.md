@@ -33,18 +33,26 @@ user. A host wires its own conversation table (`Store`) and usage limits
 | `misconfigured`    | No linked identity, session not private, or client not set up. |
 | `invalid_input`    | Host context over `MaxHostContextBytes` or not UTF-8.       |
 
-`Replaced` is set when an ended session was replaced. A refused or
-unaccepted send keeps the same session.
+`Replaced` is set when an ended or missing session was replaced by a fresh
+one. A refused or unaccepted send keeps the same session. A session capped
+for spend is kept too: a fresh one would reset the cap. A hook error refuses
+the send and releases nothing. An empty `HostContext` sends no context.
 
 ## Logs
 
 Every not-accepted send writes one operational record in the worker's
 vocabulary (`whagent_net/events`, `record=send_not_accepted`). It carries the
-cause label, session id and turn when assigned, the user identifier and the
-resulting state. It never carries message, host context, reply or error text.
+cause label, the session id and state when one was read, and the user's
+`user_iss` and `user_sub`. A not-accepted send never has a turn number. It
+never carries message, host context, reply or error text. Levels: hook
+refusal, spend cap and invalid input are INFO; whagent refusal is WARNING;
+unavailable and misconfigured are ERROR.
 
 ## Test helpers
 
 - `NewMemoryStore` is an in-process `Store`. Its locks do not span replicas.
 - `NewFakeWhagent` is a stateful in-memory `SessionServiceClient`. Pass it to
-  `NewClientWithRPC`.
+  `NewClientWithRPC`. It starts sessions private unless
+  `SetPrivateSessions(false)`; `SetSessionPrivate`, `EndSession`, `CapSession`
+  and `CapOnNextSend` shape a session, and `FailRPC` makes an RPC fail. `Calls`,
+  `Sessions`, `StartRequests` and `SentTurns` read back what was sent.

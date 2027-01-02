@@ -75,9 +75,3 @@ func (c *Client) Close() error {
 	}
 	return nil
 }
-
-// Send appends in as the user's next turn on their private conversation.
-// Scaffold stub: it fails closed as misconfigured until the send path lands.
-func (c *Client) Send(ctx context.Context, user User, in Input) Result {
-	return Result{Outcome: OutcomeMisconfigured, Cause: CauseMisconfigured}
-}
