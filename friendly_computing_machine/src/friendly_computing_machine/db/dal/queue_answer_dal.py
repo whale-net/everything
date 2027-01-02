@@ -9,7 +9,7 @@ record of one successful call, keyed by (tool, person, idempotency key).
 import datetime
 import logging
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from typing import Protocol
 
@@ -95,6 +95,8 @@ class AnswerResult:
     queue_filled: bool = False
     queue_reopened: bool = False
     queue_closed_as_full: bool = False
+    # True when this call returned another call's stored result, not a fresh write.
+    is_repeat: bool = field(default=False, compare=False)
 
 
 class _DeadlinePassed(Exception):
@@ -201,8 +203,23 @@ def _lookup_tool_call(
 
 def _repeat_result(stored: QueueToolCall, inputs_hash: str) -> AnswerResult:
     if stored.inputs_hash == inputs_hash:
-        return _result_from_dict(stored.result)
+        return replace(_result_from_dict(stored.result), is_repeat=True)
     return AnswerResult(code=AnswerCode.KEY_REUSED)
+
+
+def lookup_answer(
+    tool: str,
+    person: ActingPerson,
+    key: str,
+    inputs_hash: str,
+    session: Session | None = None,
+) -> AnswerResult | None:
+    """Return the stored result or KEY_REUSED for a known key, or None."""
+    with SessionManager(session) as db:
+        stored = _lookup_tool_call(db, tool, person, key)
+        if stored is None:
+            return None
+        return _repeat_result(stored, inputs_hash)
 
 
 def _resolve_key_conflict(

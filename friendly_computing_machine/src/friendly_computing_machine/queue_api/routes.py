@@ -31,12 +31,22 @@ from friendly_computing_machine.src.friendly_computing_machine.queue_api.auth im
 from friendly_computing_machine.src.friendly_computing_machine.queue_api.config import (
     QueueApiConfig,
 )
+from friendly_computing_machine.src.friendly_computing_machine.ping.queue_reference import (
+    parse_queue_reference,
+)
 from friendly_computing_machine.src.friendly_computing_machine.queue_api.list_queues import (
     list_queues,
 )
 
 logger = logging.getLogger(__name__)
 tracer = trace.get_tracer(__name__)
+
+
+def _set_queue_id(span: trace.Span, reference: str) -> None:
+    ref = parse_queue_reference(reference)
+    if ref is not None:
+        span.set_attribute("queue.id", ref.queue_id)
+
 
 QUEUE_API_PREFIX = "/internal/queue/v1"
 
@@ -98,6 +108,7 @@ async def join_queue_route(
         )
     )
     span = trace.get_current_span()
+    _set_queue_id(span, payload.queue)
     span.set_attribute("fcm.outcome", str(body.get("code", "ok")))
     return JSONResponse(body)
 
@@ -121,6 +132,7 @@ async def decline_queue_route(
         )
     )
     span = trace.get_current_span()
+    _set_queue_id(span, payload.queue)
     span.set_attribute("fcm.outcome", str(body.get("code", "ok")))
     return JSONResponse(body)
 

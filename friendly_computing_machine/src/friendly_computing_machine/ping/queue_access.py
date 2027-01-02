@@ -61,6 +61,8 @@ class ChooseSlackUser:
 @dataclass(frozen=True)
 class NotFound:
     text: str = NOT_FOUND_TEXT
+    # True when a Slack membership check failed or timed out for this queue.
+    slack_check_failed: bool = field(default=False, compare=False)
 
 
 Resolution = Resolved | ChooseSlackUser | NotFound
@@ -144,7 +146,9 @@ def resolve_reference(
         users = sorted(result.visible_user_ids.get(queue.id, frozenset()))
         if not users:
             logger.info("queue %s: no linked user may see it", queue.id)
-            return NotFound()
+            return NotFound(
+                slack_check_failed=queue.id in result.slack_check_failed
+            )
         if len(users) == 1:
             return Resolved(queue.id, SlackUserRef(queue.slack_team_id, users[0]))
         return ChooseSlackUser(
@@ -167,7 +171,7 @@ def resolve_reference(
     if ref.slack_user_id in result.visible_user_ids.get(queue.id, frozenset()):
         return Resolved(queue.id, SlackUserRef(ref.slack_team_id, ref.slack_user_id))
     logger.info("queue %s: named user may not see it", queue.id)
-    return NotFound()
+    return NotFound(slack_check_failed=queue.id in result.slack_check_failed)
 
 
 def _channel_member_ids_before(
