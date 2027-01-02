@@ -34,6 +34,39 @@ var ErrBoardShareNotFound = errors.New("board share not found")
 // the recipient; ending and re-sharing creates a new row instead.
 var ErrBoardShareAlreadyOpen = errors.New("board is already shared with that account")
 
+// ErrHouseholdShareNotFound is returned when an open household share id does
+// not exist or is not on the caller's own item.
+var ErrHouseholdShareNotFound = errors.New("household share not found")
+
+// ErrHouseholdShareAlreadyOpen is returned when the item is already shared
+// with the household; withdrawal and re-sharing creates a new row instead.
+var ErrHouseholdShareAlreadyOpen = errors.New("item is already shared with that household")
+
+// ErrNotRegionOwner means the caller does not currently own the region they
+// named to share with their household.
+var ErrNotRegionOwner = errors.New("user does not own the region")
+
+// ErrHouseholdShareTargetInvalid means a household share named no single item
+// or named one that is not a positive id.
+var ErrHouseholdShareTargetInvalid = errors.New("household share needs exactly one board or one location")
+
+// householdShareWebOnlyRefusalMessage refuses household share changes from
+// anything other than a person signed in to the LeafLab web UI.
+const householdShareWebOnlyRefusalMessage = "household shares can only be created or ended by a signed-in user in the LeafLab web UI"
+
+// Share kinds, target kinds and access levels as the share rows carry them
+// before they are rendered to the wire enums.
+const (
+	shareKindFriend    = "friend"
+	shareKindHousehold = "household"
+
+	shareTargetBoard    = "board"
+	shareTargetLocation = "location"
+
+	sharedAccessView    = "view"
+	sharedAccessHelpRun = "help-run"
+)
+
 // shareRecipient is the account a share email resolves to.
 type shareRecipient struct {
 	UserID      int64
@@ -42,24 +75,39 @@ type shareRecipient struct {
 	Matches     int
 }
 
-// SharedWithMeRow is one open share granted to a user.
+// SharedWithMeRow is one open board or location share granted to a user,
+// either by one friend or by the owner's household.
 type SharedWithMeRow struct {
 	BoardShareID     int64
+	HouseholdShareID int64
+	ShareKind        string // "friend" or "household"
+	TargetKind       string // "board" or "location"
+	TargetID         int64
+	TargetName       string
 	BoardID          int64
 	BoardName        string
 	OwnerDisplayName string
 	ViewOnly         bool
+	Access           string // "view" or "help-run"
 	Since            time.Time
 }
 
-// SharedByMeRow is one open share a user granted.
+// SharedByMeRow is one open board or location share a user granted, either to
+// one friend or to the caller's household.
 type SharedByMeRow struct {
-	BoardShareID         int64
-	BoardID              int64
-	BoardName            string
-	RecipientDisplayName string
-	ViewOnly             bool
-	Since                time.Time
+	BoardShareID          int64
+	HouseholdShareID      int64
+	ShareKind             string // "friend" or "household"
+	TargetKind            string // "board" or "location"
+	TargetID              int64
+	TargetName            string
+	BoardID               int64
+	BoardName             string
+	RecipientDisplayName  string
+	SharedWithDisplayName string
+	ViewOnly              bool
+	Access                string // "view" or "help-run"
+	Since                 time.Time
 }
 
 // sharingStore backs the share management RPCs (M15-04).
@@ -69,6 +117,30 @@ type sharingStore interface {
 	EndBoardShare(ctx context.Context, shareID, enderUserID int64) error
 	ListSharesWithRecipient(ctx context.Context, recipientUserID int64) ([]SharedWithMeRow, error)
 	ListSharesByOwner(ctx context.Context, ownerUserID int64) ([]SharedByMeRow, error)
+}
+
+// HouseholdShareTarget names the one item a household share grants: a board
+// (BoardID) or a location (RegionID, a region the sharer owns). Exactly one is
+// non-zero.
+type HouseholdShareTarget struct {
+	BoardID  int64
+	RegionID int64
+}
+
+// householdShareStore backs the household share RPCs (M17-04). Removing or
+// leaving a household member closes that member's household shares through
+// household.go's endHouseholdMembership path.
+type householdShareStore interface {
+	CreateHouseholdShare(ctx context.Context, target HouseholdShareTarget, ownerUserID int64) (HouseholdShare, error)
+	EndHouseholdShare(ctx context.Context, shareID, enderUserID int64) error
+}
+
+func (s *LeafLabAPIServer) householdShareStore() (householdShareStore, error) {
+	store, ok := s.repo.(householdShareStore)
+	if !ok {
+		return nil, status.Error(codes.FailedPrecondition, "household sharing is not available")
+	}
+	return store, nil
 }
 
 // WithGrantClientID records the agent/export login client so share writes
@@ -210,8 +282,163 @@ func (r *Repository) EndBoardShare(ctx context.Context, shareID, enderUserID int
 	return nil
 }
 
-// ListSharesWithRecipient returns the open shares granted to recipientUserID.
+// CreateHouseholdShare records an open household share of one board or one
+// location the caller owns, granted to the caller's own household. A board
+// share binds the board's current ownership period, so an ownership change
+// ends it; a location share names the region the caller owns.
+func (r *Repository) CreateHouseholdShare(ctx context.Context, target HouseholdShareTarget, ownerUserID int64) (HouseholdShare, error) {
+	switch {
+	case target.BoardID > 0 && target.RegionID == 0:
+	case target.RegionID > 0 && target.BoardID == 0:
+	default:
+		return HouseholdShare{}, ErrHouseholdShareTargetInvalid
+	}
+
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return HouseholdShare{}, fmt.Errorf("begin create household share: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	// Only the item's owner may share it: check that before the caller's own
+	// membership so a non-owner is refused as a non-owner.
+	var owns bool
+	if target.BoardID > 0 {
+		err = tx.QueryRow(ctx, `
+			SELECT EXISTS (
+			    SELECT 1 FROM board_owner_history boh
+			    WHERE boh.board_id = $1 AND boh.valid_to IS NULL AND boh.leaflab_user_id = $2
+			)
+		`, target.BoardID, ownerUserID).Scan(&owns)
+		if err != nil {
+			return HouseholdShare{}, fmt.Errorf("check ownership of board %d: %w", target.BoardID, err)
+		}
+		if !owns {
+			return HouseholdShare{}, ErrNotBoardOwner
+		}
+	} else {
+		err = tx.QueryRow(ctx, `
+			SELECT EXISTS (
+			    SELECT 1 FROM region rg
+			    WHERE rg.region_id = $1 AND rg.owner_leaflab_user_id = $2
+			)
+		`, target.RegionID, ownerUserID).Scan(&owns)
+		if err != nil {
+			return HouseholdShare{}, fmt.Errorf("check ownership of region %d: %w", target.RegionID, err)
+		}
+		if !owns {
+			return HouseholdShare{}, ErrNotRegionOwner
+		}
+	}
+
+	// Share the caller's open membership so a membership ended concurrently
+	// either closes the share this makes or is already closed when read.
+	var householdID int64
+	err = tx.QueryRow(ctx, `
+		SELECT household_id FROM household_membership
+		WHERE leaflab_user_id = $1 AND valid_to IS NULL
+		FOR SHARE
+	`, ownerUserID).Scan(&householdID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return HouseholdShare{}, ErrNotInHousehold
+	}
+	if err != nil {
+		return HouseholdShare{}, fmt.Errorf("find household of user %d: %w", ownerUserID, err)
+	}
+
+	share := HouseholdShare{HouseholdID: householdID, CreatedByUserID: ownerUserID}
+	if target.BoardID > 0 {
+		err = tx.QueryRow(ctx, `
+			INSERT INTO household_share
+				(household_id, board_id, board_owner_history_id, created_by_leaflab_user_id)
+			SELECT $1, boh.board_id, boh.board_owner_history_id, $3
+			FROM board_owner_history boh
+			WHERE boh.board_id = $2 AND boh.valid_to IS NULL AND boh.leaflab_user_id = $3
+			RETURNING household_share_id, board_id, board_owner_history_id, valid_from
+		`, householdID, target.BoardID, ownerUserID).Scan(
+			&share.HouseholdShareID, &share.BoardID, &share.BoardOwnerHistoryID, &share.ValidFrom)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return HouseholdShare{}, ErrNotBoardOwner
+		}
+	} else {
+		err = tx.QueryRow(ctx, `
+			INSERT INTO household_share
+				(household_id, region_id, created_by_leaflab_user_id)
+			SELECT $1, rg.region_id, $3
+			FROM region rg
+			WHERE rg.region_id = $2 AND rg.owner_leaflab_user_id = $3
+			RETURNING household_share_id, region_id, valid_from
+		`, householdID, target.RegionID, ownerUserID).Scan(
+			&share.HouseholdShareID, &share.RegionID, &share.ValidFrom)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return HouseholdShare{}, ErrNotRegionOwner
+		}
+	}
+	if err != nil {
+		if isHouseholdUniqueViolation(err) {
+			return HouseholdShare{}, ErrHouseholdShareAlreadyOpen
+		}
+		op := "board"
+		if target.RegionID > 0 {
+			op = "location"
+		}
+		return HouseholdShare{}, fmt.Errorf("create household share of %s: %w", op, err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return HouseholdShare{}, fmt.Errorf("commit create household share: %w", err)
+	}
+	return share, nil
+}
+
+// EndHouseholdShare closes one open household share of the caller's own item,
+// recording its end time and the user who ended it. Only the item's current
+// owner may end it; ended rows are kept and never reopen.
+func (r *Repository) EndHouseholdShare(ctx context.Context, shareID, enderUserID int64) error {
+	tag, err := r.db.Exec(ctx, `
+		UPDATE household_share hs
+		SET valid_to = NOW(), ended_by_leaflab_user_id = $2
+		WHERE hs.household_share_id = $1
+		  AND hs.valid_to IS NULL
+		  AND (
+		      EXISTS (
+		          SELECT 1 FROM board_owner_history boh
+		          WHERE boh.board_owner_history_id = hs.board_owner_history_id
+		            AND boh.valid_to IS NULL
+		            AND boh.leaflab_user_id = $2
+		      )
+		      OR EXISTS (
+		          SELECT 1 FROM region rg
+		          WHERE rg.region_id = hs.region_id
+		            AND rg.owner_leaflab_user_id = $2
+		      )
+		  )
+	`, shareID, enderUserID)
+	if err != nil {
+		return fmt.Errorf("end household share %d: %w", shareID, err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrHouseholdShareNotFound
+	}
+	return nil
+}
+
+// ListSharesWithRecipient returns the open shares granted to recipientUserID:
+// friend board shares and the board and location shares held by the caller's
+// own household.
 func (r *Repository) ListSharesWithRecipient(ctx context.Context, recipientUserID int64) ([]SharedWithMeRow, error) {
+	out, err := r.listFriendSharesWithRecipient(ctx, recipientUserID)
+	if err != nil {
+		return nil, err
+	}
+	household, err := r.listHouseholdSharesWithRecipient(ctx, recipientUserID)
+	if err != nil {
+		return nil, err
+	}
+	return append(out, household...), nil
+}
+
+// listFriendSharesWithRecipient returns recipientUserID's open friend shares.
+func (r *Repository) listFriendSharesWithRecipient(ctx context.Context, recipientUserID int64) ([]SharedWithMeRow, error) {
 	rows, err := r.db.Query(ctx, `
 		SELECT bs.board_share_id, bs.board_id, COALESCE(b.name, ''),
 		       COALESCE(NULLIF(o.display_name, ''), NULLIF(o.preferred_username, ''), ''),
@@ -236,13 +463,83 @@ func (r *Repository) ListSharesWithRecipient(ctx context.Context, recipientUserI
 			&row.OwnerDisplayName, &row.ViewOnly, &row.Since); err != nil {
 			return nil, fmt.Errorf("scan share with recipient: %w", err)
 		}
+		row.ShareKind = shareKindFriend
+		row.TargetKind = shareTargetBoard
+		row.TargetID = row.BoardID
+		row.TargetName = row.BoardName
+		row.Access = sharedAccessView
 		out = append(out, row)
 	}
 	return out, rows.Err()
 }
 
-// ListSharesByOwner returns the open shares the owner granted.
+// listHouseholdSharesWithRecipient returns the open household shares of the
+// caller's own household: a board whose ownership period is still open, or a
+// location the sharer still owns.
+func (r *Repository) listHouseholdSharesWithRecipient(ctx context.Context, recipientUserID int64) ([]SharedWithMeRow, error) {
+	rows, err := r.db.Query(ctx, `
+		SELECT hs.household_share_id,
+		       CASE WHEN hs.board_id IS NULL THEN 'location' ELSE 'board' END,
+		       COALESCE(hs.board_id, hs.region_id),
+		       COALESCE(b.name, rg.name, ''),
+		       COALESCE(hs.board_id, 0),
+		       COALESCE(b.name, ''),
+		       COALESCE(NULLIF(o.display_name, ''), NULLIF(o.preferred_username, ''), ''),
+		       hs.valid_from
+		FROM household_share hs
+		JOIN household_membership hm
+			ON hm.household_id = hs.household_id AND hm.leaflab_user_id = $1 AND hm.valid_to IS NULL
+		JOIN household h ON h.household_id = hs.household_id AND h.valid_to IS NULL
+		JOIN leaflab_user o ON o.leaflab_user_id = hs.created_by_leaflab_user_id
+		LEFT JOIN board b ON b.board_id = hs.board_id
+		LEFT JOIN region rg ON rg.region_id = hs.region_id
+		LEFT JOIN board_owner_history boh
+			ON boh.board_owner_history_id = hs.board_owner_history_id AND boh.valid_to IS NULL
+		WHERE hs.valid_to IS NULL
+		  AND (hs.board_id IS NULL OR boh.board_owner_history_id IS NOT NULL)
+		  AND (hs.region_id IS NULL OR rg.owner_leaflab_user_id = hs.created_by_leaflab_user_id)
+		ORDER BY hs.household_share_id
+	`, recipientUserID)
+	if err != nil {
+		return nil, fmt.Errorf("list household shares with recipient %d: %w", recipientUserID, err)
+	}
+	defer rows.Close()
+
+	out := make([]SharedWithMeRow, 0)
+	for rows.Next() {
+		var (
+			row        SharedWithMeRow
+			targetKind string
+		)
+		if err := rows.Scan(&row.HouseholdShareID, &targetKind, &row.TargetID, &row.TargetName,
+			&row.BoardID, &row.BoardName, &row.OwnerDisplayName, &row.Since); err != nil {
+			return nil, fmt.Errorf("scan household share with recipient: %w", err)
+		}
+		row.ShareKind = shareKindHousehold
+		row.TargetKind = targetKind
+		row.Access = householdShareAccess(targetKind)
+		row.ViewOnly = row.Access == sharedAccessView
+		out = append(out, row)
+	}
+	return out, rows.Err()
+}
+
+// ListSharesByOwner returns the open shares the owner granted: friend board
+// shares and the caller's own household shares of their boards and locations.
 func (r *Repository) ListSharesByOwner(ctx context.Context, ownerUserID int64) ([]SharedByMeRow, error) {
+	out, err := r.listFriendSharesByOwner(ctx, ownerUserID)
+	if err != nil {
+		return nil, err
+	}
+	household, err := r.listHouseholdSharesByOwner(ctx, ownerUserID)
+	if err != nil {
+		return nil, err
+	}
+	return append(out, household...), nil
+}
+
+// listFriendSharesByOwner returns the open friend shares ownerUserID granted.
+func (r *Repository) listFriendSharesByOwner(ctx context.Context, ownerUserID int64) ([]SharedByMeRow, error) {
 	rows, err := r.db.Query(ctx, `
 		SELECT bs.board_share_id, bs.board_id, COALESCE(b.name, ''),
 		       COALESCE(NULLIF(r.display_name, ''), NULLIF(r.preferred_username, ''), ''),
@@ -267,9 +564,95 @@ func (r *Repository) ListSharesByOwner(ctx context.Context, ownerUserID int64) (
 			&row.RecipientDisplayName, &row.ViewOnly, &row.Since); err != nil {
 			return nil, fmt.Errorf("scan share by owner: %w", err)
 		}
+		row.ShareKind = shareKindFriend
+		row.TargetKind = shareTargetBoard
+		row.TargetID = row.BoardID
+		row.TargetName = row.BoardName
+		row.SharedWithDisplayName = row.RecipientDisplayName
+		row.Access = sharedAccessView
 		out = append(out, row)
 	}
 	return out, rows.Err()
+}
+
+// listHouseholdSharesByOwner returns the open household shares ownerUserID
+// granted, each naming the household's manager as who it is shared with.
+func (r *Repository) listHouseholdSharesByOwner(ctx context.Context, ownerUserID int64) ([]SharedByMeRow, error) {
+	rows, err := r.db.Query(ctx, `
+		SELECT hs.household_share_id,
+		       CASE WHEN hs.board_id IS NULL THEN 'location' ELSE 'board' END,
+		       COALESCE(hs.board_id, hs.region_id),
+		       COALESCE(b.name, rg.name, ''),
+		       COALESCE(hs.board_id, 0),
+		       COALESCE(b.name, ''),
+		       COALESCE(NULLIF(m.display_name, ''), NULLIF(m.preferred_username, ''), ''),
+		       hs.valid_from
+		FROM household_share hs
+		JOIN household h ON h.household_id = hs.household_id AND h.valid_to IS NULL
+		JOIN leaflab_user m ON m.leaflab_user_id = h.created_by_leaflab_user_id
+		LEFT JOIN board b ON b.board_id = hs.board_id
+		LEFT JOIN region rg ON rg.region_id = hs.region_id
+		LEFT JOIN board_owner_history boh
+			ON boh.board_owner_history_id = hs.board_owner_history_id AND boh.valid_to IS NULL
+		WHERE hs.created_by_leaflab_user_id = $1
+		  AND hs.valid_to IS NULL
+		  AND (hs.board_id IS NULL OR boh.board_owner_history_id IS NOT NULL)
+		  AND (hs.region_id IS NULL OR rg.owner_leaflab_user_id = $1)
+		ORDER BY hs.household_share_id
+	`, ownerUserID)
+	if err != nil {
+		return nil, fmt.Errorf("list household shares by owner %d: %w", ownerUserID, err)
+	}
+	defer rows.Close()
+
+	out := make([]SharedByMeRow, 0)
+	for rows.Next() {
+		var (
+			row        SharedByMeRow
+			targetKind string
+		)
+		if err := rows.Scan(&row.HouseholdShareID, &targetKind, &row.TargetID, &row.TargetName,
+			&row.BoardID, &row.BoardName, &row.SharedWithDisplayName, &row.Since); err != nil {
+			return nil, fmt.Errorf("scan household share by owner: %w", err)
+		}
+		row.ShareKind = shareKindHousehold
+		row.TargetKind = targetKind
+		row.RecipientDisplayName = row.SharedWithDisplayName
+		row.Access = householdShareAccess(targetKind)
+		row.ViewOnly = row.Access == sharedAccessView
+		out = append(out, row)
+	}
+	return out, rows.Err()
+}
+
+// householdShareAccess is how far a household share lets its household go: a
+// shared board can be helped run (M17-07), a shared location is view only.
+func householdShareAccess(targetKind string) string {
+	if targetKind == shareTargetLocation {
+		return sharedAccessView
+	}
+	return sharedAccessHelpRun
+}
+
+func shareKindToProto(kind string) pb.ShareKind {
+	if kind == shareKindHousehold {
+		return pb.ShareKind_SHARE_KIND_HOUSEHOLD
+	}
+	return pb.ShareKind_SHARE_KIND_FRIEND
+}
+
+func shareTargetKindToProto(kind string) pb.ShareTargetKind {
+	if kind == shareTargetLocation {
+		return pb.ShareTargetKind_SHARE_TARGET_KIND_LOCATION
+	}
+	return pb.ShareTargetKind_SHARE_TARGET_KIND_BOARD
+}
+
+func sharedAccessToProto(access string) pb.SharedAccess {
+	if access == sharedAccessHelpRun {
+		return pb.SharedAccess_SHARED_ACCESS_HELP_RUN
+	}
+	return pb.SharedAccess_SHARED_ACCESS_VIEW
 }
 
 func (s *LeafLabAPIServer) logShareRefusal(ctx context.Context, reason string, boardID, callerID int64) {
@@ -378,6 +761,103 @@ func (s *LeafLabAPIServer) EndBoardShare(ctx context.Context, req *pb.EndBoardSh
 	return &pb.EndBoardShareResponse{}, nil
 }
 
+// ShareWithHousehold shares one owned board or location with the caller's own
+// household. Only the item's owner may share it and the caller must be in a
+// household; web sign-in only, so admins, API tokens and agent credentials
+// gain nothing.
+func (s *LeafLabAPIServer) ShareWithHousehold(ctx context.Context, req *pb.ShareWithHouseholdRequest) (*pb.ShareWithHouseholdResponse, error) {
+	if err := s.refuseSupportCall(ctx); err != nil {
+		return nil, err
+	}
+	if err := s.refuseWebOnlyCall(ctx, householdShareWebOnlyRefusalMessage); err != nil {
+		return nil, err
+	}
+	store, err := s.householdShareStore()
+	if err != nil {
+		return nil, err
+	}
+	callerID, err := s.callerUserID(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	var target HouseholdShareTarget
+	switch t := req.GetTarget().(type) {
+	case *pb.ShareWithHouseholdRequest_BoardId:
+		target.BoardID = t.BoardId
+	case *pb.ShareWithHouseholdRequest_RegionId:
+		target.RegionID = t.RegionId
+	}
+
+	share, err := store.CreateHouseholdShare(ctx, target, callerID)
+	if err != nil {
+		switch {
+		case errors.Is(err, ErrHouseholdShareTargetInvalid):
+			return nil, status.Error(codes.InvalidArgument, "name one board or one location to share with your household")
+		case errors.Is(err, ErrNotInHousehold):
+			return nil, status.Error(codes.FailedPrecondition, "create or join a household before sharing with it")
+		case errors.Is(err, ErrNotBoardOwner):
+			return nil, status.Error(codes.PermissionDenied, "caller does not own this board")
+		case errors.Is(err, ErrNotRegionOwner):
+			return nil, status.Error(codes.PermissionDenied, "caller does not own this location")
+		case errors.Is(err, ErrHouseholdShareAlreadyOpen):
+			return nil, status.Error(codes.AlreadyExists, "this item is already shared with your household")
+		default:
+			return nil, status.Errorf(codes.Internal, "create household share: %v", err)
+		}
+	}
+	if s.logger != nil {
+		boardID, regionID := int64(0), int64(0)
+		if share.BoardID != nil {
+			boardID = *share.BoardID
+		}
+		if share.RegionID != nil {
+			regionID = *share.RegionID
+		}
+		s.logger.InfoContext(ctx, "item shared with household",
+			"household_share_id", share.HouseholdShareID,
+			"household_id", share.HouseholdID,
+			"board_id", boardID,
+			"region_id", regionID,
+			"caller_leaflab_user_id", callerID)
+	}
+	return &pb.ShareWithHouseholdResponse{
+		HouseholdShareId: share.HouseholdShareID,
+		Since:            timestamppb.New(share.ValidFrom),
+	}, nil
+}
+
+// EndHouseholdShare withdraws one open household share of the caller's own
+// board or location. Any other caller gets the same NotFound as an unknown
+// share id.
+func (s *LeafLabAPIServer) EndHouseholdShare(ctx context.Context, req *pb.EndHouseholdShareRequest) (*pb.EndHouseholdShareResponse, error) {
+	if err := s.refuseSupportCall(ctx); err != nil {
+		return nil, err
+	}
+	if err := s.refuseWebOnlyCall(ctx, householdShareWebOnlyRefusalMessage); err != nil {
+		return nil, err
+	}
+	store, err := s.householdShareStore()
+	if err != nil {
+		return nil, err
+	}
+	callerID, err := s.callerUserID(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := store.EndHouseholdShare(ctx, req.GetHouseholdShareId(), callerID); err != nil {
+		if errors.Is(err, ErrHouseholdShareNotFound) {
+			return nil, status.Errorf(codes.NotFound, "household share %d not found", req.GetHouseholdShareId())
+		}
+		return nil, status.Errorf(codes.Internal, "end household share: %v", err)
+	}
+	if s.logger != nil {
+		s.logger.InfoContext(ctx, "household share ended",
+			"household_share_id", req.GetHouseholdShareId(), "ender_leaflab_user_id", callerID)
+	}
+	return &pb.EndHouseholdShareResponse{}, nil
+}
+
 // ListShares lists shares granted to and by the caller.
 func (s *LeafLabAPIServer) ListShares(ctx context.Context, _ *pb.ListSharesRequest) (*pb.ListSharesResponse, error) {
 	if err := s.refuseSupportCall(ctx); err != nil {
@@ -416,16 +896,29 @@ func (s *LeafLabAPIServer) ListShares(ctx context.Context, _ *pb.ListSharesReque
 			OwnerDisplayName: row.OwnerDisplayName,
 			ViewOnly:         row.ViewOnly,
 			Since:            timestamppb.New(row.Since),
+			ShareKind:        shareKindToProto(row.ShareKind),
+			TargetKind:       shareTargetKindToProto(row.TargetKind),
+			TargetId:         row.TargetID,
+			TargetName:       row.TargetName,
+			HouseholdShareId: row.HouseholdShareID,
+			Access:           sharedAccessToProto(row.Access),
 		})
 	}
 	for _, row := range byOwner {
 		resp.SharedByMe = append(resp.SharedByMe, &pb.SharedByMeShare{
-			BoardShareId:         row.BoardShareID,
-			BoardId:              row.BoardID,
-			BoardName:            row.BoardName,
-			RecipientDisplayName: row.RecipientDisplayName,
-			ViewOnly:             row.ViewOnly,
-			Since:                timestamppb.New(row.Since),
+			BoardShareId:          row.BoardShareID,
+			BoardId:               row.BoardID,
+			BoardName:             row.BoardName,
+			RecipientDisplayName:  row.RecipientDisplayName,
+			ViewOnly:              row.ViewOnly,
+			Since:                 timestamppb.New(row.Since),
+			ShareKind:             shareKindToProto(row.ShareKind),
+			TargetKind:            shareTargetKindToProto(row.TargetKind),
+			TargetId:              row.TargetID,
+			TargetName:            row.TargetName,
+			HouseholdShareId:      row.HouseholdShareID,
+			Access:                sharedAccessToProto(row.Access),
+			SharedWithDisplayName: row.SharedWithDisplayName,
 		})
 	}
 	return resp, nil

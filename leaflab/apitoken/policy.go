@@ -47,6 +47,10 @@ var CredentialDenied = map[string]string{
 	apiMethodPrefix + "StartSupportAccess":     "start a support access",
 	apiMethodPrefix + "EndSupportAccess":       "end a support access",
 	apiMethodPrefix + "MarkSupportTrailOpened": "mark a support trail opened",
+	// Household shares (M17-04) are web sign-in only: no credential may share
+	// an item with a household or end such a share.
+	apiMethodPrefix + "ShareWithHousehold": "share with a household",
+	apiMethodPrefix + "EndHouseholdShare":  "end a household share",
 	// Households are web sign-in only: no credential may create, invite,
 	// respond, remove, cancel or leave a household.
 	apiMethodPrefix + "CreateHousehold":     "create a household",

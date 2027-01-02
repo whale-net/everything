@@ -18,15 +18,20 @@ import (
 type GrantKind string
 
 const (
-	GrantOwner   GrantKind = "owner"
-	GrantFriend  GrantKind = "friend"
-	GrantSupport GrantKind = "support"
+	GrantOwner  GrantKind = "owner"
+	GrantFriend GrantKind = "friend"
+	// GrantHouseholdBoard is a board shared with the recipient's household
+	// (M17-04); GrantHouseholdLocation is a shared location (M17-05).
+	GrantHouseholdBoard    GrantKind = "household-board"
+	GrantHouseholdLocation GrantKind = "household-location"
+	GrantSupport           GrantKind = "support"
 )
 
 // GrantRef identifies the grant that allowed an access answer. ID is the
 // grant row's id: board_owner_history_id for an owner grant, board_share_id
-// for a share, support_access_id for a support access. It is zero where
-// ownership has no grant row.
+// for a friend share, household_share_id for a household share,
+// support_access_id for a support access. It is zero where ownership has no
+// grant row.
 type GrantRef struct {
 	Kind GrantKind
 	ID   int64
@@ -87,6 +92,24 @@ func friendFieldClasses() map[FieldClass]bool {
 		FieldSensorName: true,
 		FieldSensorType: true,
 		FieldReadings:   true,
+	}
+}
+
+// householdFieldClasses is the disclosure set for a household grant on a
+// board (M17-04): everything the owner sees within the current ownership,
+// except enrolment codes and owner contact.
+func householdFieldClasses() map[FieldClass]bool {
+	return map[FieldClass]bool{
+		FieldBoardName:  true,
+		FieldOwnerName:  true,
+		FieldSensorName: true,
+		FieldSensorType: true,
+		FieldReadings:   true,
+		FieldLocation:   true,
+		FieldConfig:     true,
+		FieldWiring:     true,
+		FieldChanges:    true,
+		FieldFirmware:   true,
 	}
 }
 
@@ -171,10 +194,13 @@ type regionGrant struct {
 // a still-open ownership period, and support grants from an active
 // support_access row whose admin is the caller.
 type accessResolver struct {
-	userID  int64
-	boards  map[int64]boardGrant
-	friends map[int64]friendGrant
-	regions map[int64]regionGrant
+	userID int64
+	boards map[int64]boardGrant
+	// householdBoards holds open household grants on boards (M17-04), kept
+	// apart from friends so a caller with both gets the wider household view.
+	householdBoards map[int64]householdBoardGrant
+	friends         map[int64]friendGrant
+	regions         map[int64]regionGrant
 	// supportAccessID is non-zero while the resolver answers for a support
 	// access; boards and regions then hold the target's current ownership.
 	supportAccessID int64
@@ -286,10 +312,11 @@ func (r *Repository) loadOwnedRegionGrants(ctx context.Context, res *accessResol
 
 func (r *Repository) loadAccessResolver(ctx context.Context, userID int64) (*accessResolver, error) {
 	res := &accessResolver{
-		userID:  userID,
-		boards:  map[int64]boardGrant{},
-		friends: map[int64]friendGrant{},
-		regions: map[int64]regionGrant{},
+		userID:          userID,
+		boards:          map[int64]boardGrant{},
+		householdBoards: map[int64]householdBoardGrant{},
+		friends:         map[int64]friendGrant{},
+		regions:         map[int64]regionGrant{},
 	}
 	if userID == 0 {
 		return res, nil
@@ -313,6 +340,9 @@ func (r *Repository) loadAccessResolver(ctx context.Context, userID int64) (*acc
 	}
 
 	if err := r.loadOwnedBoardGrants(ctx, res, userID); err != nil {
+		return nil, err
+	}
+	if err := r.loadHouseholdBoardGrants(ctx, res, userID); err != nil {
 		return nil, err
 	}
 
@@ -354,6 +384,60 @@ func (r *Repository) loadAccessResolver(ctx context.Context, userID int64) (*acc
 	return res, nil
 }
 
+// loadHouseholdBoardGrants fills res.householdBoards with the open household
+// shares of boards the caller's own open household holds, each joined to the
+// board's still-open ownership period.
+func (r *Repository) loadHouseholdBoardGrants(ctx context.Context, res *accessResolver, userID int64) error {
+	rows, err := r.db.Query(ctx, `
+		SELECT hs.household_share_id, hs.board_id, hs.board_owner_history_id, boh.valid_from,
+		       boh.full_history, b.device_id,
+		       COALESCE(NULLIF(u.display_name, ''), NULLIF(u.preferred_username, ''), '')
+		FROM household_share hs
+		JOIN household_membership hm
+			ON hm.household_id = hs.household_id AND hm.leaflab_user_id = $1 AND hm.valid_to IS NULL
+		JOIN household h ON h.household_id = hs.household_id AND h.valid_to IS NULL
+		JOIN board_owner_history boh ON boh.board_owner_history_id = hs.board_owner_history_id
+		JOIN board b ON b.board_id = hs.board_id
+		JOIN leaflab_user u ON u.leaflab_user_id = boh.leaflab_user_id
+		WHERE hs.valid_to IS NULL
+		  AND boh.valid_to IS NULL
+		  AND boh.board_id = hs.board_id
+		ORDER BY hs.household_share_id
+	`, userID)
+	if err != nil {
+		return fmt.Errorf("load household board grants for user %d: %w", userID, err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var g householdBoardGrant
+		if err := rows.Scan(&g.shareID, &g.boardID, &g.ownerHistoryID, &g.validFrom,
+			&g.fullHistory, &g.deviceID, &g.ownerDisplayName); err != nil {
+			return fmt.Errorf("scan household board grant for user %d: %w", userID, err)
+		}
+		res.householdBoards[g.boardID] = g
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate household board grants for user %d: %w", userID, err)
+	}
+	return nil
+}
+
+// grantedBoardDeviceIDs lists every board the resolver holds a grant on (owned,
+// household or friend) with its device id, so every read walks the same set.
+func (a *accessResolver) grantedBoardDeviceIDs() map[int64]string {
+	out := make(map[int64]string, len(a.boards)+len(a.householdBoards)+len(a.friends))
+	for id, g := range a.friends {
+		out[id] = g.deviceID
+	}
+	for id, g := range a.householdBoards {
+		out[id] = g.deviceID
+	}
+	for id, g := range a.boards {
+		out[id] = g.deviceID
+	}
+	return out
+}
+
 func (a *accessResolver) boardAnswer(thing Thing) AccessAnswer {
 	ans := AccessAnswer{UserID: a.userID, Thing: thing, Level: AccessNone}
 	if a.supportAccessID != 0 {
@@ -381,6 +465,21 @@ func (a *accessResolver) boardAnswer(thing Thing) AccessAnswer {
 		if !g.full {
 			ans.Earliest = g.from
 			ans.ReadingLimit = &ReadingLimit{From: g.from}
+		}
+		return ans
+	}
+	// A household grant is the wider of the two shares: a caller with both a
+	// household and a friend grant on the same board gets this one.
+	if g, ok := a.householdBoards[thing.ID]; ok {
+		ans.MaySee = true
+		ans.MayChange = false
+		ans.Level = AccessView
+		ans.Disclose = householdFieldClasses()
+		ans.Grant = &GrantRef{Kind: GrantHouseholdBoard, ID: g.shareID}
+		ans.OwnerDisplayName = g.ownerDisplayName
+		if !g.fullHistory {
+			ans.Earliest = g.validFrom
+			ans.ReadingLimit = &ReadingLimit{From: g.validFrom}
 		}
 		return ans
 	}
@@ -462,8 +561,9 @@ func (r *Repository) sensorAccess(ctx context.Context, res *accessResolver, thin
 }
 
 // Access is the one access rule deciding what userID may see and change on
-// thing. It resolves owner grants, open friend shares and, when the request
-// carries honoured support metadata, an active support grant.
+// thing. It resolves owner grants, open household board shares, open friend
+// shares and, when the request carries honoured support metadata, an active
+// support grant.
 func (r *Repository) Access(ctx context.Context, userID int64, thing Thing) (AccessAnswer, error) {
 	res, err := r.loadAccessResolver(ctx, userID)
 	if err != nil {

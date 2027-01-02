@@ -55,6 +55,8 @@ var supportRefusedMethods = map[string]bool{
 	"/leaflab.api.v1.LeafLabAPI/ListSetupChangeProposals": true,
 	"/leaflab.api.v1.LeafLabAPI/ShareBoard":               true,
 	"/leaflab.api.v1.LeafLabAPI/EndBoardShare":            true,
+	"/leaflab.api.v1.LeafLabAPI/ShareWithHousehold":       true,
+	"/leaflab.api.v1.LeafLabAPI/EndHouseholdShare":        true,
 	"/leaflab.api.v1.LeafLabAPI/ListShares":               true,
 	"/leaflab.api.v1.LeafLabAPI/GetHousehold":             true,
 	"/leaflab.api.v1.LeafLabAPI/CreateHousehold":          true,

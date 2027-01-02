@@ -277,6 +277,14 @@ func TestCredentialScope_EveryWriteRPC(t *testing.T) {
 		{"EndBoardShare", "end a board share", func(ctx context.Context) (any, error) {
 			return srv.EndBoardShare(ctx, &pb.EndBoardShareRequest{BoardShareId: 1})
 		}},
+		{"ShareWithHousehold", "share with a household", func(ctx context.Context) (any, error) {
+			return srv.ShareWithHousehold(ctx, &pb.ShareWithHouseholdRequest{
+				Target: &pb.ShareWithHouseholdRequest_BoardId{BoardId: boardID},
+			})
+		}},
+		{"EndHouseholdShare", "end a household share", func(ctx context.Context) (any, error) {
+			return srv.EndHouseholdShare(ctx, &pb.EndHouseholdShareRequest{HouseholdShareId: 1})
+		}},
 		{"StartSupportAccess", "start a support access", func(ctx context.Context) (any, error) {
 			return srv.StartSupportAccess(ctx, &pb.StartSupportAccessRequest{TargetUserId: adminID, Reason: "audit"})
 		}},

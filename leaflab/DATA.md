@@ -208,6 +208,18 @@ erDiagram
         text        outcome
     }
 
+    household_share {
+        bigserial   household_share_id PK
+        bigint      household_id FK
+        bigint      board_id FK
+        bigint      board_owner_history_id FK
+        bigint      region_id FK
+        timestamptz valid_from
+        timestamptz valid_to
+        bigint      created_by_leaflab_user_id FK
+        bigint      ended_by_leaflab_user_id FK
+    }
+
     support_access {
         bigserial   support_access_id PK
         bigint      admin_leaflab_user_id FK
@@ -329,6 +341,11 @@ erDiagram
     leaflab_user     ||--o{ household_membership : "belongs to"
     household        ||--o{ household_invitation : "invites to"
     leaflab_user     ||--o{ household_invitation : "is invited"
+    household        ||--o{ household_share        : "is granted"
+    board            ||--o{ household_share        : "granted to a household"
+    board_owner_history ||--o{ household_share     : "made under"
+    region           ||--o{ household_share        : "granted to a household"
+    leaflab_user     ||--o{ household_share        : "creates"
     leaflab_user     ||--o{ support_access       : "admin opens"
     leaflab_user     ||--o{ support_access       : "target of"
     support_access   ||--o| support_access_end   : "ended by"
@@ -407,6 +424,24 @@ open invitation per invitee, and a closed invitation carries its `outcome`
 (`accepted`, `declined`, `cancelled` or `dissolved`). Nothing is backfilled,
 so after upgrade no household exists.
 
+`household_share` (migration 047) is an SCD2 grant of one item from its owner
+to the owner's own household: exactly one of `board_id` with
+`board_owner_history_id` (a board share, bound to the ownership period it was
+made under, like `board_share`) or `region_id` (a location share of a region
+the sharer owns) is set, checked by a table constraint. `valid_from` /
+`valid_to` are set together with `created_by_leaflab_user_id` and
+`ended_by_leaflab_user_id`; ended rows are kept and a later share of the same
+item is a new row (partial unique indexes hold at most one open share per
+item and household). Nothing is backfilled, so after upgrade nothing is shared
+with any household, and a new board or location never becomes shared by
+itself. Closing an ownership period ends the board's open household shares in
+the same transaction (the 044 ownership-close trigger); dissolving a household
+ends all of its open household shares, and a member leaving or being removed
+ends the shares that member created, in the same transaction as the
+membership close, so a share never revives on rejoin. Rows ended by the system
+leave `ended_by_leaflab_user_id` NULL. Sharing writes nothing to readings,
+placement or configuration: ingestion is unaffected.
+
 Audited support access (migration 045) is an append-only record of an admin
 viewing another user's content. `support_access` holds the admin, target,
 non-empty reason, start and 60-minute expiry; `support_access_end` is a
@@ -450,6 +485,30 @@ LEFT JOIN leaflab_user e ON e.leaflab_user_id = bs.ended_by_leaflab_user_id
 WHERE r.email = 'friend@example.com'
   AND bs.board_id = 1
 ORDER BY bs.valid_from DESC;
+```
+
+A household share is open only while `household_share.valid_to`, its
+household's `household.valid_to`, its sharer's open `household_membership` row
+and (for a board) its ownership period's `board_owner_history.valid_to` are all
+`NULL`:
+
+```sql
+-- Replace the item filter with the board_id or region_id in question.
+SELECT hs.household_share_id,
+       hs.household_id,
+       hs.board_id,
+       hs.region_id,
+       COALESCE(NULLIF(c.display_name, ''), NULLIF(c.preferred_username, ''), '') AS shared_by_name,
+       hs.valid_from,
+       hs.valid_to,
+       h.valid_to AS household_ended,
+       boh.valid_to AS ownership_to
+FROM household_share hs
+JOIN household h ON h.household_id = hs.household_id
+JOIN leaflab_user c ON c.leaflab_user_id = hs.created_by_leaflab_user_id
+LEFT JOIN board_owner_history boh ON boh.board_owner_history_id = hs.board_owner_history_id
+WHERE hs.board_id = 1
+ORDER BY hs.valid_from DESC;
 ```
 
 `leaflab_user_role` (FR10, migration 016) is leaflab-local role storage --

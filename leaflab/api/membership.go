@@ -35,6 +35,9 @@ type SensorSummaryRow struct {
 	Retired             bool
 	MissingFromReport   bool
 	LastHeardAt         *time.Time // nil when never read
+	// PlacedSomewhereNotShared is set by visibleSensorRows when the sensor is
+	// placed in a location the caller may not be shown (M17-04).
+	PlacedSomewhereNotShared bool
 }
 
 // membershipStore is the subset of *Repository methods used by dashboard
@@ -210,6 +213,7 @@ func (s *LeafLabAPIServer) visibleSensorRows(ctx context.Context, scope sensorRe
 		if owned {
 			row.CurrentLocationPath = region.Path
 		} else {
+			row.PlacedSomewhereNotShared = row.RegionID != nil && board.HidesPlacement()
 			row.RegionID = nil
 			row.CurrentLocationPath = ""
 		}
@@ -296,18 +300,19 @@ func (s *LeafLabAPIServer) ListSensors(ctx context.Context, req *pb.ListSensorsR
 			continue
 		}
 		sensors = append(sensors, &pb.SensorSummary{
-			SensorId:            row.SensorID,
-			SensorName:          row.SensorName,
-			BoardId:             row.BoardID,
-			BoardName:           row.BoardName,
-			SensorType:          row.SensorType,
-			Unit:                row.Unit,
-			CurrentLocationPath: row.CurrentLocationPath,
-			RegionId:            row.RegionID,
-			State:               SensorStateOf(row.Retired, row.MissingFromReport),
-			LastHeard:           lastHeardProto(row.LastHeardAt),
-			OwnerDisplayName:    board.OwnerDisplayName,
-			AccessLevel:         boardAccessLevelString(board),
+			SensorId:                 row.SensorID,
+			SensorName:               row.SensorName,
+			BoardId:                  row.BoardID,
+			BoardName:                row.BoardName,
+			SensorType:               row.SensorType,
+			Unit:                     row.Unit,
+			CurrentLocationPath:      row.CurrentLocationPath,
+			RegionId:                 row.RegionID,
+			State:                    SensorStateOf(row.Retired, row.MissingFromReport),
+			LastHeard:                lastHeardProto(row.LastHeardAt),
+			OwnerDisplayName:         board.OwnerDisplayName,
+			AccessLevel:              boardAccessLevelString(board),
+			PlacedSomewhereNotShared: row.PlacedSomewhereNotShared,
 		})
 	}
 	if supportActive {

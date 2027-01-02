@@ -17,7 +17,7 @@ func (s *LeafLabAPIServer) GetSensorWiringHistory(ctx context.Context, req *pb.G
 	if err != nil {
 		return nil, err
 	}
-	if v.Shared {
+	if !v.OwnerViews() {
 		return nil, status.Errorf(codes.NotFound, "sensor %d not found", req.SensorId)
 	}
 	supportReq, supportActive, err := s.resolveSupportForRequest(ctx)
