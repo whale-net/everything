@@ -50,6 +50,16 @@ spec-axis notes aren't surfaced through `get_feature_set_slice` or any
 other query, so the note ids you report are the only way `planner` can find
 them.
 
+## Deploy needs
+
+At milestone validation, for each new deployable app, new or renamed
+environment variable, or new secret in the milestone's changes that no deploy
+note on any of the milestone's tasks (milepebbles included, any status) names,
+record `record_note {task_id, kind: "deploy", body}` on the task that
+introduced it, or on another task of the milestone if that cannot be told
+(`krill/plugin/user/CONVENTIONS.md`, "Deploy notes"). An open or newly added
+deploy note is not a finding and does not change the verdict.
+
 ## Rules
 
 - Validate the system as a whole in a running environment; per-task checks
