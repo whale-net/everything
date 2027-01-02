@@ -41,6 +41,12 @@ from friendly_computing_machine.src.friendly_computing_machine.db.dal.identity_d
 from friendly_computing_machine.src.friendly_computing_machine.db.util import (
     SessionManager,
 )
+from friendly_computing_machine.src.friendly_computing_machine.queue_api.config import (
+    QueueApiConfig,
+)
+from friendly_computing_machine.src.friendly_computing_machine.queue_api.routes import (
+    mount_queue_api,
+)
 from friendly_computing_machine.src.friendly_computing_machine.web.config import (
     WebConfig,
 )
@@ -108,12 +114,14 @@ def create_app(
     session_provider: SessionProvider = _default_session_provider,
     installation_store: Optional[InstallationStore] = None,
     state_store: Optional[OAuthStateStore] = None,
+    queue_api_config: Optional[QueueApiConfig] = None,
 ) -> FastAPI:
     """Build the FastAPI app.
 
     ``config`` overrides env sourcing; ``session_provider`` yields the DB
     session each request uses (defaults to the process-wide engine). Tests
     inject a SQLite-backed provider and/or custom Slack OAuth stores.
+    ``queue_api_config`` mounts the tool server's queue API when given.
     """
     config = config or WebConfig.from_env()
     slack_installation_store = installation_store or PostgresInstallationStore(
@@ -343,6 +351,9 @@ def create_app(
             identity.keycloak_sub,
         )
         return _html("Linked", "Your Slack account is now linked. Return to Slack.")
+
+    if queue_api_config is not None:
+        mount_queue_api(app, queue_api_config)
 
     @app.get("/link/{token}")
     async def link(

@@ -11,5 +11,15 @@ from friendly_computing_machine.src.friendly_computing_machine.queue_api.auth im
 from friendly_computing_machine.src.friendly_computing_machine.queue_api.config import (
     QueueApiConfig,
 )
+from friendly_computing_machine.src.friendly_computing_machine.queue_api.routes import (
+    acting_person,
+    mount_queue_api,
+)
 
-__all__ = ["ActingPerson", "QueueApiConfig", "require_tool_server"]
+__all__ = [
+    "ActingPerson",
+    "QueueApiConfig",
+    "acting_person",
+    "mount_queue_api",
+    "require_tool_server",
+]

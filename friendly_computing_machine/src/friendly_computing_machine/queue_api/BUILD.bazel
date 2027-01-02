@@ -8,5 +8,6 @@ py_library(
     visibility = ["//visibility:public"],
     deps = [
         "@pypi//:fastapi",
+        "@pypi//:opentelemetry-api",
     ],
 )
