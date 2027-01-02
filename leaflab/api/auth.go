@@ -55,6 +55,7 @@ var methodAccess = map[string]accessKind{
 	"/leaflab.api.v1.LeafLabAPI/ExportReadings":           accessRead,
 	"/leaflab.api.v1.LeafLabAPI/GetUserSettings":          accessRead,
 	"/leaflab.api.v1.LeafLabAPI/ListShares":               accessRead,
+	"/leaflab.api.v1.LeafLabAPI/GetHousehold":             accessRead,
 	"/leaflab.api.v1.LeafLabAPI/GetSetupAgentSettings":    accessRead,
 	"/leaflab.api.v1.LeafLabAPI/GetSetupChangeProposal":   accessRead,
 	"/leaflab.api.v1.LeafLabAPI/ListSetupChangeProposals": accessRead,
@@ -99,6 +100,13 @@ var methodAccess = map[string]accessKind{
 	"/leaflab.api.v1.LeafLabAPI/ApproveRelease":          accessWrite,
 	"/leaflab.api.v1.LeafLabAPI/ShareBoard":              accessWrite,
 	"/leaflab.api.v1.LeafLabAPI/EndBoardShare":           accessWrite,
+	// Households (M17-02)
+	"/leaflab.api.v1.LeafLabAPI/CreateHousehold":     accessWrite,
+	"/leaflab.api.v1.LeafLabAPI/InviteToHousehold":   accessWrite,
+	"/leaflab.api.v1.LeafLabAPI/RespondToInvitation": accessWrite,
+	"/leaflab.api.v1.LeafLabAPI/RemoveMember":        accessWrite,
+	"/leaflab.api.v1.LeafLabAPI/CancelInvitation":    accessWrite,
+	"/leaflab.api.v1.LeafLabAPI/LeaveHousehold":      accessWrite,
 	// Support access
 	"/leaflab.api.v1.LeafLabAPI/StartSupportAccess":     accessWrite,
 	"/leaflab.api.v1.LeafLabAPI/EndSupportAccess":       accessWrite,
@@ -296,6 +304,15 @@ var authenticatedMethods = map[string]bool{
 	"/leaflab.api.v1.LeafLabAPI/QueryReadings": true,
 	// M10b streaming export: a read, requires a signed-in OIDC user (API tokens rejected on streams).
 	"/leaflab.api.v1.LeafLabAPI/ExportReadings": true,
+	// M17-02 households: web sign-in only; no API token or agent credential
+	// reaches these (apiTokenMethods omits them).
+	"/leaflab.api.v1.LeafLabAPI/CreateHousehold":     true,
+	"/leaflab.api.v1.LeafLabAPI/InviteToHousehold":   true,
+	"/leaflab.api.v1.LeafLabAPI/RespondToInvitation": true,
+	"/leaflab.api.v1.LeafLabAPI/RemoveMember":        true,
+	"/leaflab.api.v1.LeafLabAPI/CancelInvitation":    true,
+	"/leaflab.api.v1.LeafLabAPI/LeaveHousehold":      true,
+	"/leaflab.api.v1.LeafLabAPI/GetHousehold":        true,
 	// M8b user settings: requires a signed-in user (NFR2).
 	"/leaflab.api.v1.LeafLabAPI/GetUserSettings":          true,
 	"/leaflab.api.v1.LeafLabAPI/SetUserTimeZone":          true,

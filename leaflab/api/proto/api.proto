@@ -135,6 +135,35 @@ service LeafLabAPI {
   // me. API tokens and agent credentials may call this read.
   rpc ListShares(ListSharesRequest) returns (ListSharesResponse);
 
+  // M17 households: the caller creates a household and is its manager.
+  // Web sign-in only (no API token or agent/export credential).
+  rpc CreateHousehold(CreateHouseholdRequest) returns (CreateHouseholdResponse);
+
+  // Manager invites one user by exact verified sign-in email. No account,
+  // several accounts and an unverified email all get the same refusal.
+  // Web sign-in only; refused for a user already in another household.
+  rpc InviteToHousehold(InviteToHouseholdRequest) returns (InviteToHouseholdResponse);
+
+  // The invitee accepts or declines their own pending invitation. Web
+  // sign-in only; accepting is refused for a user already in another
+  // household.
+  rpc RespondToInvitation(RespondToInvitationRequest) returns (RespondToInvitationResponse);
+
+  // Manager removes a member from their household. Web sign-in only.
+  rpc RemoveMember(RemoveMemberRequest) returns (RemoveMemberResponse);
+
+  // Manager cancels a pending invitation to their household. Web sign-in
+  // only.
+  rpc CancelInvitation(CancelInvitationRequest) returns (CancelInvitationResponse);
+
+  // A non-manager member leaves their household; the manager leaving
+  // dissolves it. Web sign-in only.
+  rpc LeaveHousehold(LeaveHouseholdRequest) returns (LeaveHouseholdResponse);
+
+  // The caller's household, its members and manager, or an invitee's own
+  // pending invitation. Outsiders learn nothing. Web sign-in only.
+  rpc GetHousehold(GetHouseholdRequest) returns (GetHouseholdResponse);
+
   // M3: create a region (FR1) owned by the calling user from the moment it
   // exists, with an optional parent (0 = top-level). Writes the region row
   // and its initial open region_parent_history row in the same transaction.
@@ -1723,4 +1752,77 @@ message MarkSupportTrailOpenedRequest {}
 
 message MarkSupportTrailOpenedResponse {
   google.protobuf.Timestamp opened_at = 1;
+}
+
+// M17 households: one member shown by name with whether they manage it.
+message HouseholdMember {
+  int64 leaflab_user_id = 1;
+  string display_name = 2;
+  bool is_manager = 3;
+  google.protobuf.Timestamp since = 4;
+}
+
+// One pending invitation to a household, naming who invited the invitee.
+message HouseholdInvitation {
+  int64 household_invitation_id = 1;
+  int64 household_id = 2;
+  string invitee_display_name = 3;
+  string inviter_display_name = 4;
+  google.protobuf.Timestamp since = 5;
+}
+
+message CreateHouseholdRequest {}
+
+message CreateHouseholdResponse {
+  int64 household_id = 1;
+  google.protobuf.Timestamp since = 2;
+}
+
+message InviteToHouseholdRequest {
+  // Exact sign-in email of the invitee account.
+  string recipient_email = 1;
+}
+
+message InviteToHouseholdResponse {
+  int64 household_invitation_id = 1;
+  google.protobuf.Timestamp since = 2;
+}
+
+message RespondToInvitationRequest {
+  int64 household_invitation_id = 1;
+  // True accepts the invitation; false declines it.
+  bool accept = 2;
+}
+
+message RespondToInvitationResponse {}
+
+message RemoveMemberRequest {
+  int64 leaflab_user_id = 1;
+}
+
+message RemoveMemberResponse {}
+
+message CancelInvitationRequest {
+  int64 household_invitation_id = 1;
+}
+
+message CancelInvitationResponse {}
+
+message LeaveHouseholdRequest {}
+
+message LeaveHouseholdResponse {}
+
+message GetHouseholdRequest {}
+
+message GetHouseholdResponse {
+  // Empty while the caller is in no household and has no invitation.
+  bool has_household = 1;
+  int64 household_id = 2;
+  string manager_display_name = 3;
+  bool caller_is_manager = 4;
+  repeated HouseholdMember members = 5;
+  // Pending invitations the manager may cancel; empty for other members.
+  repeated HouseholdInvitation invitations = 6;
+  // The caller's own pending invitation (inviter name only), if invited.
+  HouseholdInvitation own_invitation = 7;
 }

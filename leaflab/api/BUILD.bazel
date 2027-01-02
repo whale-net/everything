@@ -45,6 +45,7 @@ go_library(
         "firmware_registry.go",
         "firmware_release.go",
         "grantclient.go",
+        "household.go",
         "main.go",
         "membership.go",
         "periods.go",

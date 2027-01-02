@@ -47,4 +47,12 @@ var CredentialDenied = map[string]string{
 	apiMethodPrefix + "StartSupportAccess":     "start a support access",
 	apiMethodPrefix + "EndSupportAccess":       "end a support access",
 	apiMethodPrefix + "MarkSupportTrailOpened": "mark a support trail opened",
+	// Households are web sign-in only: no credential may create, invite,
+	// respond, remove, cancel or leave a household.
+	apiMethodPrefix + "CreateHousehold":     "create a household",
+	apiMethodPrefix + "InviteToHousehold":   "invite to a household",
+	apiMethodPrefix + "RespondToInvitation": "respond to a household invitation",
+	apiMethodPrefix + "RemoveMember":        "remove a household member",
+	apiMethodPrefix + "CancelInvitation":    "cancel a household invitation",
+	apiMethodPrefix + "LeaveHousehold":      "leave a household",
 }
