@@ -10,7 +10,7 @@ py_library(
     name = "fcm_lib",
     visibility = [
         "//friendly_computing_machine:__pkg__",
-        "//friendly_computing_machine/tests:__pkg__",
+        "//friendly_computing_machine/tests:__subpackages__",
     ],
     deps = [
         "//friendly_computing_machine/src/friendly_computing_machine:util",

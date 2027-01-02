@@ -1,0 +1,31 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+# Thin client for whagent-net's SessionService, signed in with calling's own
+# service account. It acts for the tester and never reads transcripts.
+go_library(
+    name = "agentsession",
+    srcs = ["agentsession.go"],
+    importpath = "github.com/whale-net/everything/calling/agentsession",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//libs/go/grpcauth",
+        "//libs/go/grpcclient",
+        "//whagent_net/protos:whagentpb",
+        "@org_golang_google_grpc//:grpc",
+    ],
+)
+
+# GetAgent privacy, a session started on behalf of the tester, a refused start
+# and a stop, against the fake whagent-net over a real gRPC connection.
+go_test(
+    name = "agentsession_test",
+    srcs = ["agentsession_test.go"],
+    deps = [
+        ":agentsession",
+        "//calling/fakes",
+        "//libs/go/grpcauth",
+        "//whagent_net/protos:whagentpb",
+        "@org_golang_google_grpc//:grpc",
+        "@org_golang_google_grpc//credentials/insecure",
+    ],
+)

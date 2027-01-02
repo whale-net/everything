@@ -1,0 +1,43 @@
+load("@rules_go//go:def.bzl", "go_binary", "go_library", "go_test")
+
+go_library(
+    name = "mcp_lib",
+    srcs = ["main.go"],
+    importpath = "github.com/whale-net/everything/friendly_computing_machine/mcp",
+    visibility = ["//visibility:private"],
+    deps = [
+        "//friendly_computing_machine/mcp/server",
+        "//libs/go/logging",
+        "//libs/go/mcpobs",
+        "//libs/go/whagent",
+        "@com_github_modelcontextprotocol_go_sdk//mcp",
+    ],
+)
+
+go_binary(
+    name = "queue_mcp",
+    embed = [":mcp_lib"],
+    visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "main_test",
+    srcs = [
+        "main_test.go",
+        "release_config_test.go",
+    ],
+    data = [
+        ":queue_mcp",
+        "//friendly_computing_machine:Tiltfile",
+        "//friendly_computing_machine:ENV.md",
+        "//friendly_computing_machine:.env.example",
+        "//friendly_computing_machine:queue-mcp_metadata",
+    ],
+    embed = [":mcp_lib"],
+    deps = [
+        "@org_golang_google_grpc//:grpc",
+        "@org_golang_google_grpc//codes",
+        "@org_golang_google_grpc//status",
+        "@rules_go//go/runfiles",
+    ],
+)

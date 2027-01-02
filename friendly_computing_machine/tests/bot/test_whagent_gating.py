@@ -141,8 +141,9 @@ def test_unlinked_user_blocked_with_ephemeral_and_no_session(handler_env):
     # the security-critical bit: no workflow, hence no SlackThreadAgentWorkflow
     # and no slackthreadsession row (no orphaned ACTIVE thread)
     handler_env["start_workflow"].assert_not_called()
-    # and the handler returned before even consulting the thread-session table
-    whagent.get_thread_session.assert_not_called()
+    # the active-thread check runs first so a mention in an active thread never
+    # reaches the link prompt
+    whagent.get_thread_session.assert_called_once()
 
 
 def test_unlinked_user_blocked_even_when_web_url_unset(monkeypatch, handler_env):
@@ -154,7 +155,6 @@ def test_unlinked_user_blocked_even_when_web_url_unset(monkeypatch, handler_env)
     # no link to mint, but the gate still holds
     handler_env["mint"].assert_not_called()
     handler_env["start_workflow"].assert_not_called()
-    whagent.get_thread_session.assert_not_called()
     handler_env["client"].chat_postEphemeral.assert_not_called()
 
 
@@ -222,4 +222,3 @@ def test_mention_without_user_never_starts_session(handler_env):
     handler_env["mint"].assert_not_called()
     handler_env["client"].chat_postEphemeral.assert_not_called()
     handler_env["start_workflow"].assert_not_called()
-    whagent.get_thread_session.assert_not_called()

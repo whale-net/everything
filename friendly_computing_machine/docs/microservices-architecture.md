@@ -46,7 +46,17 @@ different sub-command, built as its own image, and deployed as its own release a
   - Keycloak realm (issuer, confidential browser-login client)
 - **Health Check**: `GET /health` on port 8000
 
-### 5. FCM Migration Job
+### 5. FCM Queue MCP Tool Server
+- **Purpose**: Serves FCM queue tools to whagent-net over MCP (streamable HTTP, stateless)
+- **Release app**: `queue-mcp` (Go, `friendly_computing_machine/mcp`)
+- **Dependencies**:
+  - whagent-net api JWKS (token verification)
+  - FCM web app's queue API (`/internal/queue/v1/`), with the service credential
+  - No database and no Slack access
+- **Health Check**: `GET /health` on port 8000, no token needed
+- **Settings**: see ENV.md, "Queue MCP tool server"
+
+### 6. FCM Migration Job
 - **Purpose**: Applies Alembic migrations before the app pods start
 - **Release app**: `migration`
 - **CLI Command**: `fcm migration --log-otlp run`

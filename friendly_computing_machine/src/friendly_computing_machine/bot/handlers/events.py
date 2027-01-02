@@ -45,7 +45,7 @@ def handle_message(event, say, client=None):
             # whagent thread relay and shitposter riffs are dispatched from here.
             relayed = False
             try:
-                relayed = relay_thread_reply(event)
+                relayed = relay_thread_reply(event, client)
                 span.set_attribute("whagent.relayed", relayed)
             except Exception:
                 logger.exception("failed to relay thread reply to whagent-net")

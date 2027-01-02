@@ -774,27 +774,15 @@ py_test(
     ],
 )
 
-# Queue API service credential and acting-person contract (FCM's tool-server boundary).
+# Starter-only gate for messages in an active whagent thread.
 py_test(
-    name = "test_queue_api_auth",
+    name = "test_starter_only",
     size = "small",
     srcs = [
         "conftest.py",
-        "queue_api/conftest.py",
-        "queue_api/test_auth.py",
-        "queue_api/test_ingress_rendering.py",
+        "bot/test_starter_only.py",
     ],
-    data = [
-        "@helm_cli_linux_amd64//:helm",
-        "//tools/helm:templates",
-    ],
-    env = {
-        "FCM_TEST_HELM": "$(rlocationpath @helm_cli_linux_amd64//:helm)",
-    },
-    deps = [
-        "//friendly_computing_machine/src:fcm_lib",
-        "@pypi//:pyyaml",
-    ],
+    deps = ["//friendly_computing_machine/src:fcm_lib"],
 )
 
 # Ordered, rate-aware queue message edits: one edit at a time, unknown edit

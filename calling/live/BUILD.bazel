@@ -1,0 +1,35 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+# Live calls: Twilio ConversationRelay WebSocket connections, the opening
+# statement and the silence rule.
+go_library(
+    name = "live",
+    srcs = ["live.go"],
+    importpath = "github.com/whale-net/everything/calling/live",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//calling/callend",
+        "//calling/dial",
+        "//calling/store",
+        "//calling/twilio",
+        "//libs/go/logging",
+        "@com_github_google_uuid//:uuid",
+        "@com_github_gorilla_websocket//:websocket",
+    ],
+)
+
+# Live calls against a fake store and ender, a controllable clock and the fake
+# ConversationRelay client: signature refusal, opening statement, silence rule,
+# reconnect and shutdown, with no Twilio account.
+go_test(
+    name = "live_test",
+    srcs = ["live_test.go"],
+    deps = [
+        ":live",
+        "//calling/dial",
+        "//calling/fakes",
+        "//calling/store",
+        "//calling/twilio",
+        "@com_github_google_uuid//:uuid",
+    ],
+)

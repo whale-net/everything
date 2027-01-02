@@ -1,0 +1,22 @@
+load("@rules_go//go:def.bzl", "go_library")
+
+# Fake Twilio (HTTP) and fake whagent-net (gRPC) servers for calling's tests.
+# Both record what they were sent. No test here needs a real account.
+go_library(
+    name = "fakes",
+    srcs = [
+        "conversationrelay.go",
+        "numbers.go",
+        "twilio.go",
+        "whagent.go",
+    ],
+    importpath = "github.com/whale-net/everything/calling/fakes",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//whagent_net/protos:whagentpb",
+        "@com_github_gorilla_websocket//:websocket",
+        "@org_golang_google_grpc//:grpc",
+        "@org_golang_google_grpc//codes",
+        "@org_golang_google_grpc//status",
+    ],
+)

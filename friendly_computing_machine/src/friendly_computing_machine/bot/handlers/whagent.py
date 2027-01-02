@@ -12,6 +12,8 @@ calls it.
 
 import logging
 import re
+from dataclasses import dataclass
+from typing import Literal
 
 from opentelemetry import trace
 
@@ -19,18 +21,22 @@ from friendly_computing_machine.src.friendly_computing_machine.bot.app import (
     app,
     get_agent_id_for_channel,
     get_bot_config,
+    get_slack_web_client,
 )
 from friendly_computing_machine.src.friendly_computing_machine.bot.identity_link import (
     prompt_identity_link,
 )
 from friendly_computing_machine.src.friendly_computing_machine.db.dal import (
+    get_agent_link_for_channel,
     get_slack_channel,
     get_thread_session,
+    is_music_roundup_thread,
 )
 from friendly_computing_machine.src.friendly_computing_machine.db.dal.identity_dal import (
     get_keycloak_identity,
 )
 from friendly_computing_machine.src.friendly_computing_machine.models.slack import (
+    SlackThreadSession,
     SlackThreadSessionStatusEnum,
 )
 from friendly_computing_machine.src.friendly_computing_machine.temporal.util import (
@@ -54,6 +60,69 @@ tracer = trace.get_tracer(__name__)
 # Slack renders a mention as "<@U12345> actual text" at the start of the
 # message -- strip exactly that leading token, not every mention in the text.
 _LEADING_MENTION_RE = re.compile(r"^\s*<@[^>]+>\s*")
+
+# Ephemeral notices for kept-back thread messages.
+NOT_STARTER_NOTICE = (
+    "This agent is acting for someone else in this thread. "
+    "Mention the bot outside the thread to start your own."
+)
+STARTER_NOT_RECORDED_NOTICE = (
+    "This agent no longer follows this thread. "
+    "Mention the bot outside the thread to start a new one."
+)
+
+ThreadLogReason = Literal["starter_not_recorded", "not_starter"]
+
+
+@dataclass(frozen=True)
+class ThreadDecision:
+    """Outcome of the starter-only rules for one message in an ACTIVE thread."""
+
+    pass_on: bool
+    notice: str | None = None
+    log_reason: ThreadLogReason | None = None
+
+
+def decide_thread_message(
+    *,
+    channel_slack_id: str,
+    thread_ts: str,
+    slack_user_id: str,
+    thread_session: SlackThreadSession,
+) -> ThreadDecision:
+    """Decide whether a human message in an ACTIVE thread reaches the agent.
+
+    Makes no Slack or Temporal calls; reads the round-up run record and the
+    channel's enabled agent link, then applies the starter-only rules.
+    """
+    if is_music_roundup_thread(channel_slack_id, thread_ts):
+        # Round-up threads have no agent session behind them.
+        return ThreadDecision(pass_on=False)
+
+    starter = thread_session.starter_slack_user_id
+    if not starter:
+        return ThreadDecision(
+            pass_on=False,
+            notice=STARTER_NOT_RECORDED_NOTICE,
+            log_reason="starter_not_recorded",
+        )
+    if slack_user_id == starter:
+        return ThreadDecision(pass_on=True)
+
+    link = get_agent_link_for_channel(thread_session.slack_channel_id)
+    if (
+        link is not None
+        and link.enabled
+        and not link.starter_only
+        and thread_session.whagent_agent_id
+        and thread_session.whagent_agent_id == link.whagent_agent_id
+    ):
+        return ThreadDecision(pass_on=True)
+    return ThreadDecision(
+        pass_on=False,
+        notice=NOT_STARTER_NOTICE,
+        log_reason="not_starter",
+    )
 
 
 def _strip_bot_mention(text: str) -> str:
@@ -91,6 +160,23 @@ def handle_whagent_app_mention(event, say, client=None, body=None):
             span.set_attribute("slack.thread_ts", thread_ts)
 
             slack_channel = get_slack_channel(slack_channel_slack_id=channel_slack_id)
+            existing = (
+                get_thread_session(slack_channel.id, thread_ts)
+                if slack_channel is not None
+                else None
+            )
+            thread_active = (
+                existing is not None
+                and existing.status == SlackThreadSessionStatusEnum.ACTIVE
+            )
+            # An active agent thread is handled by the "message" event: it
+            # decides (and notices) for everyone, including unlinked people,
+            # so this check runs before the agent and link checks. Round-up
+            # threads keep their old mention behaviour instead.
+            if thread_active and not is_music_roundup_thread(channel_slack_id, thread_ts):
+                span.set_attribute("whagent.thread_already_active", True)
+                return
+
             agent_id = (
                 get_agent_id_for_channel(slack_channel.id)
                 if slack_channel is not None
@@ -129,13 +215,9 @@ def handle_whagent_app_mention(event, say, client=None, body=None):
                 span.set_attribute("whagent.identity_link_prompted", True)
                 return
 
-            # A mention inside an already-active thread is just another reply;
-            # the "message" event for it is relayed by relay_thread_reply.
-            existing = get_thread_session(slack_channel.id, thread_ts)
-            if (
-                existing is not None
-                and existing.status == SlackThreadSessionStatusEnum.ACTIVE
-            ):
+            # A mention inside an already-active round-up thread replies with
+            # nothing; the "message" event for it is handled by the relay.
+            if thread_active:
                 span.set_attribute("whagent.thread_already_active", True)
                 return
 
@@ -176,7 +258,36 @@ def handle_whagent_app_mention(event, say, client=None, body=None):
             raise
 
 
-def relay_thread_reply(event) -> bool:
+def _send_thread_notice(
+    client, event, channel_slack_id: str, thread_ts: str, user_id: str, text: str
+) -> None:
+    """Best-effort ephemeral notice; a send failure never passes the message on."""
+    try:
+        if client is None:
+            client = get_slack_web_client(_slack_team_id(event))
+        if client is None:
+            logger.warning(
+                "no Slack client for starter-only notice channel=%s thread_ts=%s",
+                channel_slack_id,
+                thread_ts,
+            )
+            return
+        client.chat_postEphemeral(
+            channel=channel_slack_id,
+            user=user_id,
+            thread_ts=thread_ts,
+            text=text,
+        )
+    except Exception:
+        logger.warning(
+            "failed to send starter-only notice channel=%s thread_ts=%s",
+            channel_slack_id,
+            thread_ts,
+            exc_info=True,
+        )
+
+
+def relay_thread_reply(event, client=None) -> bool:
     """Signal the thread's relay workflow if this message belongs to an active one.
 
     Returns True if the message was relayed.
@@ -210,6 +321,39 @@ def relay_thread_reply(event) -> bool:
                 thread_session is None
                 or thread_session.status != SlackThreadSessionStatusEnum.ACTIVE
             ):
+                return False
+
+            # Decide before any signal is sent, so kept-back text can never
+            # join a later combined turn.
+            decision = decide_thread_message(
+                channel_slack_id=channel_slack_id,
+                thread_ts=thread_ts,
+                slack_user_id=user_id,
+                thread_session=thread_session,
+            )
+            if not decision.pass_on:
+                if decision.log_reason is not None:
+                    logger.info(
+                        "starter-only kept thread message channel=%s thread_ts=%s "
+                        "slack_user_id=%s reason=%s",
+                        channel_slack_id,
+                        thread_ts,
+                        user_id,
+                        decision.log_reason,
+                    )
+                    span.set_attribute("whagent.starter_only.kept", True)
+                    span.set_attribute(
+                        "whagent.starter_only.reason", decision.log_reason
+                    )
+                if decision.notice is not None:
+                    _send_thread_notice(
+                        client,
+                        event,
+                        channel_slack_id,
+                        thread_ts,
+                        user_id,
+                        decision.notice,
+                    )
                 return False
 
             text = _strip_bot_mention(event.get("text", ""))
