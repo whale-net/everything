@@ -3,8 +3,10 @@
 package session_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"sort"
 	"testing"
 	"time"
 
@@ -554,4 +556,121 @@ func TestSpeechUsage_FlagStaleUnknownLimitAndConcurrentCalls(t *testing.T) {
 		assert.Equal(t, 1, seen[id], "row %s must be reported exactly once", id)
 		assert.NotNil(t, readSpeechUsageRow(t, ctx, db, id).UnknownCostFlaggedAt)
 	}
+}
+
+func speechUsageWithGeneration(t *testing.T, ctx context.Context, s *session.Store, db *dbtest.Postgres, sessionID uuid.UUID, payer session.Subject, direction session.SpeechDirection, model string, at time.Time, gen *string, cost *float64) uuid.UUID {
+	t.Helper()
+	id, err := s.Speech().BeginRequest(ctx, sessionID, payer, direction, model)
+	require.NoError(t, err)
+	require.NoError(t, s.Speech().SettleRequest(ctx, id, gen, cost))
+	_, err = db.Pool.Exec(ctx, `UPDATE speech_usage SET requested_at = $2 WHERE id = $1`, id, at)
+	require.NoError(t, err)
+	return id
+}
+
+func TestSpeechUsage_ListUnknownCostsPagesFilteredRowsIgnoringVisibility(t *testing.T) {
+	ctx := context.Background()
+	s, db := newStore(t)
+	public := createTestSession(t, ctx, s)
+	assignNewAgent(t, ctx, s, public, "speech-agent-list-unknown")
+	private := newPrivateSessionRow(t, ctx, s, privateStarter, privateOwner, true, nil)
+	assignNewAgent(t, ctx, s, private, "speech-agent-list-unknown-private")
+	payer := speechUsagePayer()
+
+	base := speechUsageAt(2026, 1, 5, 0, 0)
+	genPrivate := "gen-private-unknown"
+	genA := "gen-a-unknown"
+	genB := "gen-b-unknown"
+	genC := "gen-c-unknown"
+	genD := "gen-d-unknown"
+	genEmpty := ""
+	genKnown := "gen-known-cost"
+	zero := 0.0
+	known := 0.25
+
+	// Included: NULL cost with a non-empty generation id, in (requested_at, id) order.
+	privID := speechUsageWithGeneration(t, ctx, s, db, private.SessionID, payer, session.SpeechToText, "stt-model", base.Add(0), &genPrivate, nil)
+	aID := speechUsageWithGeneration(t, ctx, s, db, public.SessionID, payer, session.SpeechToText, "stt-model", base.Add(time.Minute), &genA, nil)
+	bID := speechUsageWithGeneration(t, ctx, s, db, public.SessionID, payer, session.TextToSpeech, "tts-model", base.Add(2*time.Minute), &genB, nil)
+	cID := speechUsageWithGeneration(t, ctx, s, db, public.SessionID, payer, session.TextToSpeech, "tts-model", base.Add(2*time.Minute), &genC, nil)
+	dID := speechUsageWithGeneration(t, ctx, s, db, public.SessionID, payer, session.SpeechToText, "stt-model", base.Add(3*time.Minute), &genD, nil)
+	// Excluded: no generation id, empty generation id, or a known cost (including 0).
+	speechUsageWithGeneration(t, ctx, s, db, public.SessionID, payer, session.SpeechToText, "stt-model", base.Add(4*time.Minute), nil, nil)
+	speechUsageWithGeneration(t, ctx, s, db, public.SessionID, payer, session.SpeechToText, "stt-model", base.Add(5*time.Minute), &genEmpty, nil)
+	speechUsageWithGeneration(t, ctx, s, db, public.SessionID, payer, session.TextToSpeech, "tts-model", base.Add(6*time.Minute), &genKnown, &zero)
+	speechUsageWithGeneration(t, ctx, s, db, public.SessionID, payer, session.SpeechToText, "stt-model", base.Add(7*time.Minute), &genKnown, &known)
+
+	// A flagged row is still unknown-cost and must still be listed.
+	_, err := db.Pool.Exec(ctx, `UPDATE speech_usage SET unknown_cost_flagged_at = NOW() WHERE id = $1`, aID)
+	require.NoError(t, err)
+
+	type wantRow struct {
+		id uuid.UUID
+		at time.Time
+	}
+	expected := []wantRow{
+		{privID, base},
+		{aID, base.Add(time.Minute)},
+		{bID, base.Add(2 * time.Minute)},
+		{cID, base.Add(2 * time.Minute)},
+		{dID, base.Add(3 * time.Minute)},
+	}
+	sort.Slice(expected, func(i, j int) bool {
+		if expected[i].at.Equal(expected[j].at) {
+			return bytes.Compare(expected[i].id[:], expected[j].id[:]) < 0
+		}
+		return expected[i].at.Before(expected[j].at)
+	})
+	wantIDs := make([]uuid.UUID, len(expected))
+	for i := range expected {
+		wantIDs[i] = expected[i].id
+	}
+
+	var got []uuid.UUID
+	var cursor *session.SpeechUsageCursor
+	pages := 0
+	for {
+		page, err := s.Speech().ListUnknownCosts(ctx, cursor, 2)
+		require.NoError(t, err)
+		if len(page) == 0 {
+			break
+		}
+		pages++
+		require.LessOrEqual(t, len(page), 2, "a page must not exceed the requested limit")
+		for _, row := range page {
+			got = append(got, row.ID)
+			assert.Nil(t, row.CostUSD, "only NULL-cost rows are listed")
+			require.NotNil(t, row.GenerationID)
+			assert.NotEmpty(t, *row.GenerationID)
+			assert.False(t, row.RequestedAt.IsZero())
+		}
+		last := page[len(page)-1]
+		cursor = &session.SpeechUsageCursor{RequestedAt: last.RequestedAt, ID: last.ID}
+	}
+	assert.Equal(t, 3, pages, "5 rows at limit 2 must take 3 pages")
+	assert.Equal(t, wantIDs, got, "rows must be listed once each in (requested_at, id) order, ignoring session visibility")
+
+	all, err := s.Speech().ListUnknownCosts(ctx, nil, 0)
+	require.NoError(t, err)
+	require.Len(t, all, len(wantIDs), "limit 0 returns every matching row")
+	for i, row := range all {
+		assert.Equal(t, wantIDs[i], row.ID)
+	}
+
+	after := &session.SpeechUsageCursor{RequestedAt: expected[1].at, ID: expected[1].id}
+	rest, err := s.Speech().ListUnknownCosts(ctx, after, 10)
+	require.NoError(t, err)
+	gotRest := make([]uuid.UUID, len(rest))
+	for i, row := range rest {
+		gotRest[i] = row.ID
+	}
+	assert.Equal(t, wantIDs[2:], gotRest, "a cursor starts strictly after the given row")
+
+	privRow := all[0]
+	assert.Equal(t, privID, privRow.ID)
+	assert.Equal(t, private.SessionID, privRow.SessionID, "a private session's unknown-cost row must still be listed")
+	assert.Equal(t, session.SpeechToText, privRow.Direction)
+	assert.Equal(t, "stt-model", privRow.Model)
+	require.NotNil(t, privRow.GenerationID)
+	assert.Equal(t, genPrivate, *privRow.GenerationID)
 }

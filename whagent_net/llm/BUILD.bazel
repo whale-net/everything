@@ -39,6 +39,7 @@ go_test(
         "client_web_search_test.go",
         "cost_web_search_test.go",
         "cost_test.go",
+        "generation_test.go",
         "pricing_test.go",
         "response_contract_test.go",
         "speech_test.go",
