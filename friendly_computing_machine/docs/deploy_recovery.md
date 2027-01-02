@@ -57,10 +57,13 @@ fresh environment follows the same path. Operational detail lives in
    (`/shitpost` command, `reaction_added`/`reaction_removed` subscriptions, `reactions:read`
    scope) and **reinstall the app** — new scopes do nothing until then.
 3. Set `FCM_ADMIN_SLACK_USER_IDS` on the `bot` app (see [ENV.md](../ENV.md)); empty means no
-   admin commands work, which is safe but blocks opt-in. For summons/riffs, also set
-   `WHAGENT_ON_BEHALF_OF_ALLOWED_CLIENT_IDS` on the whagent-net `api` to FCM's
-   `WHAGENT_CLIENT_ID` — it ships empty on purpose (scheduled posts send no `on_behalf_of`
-   and never consulted it).
+   admin commands work, which is safe but blocks opt-in. For summons/riffs, FCM's
+   `WHAGENT_CLIENT_ID` must be in the current `WHAGENT_ON_BEHALF_OF_ALLOWED_CLIENT_IDS`
+   list on the whagent-net `api` (never empty or overwrite it; LeafLab's setup-help entry
+   stays). In production that entry is standing only after a passed supervised run — see
+   [oidc_link_e2e_verification.md](oidc_link_e2e_verification.md). Without it, summons
+   fail and mentions and riffs wait silently; scheduled posts and music research run as
+   FCM itself and keep working. Removal follows the runbook's later-removal section.
 4. Opt channels in with `/shitpost admin optin`; the visible channel notice confirms capture
    started. Silence at any point with `/shitpost admin silence`, or out-of-band via the SQL
    in [shitposter.md](shitposter.md#out-of-band-kill-path-no-slack-no-admin-set-needed).

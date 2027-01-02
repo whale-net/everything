@@ -63,7 +63,15 @@ whagent-net's own `api` server has two settings that decide whether the
 delegated path is reachable at all — `GRPC_AUTH_MODE` and
 `WHAGENT_ON_BEHALF_OF_ALLOWED_CLIENT_IDS` — which fcm does not read and which
 are documented in [whagent_net/ENV.md](../whagent_net/ENV.md), not here. The
-allowlist ships empty, which fails closed; see
+allowlist ships empty in code, which fails closed; local Tilt defaults it to
+LeafLab's `leaflab-ui-local` entry instead. FCM's `WHAGENT_CLIENT_ID` entry is
+approved as standing in production only once the supervised production run has
+passed; until then (and after a run that fails or cannot be judged) it is not
+standing. Being listed lets FCM start and continue sessions as any named
+person — whagent-net checks only that the caller is listed and that an issuer,
+id and kind are present, not the Slack link — for @mentions, follow-up turns and
+Shitposter summons and riffs. Without it those wait silently or fail, while
+scheduled posts and music research run as FCM itself and keep working. See
 [docs/oidc_link_e2e_verification.md](docs/oidc_link_e2e_verification.md).
 
 ## OIDC identity link web app (`web run`)
@@ -87,7 +95,7 @@ Keycloak identity. It runs against the same Keycloak realm as whagent-net's
 | `FCM_SHITPOSTER_LORE_TOP_SHARE` | no | Fraction (0, 1] of a persona's finalized posts from the lore window that count as popular enough to become lore. Default `0.10` (top 10%). Read by the harvest run's lore-promotion step. |
 | `FCM_SHITPOSTER_LORE_WINDOW_DAYS` | no | Days of finalized bot posts ranked for lore promotion. Default `30`. Lore already promoted is not removed when a post leaves the window. Read by the harvest run's lore-promotion step. |
 
-Scheduled shitposts run as the FCM service subject with no `on_behalf_of`; whagent-net's on-behalf-of allowlist only gates requests that carry `on_behalf_of`, so no whagent-net change is needed and FCM's human-work delegation is unchanged.
+Scheduled shitposts run as the FCM service subject with no `on_behalf_of`; whagent-net's on-behalf-of allowlist only gates requests that carry `on_behalf_of`, so scheduled posts keep working without FCM's allowlist entry and FCM's human-work delegation is unchanged.
 | `FCM_ADMIN_SLACK_USER_IDS` | no | Comma-separated Slack user ids allowed to run `/shitpost admin ...` (opt-in/out, silence/resume). Whitespace is trimmed; empty or unset means no admins, so every admin action is refused. Read at startup on the `bot` app. |
 | `FCM_SHITPOSTER_SUGGESTION_DAILY_LIMIT` | no | Persona suggestions one member may submit per trailing 24 hours (default `3`). Must be a positive integer; otherwise the default is used with a warning. Read per submission. |
 | `FCM_SHITPOSTER_SUGGESTION_EXPIRY_DAYS` | no | Days a pending `/shitpost suggest` message waits for backing before it expires (default `7`). Must be a positive integer; otherwise the default is used with a warning. Read per submission. |

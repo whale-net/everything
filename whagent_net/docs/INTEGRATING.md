@@ -62,8 +62,17 @@ capability, the resource server authorizes the user.
 
 1. **Give the client a Keycloak service account** (client-credentials
    grant) in the same realm.
-2. **Allowlist it for delegation:** add its `client_id` to whagent-net
-   `api`'s `WHAGENT_ON_BEHALF_OF_ALLOWED_CLIENT_IDS` (`ENV.md`).
+2. **Allowlist it for delegation:** add its `client_id` to the current
+   `WHAGENT_ON_BEHALF_OF_ALLOWED_CLIENT_IDS` list on whagent-net `api`
+   (`ENV.md`) — never empty or overwrite the list. Being listed lets that
+   client start and continue sessions as any subject it names: whagent-net
+   checks only that the caller is listed and that an `on_behalf_of` issuer, id
+   and kind are present, not that the client verified the subject's link. The
+   caller still needs the agent's `required_role`, and each tool server applies
+   the named person's own rights. FCM is the production delegating client: its
+   entry is standing only after the supervised run in
+   `friendly_computing_machine/docs/oidc_link_e2e_verification.md` passes, and
+   removal follows that runbook's later-removal section.
 3. **Grant agent roles to its service account** (Keycloak → Clients →
    the client → Service accounts roles), one per agent it should launch.
    Grant none by default.
@@ -207,13 +216,15 @@ verbatim by `ReadTranscript`, `StreamEvents` and MCP `read_transcript`:
 
 fcm is the delegating client: it calls with its own service account and
 sends the Slack user's linked identity as `on_behalf_of`
-(`friendly_computing_machine/docs/whagent_integration.md`).
+(`friendly_computing_machine/docs/whagent_integration.md`). Its production
+allowlist entry is standing only after the supervised run in
+`friendly_computing_machine/docs/oidc_link_e2e_verification.md` passes.
 
 ## Troubleshooting
 
 | Symptom | Layer | Fix |
 |---|---|---|
 | `PermissionDenied: caller lacks required role "<role>"` | 1 | Grant the role to the caller — the client's service account on a delegated start, not the end user |
-| `PermissionDenied: caller is not permitted to start a session on behalf of another subject` | 1 | Add the client's `client_id` to `WHAGENT_ON_BEHALF_OF_ALLOWED_CLIENT_IDS` |
+| `PermissionDenied: caller is not permitted to start a session on behalf of another subject` | 1 | Add the client's `client_id` to the current `WHAGENT_ON_BEHALF_OF_ALLOWED_CLIENT_IDS` list, where releases keep it; in production FCM's entry follows its runbook (`friendly_computing_machine/docs/oidc_link_e2e_verification.md`) |
 | Tool error `unauthenticated: whagent identity could not be resolved` | 2 | The user opens whagent-net `/grants` and runs "Link <domain> identity" |
 | Domain rejects the token as invalid | 2 | `aud` ≠ `server_url`, or `iss`/`sub_iss` differs from the domain's configured issuers |

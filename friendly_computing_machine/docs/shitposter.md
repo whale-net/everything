@@ -13,9 +13,22 @@ re-gate → post → record):
 
 | Trigger | How | Principal recorded (`shitposterpost.trigger` / `principal_kind`) |
 |---|---|---|
-| `scheduled` | Per-channel Temporal schedule workflow, one uniform-random gap of 4–12h between posts | FCM service subject (`service`); no `on_behalf_of` is sent, so `WHAGENT_ON_BEHALF_OF_ALLOWED_CLIENT_IDS` is not consulted and no whagent-net change was needed for scheduled posts |
-| `summon` | `/shitpost [topic]` from a linked member | The summoning member (`human`), run `on_behalf_of` their linked Keycloak identity |
-| `riff` | Thread reply under a bot post | Thread owner, on their own behalf (see below) |
+| `scheduled` | Per-channel Temporal schedule workflow, one uniform-random gap of 4–12h between posts | FCM service subject (`service`); no `on_behalf_of` is sent, so `WHAGENT_ON_BEHALF_OF_ALLOWED_CLIENT_IDS` is not consulted and scheduled posts keep working without FCM's allowlist entry |
+| `summon` | `/shitpost [topic]` from a linked member | The summoning member (`human`), run `on_behalf_of` their linked Keycloak identity; needs FCM's allowlist entry and is tried once |
+| `riff` | Thread reply under a bot post | Thread owner, on their own behalf (see below); needs FCM's allowlist entry |
+
+Summon and riff starts need FCM's `WHAGENT_CLIENT_ID` in the current
+`WHAGENT_ON_BEHALF_OF_ALLOWED_CLIENT_IDS` list on whagent-net `api`. In production that
+entry is standing only after the supervised production run in
+[oidc_link_e2e_verification.md](oidc_link_e2e_verification.md) passes; until then, and
+after a run that fails or cannot be judged, it is not standing. Being listed lets FCM's
+service account start and continue sessions as any named person — whagent-net checks
+only that the caller is listed and that an issuer, id and kind are present, not the
+Slack link — so whoever holds FCM's service-account credentials could name any person,
+linked or not. Without the entry, summons fail and riffs do not start while scheduled
+posts keep working as FCM itself. Remove only FCM's entry from the current list and
+follow the runbook's later-removal section; the list is read at startup, so each change
+restarts whagent-net's API.
 
 Generation runs on whagent-net agent `FCM_SHITPOSTER_AGENT_ID` (default `shitposter-writer`,
 tools: none). The agent definition holds only the generic writer base prompt; the persona
