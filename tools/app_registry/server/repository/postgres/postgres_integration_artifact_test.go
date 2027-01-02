@@ -1020,7 +1020,7 @@ func TestChartArtifact_CompositionPinnedAtRecordTime_SurvivesLaterReconcile(t *t
 		t.Fatalf("GetEnvironmentState rendered app-c's image for an already-promoted chart artifact after a later Reconcile changed chart_app -- deploy-time non-determinism")
 	}
 	if len(entry.Drift) != 0 {
-		t.Fatalf("expected no drift entries (nothing was promoted with allow_override), got %+v", entry.Drift)
+		t.Fatalf("expected no drift entries (the chart's pinned images were never promoted directly), got %+v", entry.Drift)
 	}
 }
 

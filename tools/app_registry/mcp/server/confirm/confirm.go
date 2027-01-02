@@ -146,8 +146,8 @@ func (c *Confirmer) sign(body []byte) []byte {
 }
 
 // Canonical returns args as JSON with object keys sorted and the top-level
-// TokenField removed. Every other field, including the idempotency key and
-// any override acknowledgement, is part of the canonical form.
+// TokenField removed. Every other field, including the idempotency key, is
+// part of the canonical form.
 func Canonical(args any) ([]byte, error) {
 	raw, err := json.Marshal(args)
 	if err != nil {

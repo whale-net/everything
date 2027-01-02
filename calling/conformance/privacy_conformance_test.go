@@ -215,8 +215,7 @@ func (f *privacyFixture) signedPost(t *testing.T, address string, fields url.Val
 func (f *privacyFixture) exerciseRelay(t *testing.T, address string, callID uuid.UUID, sid string) {
 	t.Helper()
 	f.surfaces.add("relay upgrade address", address)
-	signedURL := "http:" + strings.TrimPrefix(address, "ws:")
-	h := http.Header{twilio.SignatureHeader: {privacySignature(signedURL, nil)}}
+	h := http.Header{twilio.SignatureHeader: {privacySignature(address, nil)}}
 	relay, err := fakes.DialConversationRelay(t.Context(), address, h)
 	require.NoError(t, err)
 	defer relay.Close()

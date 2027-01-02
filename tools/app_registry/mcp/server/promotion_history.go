@@ -29,10 +29,11 @@ type getPromotionHistoryIn struct {
 // PromotionHistoryEntry is one promotion of the target in the environment.
 type PromotionHistoryEntry struct {
 	Version string `json:"version"`
-	// Action is "promote" or "rollback"; "unknown" when no audit event exists.
+	// Action is "promote", "rollback" or "retire"; "unknown" when no audit event exists.
 	Action string `json:"action"`
 	Actor  string `json:"actor"`
-	// Time is when the promotion became current, RFC 3339 UTC.
+	// Time is when the promotion became current, or for "retire" when it was
+	// retired, RFC 3339 UTC.
 	Time string `json:"time"`
 	// Outcome is the recorded promotion state, never its sync result.
 	Outcome     string `json:"outcome"`
@@ -62,7 +63,7 @@ func registerGetPromotionHistory(srv *mcp.Server, reg *RegistryClient) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        GetPromotionHistoryToolName,
 		Annotations: ReadOnlyAnnotations(),
-		Description: "List an app, chart or firmware's promotions in one environment, newest first: version, action (promote or rollback), actor, time, outcome (recorded promotion state, not sync result), override flag, and who acknowledged a below-ratchet firmware rollback. " +
+		Description: "List an app, chart or firmware's promotions in one environment, newest first: version, action (promote, rollback or retire), actor, time, outcome (recorded promotion state, not sync result), override flag, and who acknowledged a below-ratchet firmware rollback. " +
 			"An entry's artifact_id feeds promote's artifact_id (re-promote an older build); its promotion_id feeds get_promotion and get_consequence_report. " +
 			"name and kind come from list_apps/list_charts, environment from list_environments. Paged: pass next_cursor back as cursor while more is true (read-only).",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in getPromotionHistoryIn) (*mcp.CallToolResult, getPromotionHistoryOut, error) {
@@ -119,7 +120,7 @@ func readPromotionHistory(ctx context.Context, reg *RegistryClient, in getPromot
 	if err != nil {
 		return getPromotionHistoryOut{}, err
 	}
-	origins, err := promotionHistoryOrigins(ctx, reg, env.GetKey(), target.OwnerFullName, page.Items)
+	events, err := promotionHistoryEvents(ctx, reg, env.GetKey(), target.OwnerFullName, page.Items)
 	if err != nil {
 		return getPromotionHistoryOut{}, err
 	}
@@ -130,7 +131,7 @@ func readPromotionHistory(ctx context.Context, reg *RegistryClient, in getPromot
 		PageInfo:    page.PageInfo,
 	}
 	for _, p := range page.Items {
-		out.Entries = append(out.Entries, promotionHistoryEntry(p, origins[p.GetPromotionId()]))
+		out.Entries = append(out.Entries, promotionHistoryEntry(p, events[p.GetPromotionId()]))
 	}
 	return out, nil
 }
@@ -144,13 +145,20 @@ func promotionHistoryBelongsTo(p *pb.Promotion, t ResolvedTarget) bool {
 	return p.GetChartId() == "" && p.GetAppId() == t.AppID
 }
 
-// promotionHistoryOrigins maps each promotion id to the event that created
-// it (promote, override or rollback), reading only events at or after the
-// page's oldest promotion.
-func promotionHistoryOrigins(ctx context.Context, reg *RegistryClient, envKey, owner string, proms []*pb.Promotion) (map[string]*pb.PromotionEvent, error) {
-	origins := map[string]*pb.PromotionEvent{}
+// promotionHistoryEvent is the audit events one promotion is labelled by.
+type promotionHistoryEvent struct {
+	// origin created the promotion (promote, override or rollback).
+	origin *pb.PromotionEvent
+	// retire is the promotion's retire event, when it was retired.
+	retire *pb.PromotionEvent
+}
+
+// promotionHistoryEvents maps each promotion id to its audit events, reading
+// only events at or after the page's oldest promotion.
+func promotionHistoryEvents(ctx context.Context, reg *RegistryClient, envKey, owner string, proms []*pb.Promotion) (map[string]promotionHistoryEvent, error) {
+	events := map[string]promotionHistoryEvent{}
 	if len(proms) == 0 {
-		return origins, nil
+		return events, nil
 	}
 	want := map[string]bool{}
 	since := proms[0].GetValidFrom()
@@ -171,15 +179,27 @@ func promotionHistoryOrigins(ctx context.Context, reg *RegistryClient, envKey, o
 			return nil, fmt.Errorf("app-registry-api ListPromotionEvents: %w", err)
 		}
 		for _, e := range resp.GetEvents() {
-			if !want[e.GetPromotionId()] || !promotionHistoryIsOrigin(e.GetAction()) {
+			if !want[e.GetPromotionId()] {
 				continue
 			}
-			// Events arrive newest first; keep the oldest originating one.
-			origins[e.GetPromotionId()] = e
+			ev := events[e.GetPromotionId()]
+			switch {
+			case e.GetAction() == pb.PromotionAction_PROMOTION_ACTION_RETIRE:
+				// Events arrive newest first; keep the latest retire.
+				if ev.retire == nil {
+					ev.retire = e
+				}
+			case promotionHistoryIsOrigin(e.GetAction()):
+				// Events arrive newest first; keep the oldest originating one.
+				ev.origin = e
+			default:
+				continue
+			}
+			events[e.GetPromotionId()] = ev
 		}
 		next := resp.GetPage().GetNextPageToken()
 		if next == "" {
-			return origins, nil
+			return events, nil
 		}
 		if next == token {
 			return nil, fmt.Errorf("registry returned the same page token %q twice", next)
@@ -197,7 +217,7 @@ func promotionHistoryIsOrigin(a pb.PromotionAction) bool {
 	return false
 }
 
-func promotionHistoryEntry(p *pb.Promotion, origin *pb.PromotionEvent) PromotionHistoryEntry {
+func promotionHistoryEntry(p *pb.Promotion, ev promotionHistoryEvent) PromotionHistoryEntry {
 	e := PromotionHistoryEntry{
 		Version:     p.GetVersion(),
 		Action:      "unknown",
@@ -210,7 +230,7 @@ func promotionHistoryEntry(p *pb.Promotion, origin *pb.PromotionEvent) Promotion
 	if p.GetAntiRollbackAcknowledged() {
 		e.AntiRollbackAcknowledgedBy = p.GetAntiRollbackAcknowledgedBy()
 	}
-	if origin != nil {
+	if origin := ev.origin; origin != nil {
 		e.Actor = origin.GetActor()
 		e.Action = "promote"
 		if origin.GetAction() == pb.PromotionAction_PROMOTION_ACTION_ROLLBACK {
@@ -219,6 +239,11 @@ func promotionHistoryEntry(p *pb.Promotion, origin *pb.PromotionEvent) Promotion
 		if origin.GetAntiRollbackAcknowledged() {
 			e.AntiRollbackAcknowledgedBy = origin.GetAntiRollbackAcknowledgedBy()
 		}
+	}
+	if retire := ev.retire; retire != nil {
+		e.Action = "retire"
+		e.Actor = retire.GetActor()
+		e.Time = time.Unix(retire.GetOccurredAt(), 0).UTC().Format(time.RFC3339)
 	}
 	return e
 }
