@@ -164,15 +164,20 @@ func RegisterCountEscalatedTasks(reg *server.Registry, tasks store.TaskStore) {
 func RegisterCountOpenNotes(reg *server.Registry, tasks store.TaskStore) {
 	server.RegisterOpsRead(reg, &mcp.Tool{
 		Name:        "count_open_notes",
-		Description: "Return how many notes are still open in a scope -- the full size of the open-notes queue, never a page's length. Takes the same scope_id, product_id and milestone_id as list_open_notes (FR c4ab6c68). Per-product figures do not sum to the scope-wide one.",
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in consoleCountInput) (*mcp.CallToolResult, handlers.ConsoleCountWire, error) {
-		scopeID, filter, err := parseConsoleCountScopeAndFilter(in)
+		Description: "Return how many notes are still open in a scope -- the full size of the open-notes queue, never a page's length. Takes the same scope_id, product_id, milestone_id and kind as list_open_notes (FR c4ab6c68). Per-product figures do not sum to the scope-wide one.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in countOpenNotesInput) (*mcp.CallToolResult, handlers.ConsoleCountWire, error) {
+		scopeID, filter, err := parseConsoleCountScopeAndFilter(consoleCountInput{
+			ScopeID:     in.ScopeID,
+			ProductID:   in.ProductID,
+			MilestoneID: in.MilestoneID,
+		})
 		if err != nil {
 			return nil, handlers.ConsoleCountWire{}, err
 		}
 		count, err := tasks.CountOpenNotes(ctx, store.ListOpenNotesParams{
 			ScopeID:       scopeID,
 			ConsoleFilter: filter,
+			Kind:          store.NoteKind(in.Kind),
 		})
 		if err != nil {
 			return nil, handlers.ConsoleCountWire{}, err

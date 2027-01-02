@@ -113,8 +113,12 @@ func (s taskStore) CountConsoleOverview(ctx context.Context, params ConsoleOverv
 	claimedSQL, claimedArgs := claimedTasksQuery(params.Claimed)
 	expiringSQL, expiringArgs := claimedTasksQueryExpiringBefore(params.Claimed, now.Add(OverviewLeaseExpiryWindow))
 	cancelledSQL, cancelledArgs := cancelledTasksQuery(params.Cancelled)
-	notesSQL, notesArgs := openNotesQuery(params.Notes)
-	scopeNotesSQL, scopeNotesArgs := openNotesQueryOfKind(params.Notes, NoteKindScopeNote)
+	// The Overview's figures are not narrowed by kind; only the scope-notes
+	// sub-line narrows, and it does so itself.
+	overviewNotes := params.Notes
+	overviewNotes.Kind = ""
+	notesSQL, notesArgs := openNotesQuery(overviewNotes)
+	scopeNotesSQL, scopeNotesArgs := openNotesQueryOfKind(overviewNotes, NoteKindScopeNote)
 
 	// Seven COUNT(*)s, each over the very clause the matching list pages
 	// -- or, for the three sub-lines, that clause with one conjunct added.

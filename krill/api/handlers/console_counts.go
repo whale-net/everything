@@ -162,6 +162,7 @@ func parseOpenNotesParams(r *http.Request) (store.ListOpenNotesParams, error) {
 	return store.ListOpenNotesParams{
 		ScopeID:       scopeID,
 		ConsoleFilter: filter,
+		Kind:          store.NoteKind(r.URL.Query().Get(kindQueryParam)),
 		Page: store.PageParams{
 			PageSize:          pageSize,
 			ContinuationToken: r.URL.Query().Get(pageTokenQueryParam),
@@ -303,6 +304,8 @@ func ConsoleOverviewHandler(tasks store.TaskStore) http.HandlerFunc {
 		claimed.Page = store.PageParams{}
 		cancelled.Page = store.PageParams{}
 		notes.Page = store.PageParams{}
+		// The Overview is not narrowed by kind; only its scope-notes sub-line is.
+		notes.Kind = ""
 
 		counts, err := tasks.CountConsoleOverview(r.Context(), store.ConsoleOverviewParams{
 			Escalated: escalated,

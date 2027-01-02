@@ -230,6 +230,7 @@ func RegisterListOpenNotes(reg *server.Registry, tasks store.TaskStore) {
 		page, err := tasks.ListOpenNotes(ctx, store.ListOpenNotesParams{
 			ScopeID:       scopeID,
 			ConsoleFilter: filter,
+			Kind:          store.NoteKind(in.Kind),
 			Page: store.PageParams{
 				PageSize:          in.PageSize,
 				ContinuationToken: in.PageToken,
