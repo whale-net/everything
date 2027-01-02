@@ -1,0 +1,228 @@
+package components
+
+import (
+	"bytes"
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/whale-net/everything/whagent_net/events"
+)
+
+func renderReplyPlayerTranscript(t *testing.T, evs []TranscriptEventView) string {
+	t.Helper()
+	var buf bytes.Buffer
+	if err := TranscriptList(evs).Render(context.Background(), &buf); err != nil {
+		t.Fatalf("TranscriptList render failed: %v", err)
+	}
+	return buf.String()
+}
+
+func renderReplyPlayerSessionDetail(t *testing.T, isOwner bool, state string, evs []TranscriptEventView) string {
+	t.Helper()
+	var buf bytes.Buffer
+	data := SessionDetailData{
+		Layout: LayoutData{Title: "session"},
+		Session: SessionView{
+			SessionID: "sess-1",
+			State:     state,
+			OnBehalfOf: SubjectView{
+				Iss:  "https://issuer.example",
+				Sub:  "alice",
+				Kind: "human",
+			},
+		},
+		Events:  evs,
+		IsOwner: isOwner,
+	}
+	if err := SessionDetail(data).Render(context.Background(), &buf); err != nil {
+		t.Fatalf("SessionDetail render failed: %v", err)
+	}
+	return buf.String()
+}
+
+func TestReplyPlayControlPresentOnSpeakableReplies(t *testing.T) {
+	cases := []struct {
+		name    string
+		eventID string
+		ev      TranscriptEventView
+	}{
+		{
+			name:    "text reply",
+			eventID: "e-text",
+			ev: TranscriptEventView{
+				EventID: "e-text",
+				Seq:     1,
+				Type:    events.EventTypeAssistantMessage,
+				Payload: []byte(`{"role":"assistant","content":"Hello there."}`),
+			},
+		},
+		{
+			name:    "tool-loop message with text",
+			eventID: "e-loop",
+			ev: TranscriptEventView{
+				EventID: "e-loop",
+				Seq:     2,
+				Type:    events.EventTypeAssistantMessage + ":1",
+				Payload: []byte(`{"role":"assistant","content":"Checking the files."}`),
+			},
+		},
+		{
+			name:    "accepted typed JSON result",
+			eventID: "e-json",
+			ev: TranscriptEventView{
+				EventID: "e-json",
+				Seq:     3,
+				Type:    events.EventTypeAssistantMessage,
+				Payload: []byte(`{"role":"assistant","content":"","response_outcome":{"accepted_json":"{\"ok\":true}"}}`),
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			body := renderReplyPlayerTranscript(t, []TranscriptEventView{tc.ev})
+			for _, want := range []string{
+				`data-reply-play`,
+				`data-reply-event-id="` + tc.eventID + `"`,
+				`type="button"`,
+				`aria-label="Read this reply aloud"`,
+				`title="Read this reply aloud"`,
+				`min-h-11`,
+				`data-reply-label`,
+				`Read aloud`,
+			} {
+				if !strings.Contains(body, want) {
+					t.Errorf("reply play control missing %q: %s", want, body)
+				}
+			}
+		})
+	}
+}
+
+func TestReplyPlayControlAbsentOnUnspeakableRows(t *testing.T) {
+	cases := []struct {
+		name string
+		ev   TranscriptEventView
+	}{
+		{
+			name: "tool-loop message with only tool calls",
+			ev: TranscriptEventView{
+				EventID: "e-loop-tools",
+				Seq:     1,
+				Type:    events.EventTypeAssistantMessage + ":0",
+				Payload: []byte(`{"role":"assistant","tool_calls":[{"name":"search","arguments":"{}"}]}`),
+			},
+		},
+		{
+			name: "bare assistant message with only tool calls",
+			ev: TranscriptEventView{
+				EventID: "e-assistant-tools",
+				Seq:     2,
+				Type:    events.EventTypeAssistantMessage,
+				Payload: []byte(`{"role":"assistant","tool_calls":[{"name":"search","arguments":"{}"}]}`),
+			},
+		},
+		{
+			name: "user message",
+			ev: TranscriptEventView{
+				EventID: "e-user",
+				Seq:     3,
+				Type:    events.EventTypeUserMessage,
+				Payload: []byte(`{"role":"user","content":"Please look this up."}`),
+			},
+		},
+		{
+			name: "tool result row",
+			ev: TranscriptEventView{
+				EventID: "e-tool-result",
+				Seq:     4,
+				Type:    "tool_result:0",
+				Payload: []byte(`{"name":"search","content":"found it"}`),
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			body := renderReplyPlayerTranscript(t, []TranscriptEventView{tc.ev})
+			if strings.Contains(body, `data-reply-play`) {
+				t.Errorf("unspeakable row must not render a play control: %s", body)
+			}
+		})
+	}
+}
+
+func replyPlayerDivBalanceBetween(t *testing.T, body, startMarker, endMarker string) int {
+	t.Helper()
+	start := strings.Index(body, startMarker)
+	if start < 0 {
+		t.Fatalf("start marker %q missing", startMarker)
+	}
+	end := strings.Index(body[start:], endMarker)
+	if end < 0 {
+		t.Fatalf("end marker %q missing after %q", endMarker, startMarker)
+	}
+	segment := body[start : start+end]
+	return strings.Count(segment, "<div") - strings.Count(segment, "</div>")
+}
+
+func TestReplyPlayerMountedOutsideTranscriptForEveryViewerAndEndedSession(t *testing.T) {
+	evs := []TranscriptEventView{{
+		EventID: "e-text",
+		Seq:     1,
+		Type:    events.EventTypeAssistantMessage,
+		Payload: []byte(`{"role":"assistant","content":"Hello there."}`),
+	}}
+
+	cases := []struct {
+		name    string
+		isOwner bool
+		state   string
+	}{
+		{name: "non-owner reader", isOwner: false, state: "running"},
+		{name: "owner on ended session", isOwner: true, state: "done"},
+		{name: "non-owner on ended session", isOwner: false, state: "stopped"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			body := renderReplyPlayerSessionDetail(t, tc.isOwner, tc.state, evs)
+			for _, want := range []string{
+				`id="reply-player"`,
+				`data-reply-player`,
+				`data-voice-session="sess-1"`,
+				`id="reply-audio"`,
+				`data-reply-audio`,
+				`role="status"`,
+				`aria-live="polite"`,
+				`data-reply-player-message`,
+				`/static/voice/player.js`,
+				`createPlayer`,
+				`data-reply-play`,
+				`data-reply-event-id="e-text"`,
+			} {
+				if !strings.Contains(body, want) {
+					t.Errorf("SessionDetail missing %q: %s", want, body)
+				}
+			}
+
+			hasComposerSlot := strings.Contains(body, `id="composer-slot"`)
+			if tc.isOwner && !hasComposerSlot {
+				t.Errorf("owner session expected composer-slot")
+			}
+			if !tc.isOwner && hasComposerSlot {
+				t.Errorf("expected no composer-slot for %s", tc.name)
+			}
+
+			if balance := replyPlayerDivBalanceBetween(t, body, `id="transcript"`, `id="reply-player"`); balance != 0 {
+				t.Errorf("reply-player must render outside #transcript, div balance = %d", balance)
+			}
+			if strings.Contains(body, `id="composer-slot"`) {
+				if balance := replyPlayerDivBalanceBetween(t, body, `id="reply-player"`, `id="composer-slot"`); balance != 0 {
+					t.Errorf("reply-player must render outside #composer-slot, div balance = %d", balance)
+				}
+			}
+		})
+	}
+}

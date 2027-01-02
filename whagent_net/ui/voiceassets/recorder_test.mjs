@@ -1245,6 +1245,40 @@ test("when the audio store is unavailable, retry still works until the page is l
   assert.equal(reloaded.recorder.getState().canRetry, false);
 });
 
+test("recording start and end events fire on stopped, cancelled, limit and error", async () => {
+  function countEvents(h, type) {
+    return h.domEvents.filter((event) => event.type === type).length;
+  }
+
+  const stopped = buildHarness();
+  await startRecording(stopped);
+  assert.equal(countEvents(stopped, RECORDING_START_EVENT), 1);
+  const stopping = stopped.recorder.stop();
+  assert.equal(countEvents(stopped, RECORDING_END_EVENT), 1, "stop fires recording-end");
+  await resolvePending(stopped, jsonResponse({ text: "stopped" }));
+  await stopping;
+  assert.equal(countEvents(stopped, RECORDING_END_EVENT), 1);
+
+  const cancelled = buildHarness();
+  await startRecording(cancelled);
+  assert.equal(countEvents(cancelled, RECORDING_START_EVENT), 1);
+  await cancelled.recorder.cancel();
+  assert.equal(countEvents(cancelled, RECORDING_END_EVENT), 1, "cancel fires recording-end");
+
+  const limited = buildHarness();
+  await startRecording(limited);
+  assert.equal(countEvents(limited, RECORDING_START_EVENT), 1);
+  limited.scheduler.advance(RECORDING_MAX_MS);
+  assert.equal(limited.recorder.getState().status, RECORDER_STATES.TRANSCRIBING);
+  assert.equal(countEvents(limited, RECORDING_END_EVENT), 1, "5-minute limit fires recording-end");
+
+  const errored = buildHarness();
+  const erroredRec = await startRecording(errored);
+  assert.equal(countEvents(errored, RECORDING_START_EVENT), 1);
+  erroredRec.emitError();
+  assert.equal(countEvents(errored, RECORDING_END_EVENT), 1, "error fires recording-end");
+});
+
 function makeFakeComposerForm(onSubmit) {
   return {
     submitCalls: 0,
