@@ -189,6 +189,37 @@ a 5xx, timeout or dropped caller keeps one NULL-cost row. Provider failures
 map to FAILED_PRECONDITION (no qualifying provider), DEADLINE_EXCEEDED or
 UNAVAILABLE, and logs carry no audio or reply text.
 
+### Web UI route
+
+The standalone `ui` serves `POST /sessions/{id}/replies/{event_id}/speech`.
+It is wrapped in `RequireAuthFunc` + `WithAccessToken` like `POST
+/sessions/{id}/turns`, so the signed-in reader's own access token is
+forwarded to `api`; `ui` never holds the OpenRouter key. It runs no owner
+check of its own: anyone who can read the session may listen, and `api`
+decides.
+
+The request must be `Content-Type: application/json` with a body of at most
+1 KiB containing only `{"offset": <code-point offset>}`. Any other content
+type is rejected with 415 — requiring JSON forces a CORS preflight that a
+cross-site form cannot pass. Unknown fields such as `text` are rejected
+with 400, so a caller can never submit its own text to be spoken.
+
+A successful response is 200 with the raw audio bytes, its audio
+`Content-Type`, `X-Speech-Next-Offset`, `X-Speech-Done` and
+`Cache-Control: no-store` (otherwise the browser's own HTTP cache could
+keep audio past sign-out and the 24-hour limit). Failures return JSON
+`{"error": "<plain sentence>"}` with a status that separates bad input
+(400), not found (404), no qualifying provider (409), provider unavailable
+(503) and timeout (504). Only unexpected failures are logged at ERROR,
+never with reply text or audio.
+
+This route accepts a 16 MiB gRPC response and extends its own connection's
+read and write deadlines to 75 seconds to cover the api's 60-second
+synthesis limit; every other route keeps the server's 15 seconds.
+Production ingress must allow a 75-second response for this route;
+production is not changed by this route, and the release-check task has a
+person verify it.
+
 ## Recording
 
 On the session page the session's owner can record a spoken prompt from
