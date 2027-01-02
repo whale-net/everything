@@ -25,6 +25,7 @@ is not in this repo: ArgoCD reads values files maintained elsewhere.
 ├── manman/                      # ManMan V1 (Python, maintenance only)
 ├── whagent_net/                 # AI agent framework on Temporal (Go)
 ├── krill/                       # Spec-of-record and work tracking for agent swarms (Go)
+├── calling/                     # Phone calls for whagent-net agents via Twilio (Go)
 ├── audience_score_system/       # YouTube research/schedule/outcome tracking (Go)
 ├── friendly_computing_machine/  # Slack bot on Temporal (Python)
 ├── leaflab/                     # Plant monitoring firmware + data pipeline

@@ -1,0 +1,25 @@
+"""calling domain root."""
+
+load("//tools/bazel:release.bzl", "release_helm_chart")
+
+filegroup(
+    name = "docs",
+    srcs = glob(["*.md"]),
+    visibility = ["//visibility:public"],
+)
+
+# One chart for calling's migration job and HTTP server, mirroring
+# krill/BUILD.bazel. domain "calling" + chart_name "calling" produces the
+# "helm-calling-calling" chart identity.
+release_helm_chart(
+    name = "calling_chart",
+    apps = [
+        "//calling/migrate:migrate_metadata",
+        "//calling/server:server_metadata",
+    ],
+    chart_name = "calling",
+    domain = "calling",
+    environment = "dev",
+    namespace = "calling",
+    visibility = ["//visibility:public"],
+)
