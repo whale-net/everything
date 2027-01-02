@@ -6,6 +6,7 @@ go_library(
         "auth.go",
         "config.go",
         "queue.go",
+        "queue_answer_tools.go",
         "queue_tools.go",
         "tools.go",
     ],
@@ -27,6 +28,7 @@ go_test(
     srcs = [
         "auth_gate_test.go",
         "config_test.go",
+        "queue_answer_tools_test.go",
         "queue_client_test.go",
         "queue_tools_test.go",
         "tool_registry_test.go",

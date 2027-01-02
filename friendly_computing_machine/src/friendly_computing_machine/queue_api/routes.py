@@ -15,8 +15,15 @@ from opentelemetry import trace
 from opentelemetry.propagate import extract
 from starlette.concurrency import run_in_threadpool
 
+from friendly_computing_machine.src.friendly_computing_machine.queue_api.answer_queue import (
+    decline_queue,
+    join_queue,
+    parse_decline_body,
+    parse_join_body,
+)
 from friendly_computing_machine.src.friendly_computing_machine.queue_api.auth import (
     ActingPerson,
+    INVALID_INPUT,
     QueueApiRefused,
     UNAUTHENTICATED,
     require_tool_server,
@@ -24,12 +31,22 @@ from friendly_computing_machine.src.friendly_computing_machine.queue_api.auth im
 from friendly_computing_machine.src.friendly_computing_machine.queue_api.config import (
     QueueApiConfig,
 )
+from friendly_computing_machine.src.friendly_computing_machine.ping.queue_reference import (
+    parse_queue_reference,
+)
 from friendly_computing_machine.src.friendly_computing_machine.queue_api.list_queues import (
     list_queues,
 )
 
 logger = logging.getLogger(__name__)
 tracer = trace.get_tracer(__name__)
+
+
+def _set_queue_id(span: trace.Span, reference: str) -> None:
+    ref = parse_queue_reference(reference)
+    if ref is not None:
+        span.set_attribute("queue.id", ref.queue_id)
+
 
 QUEUE_API_PREFIX = "/internal/queue/v1"
 
@@ -61,6 +78,61 @@ async def list_queues_route(
         )
     )
     span = trace.get_current_span()
+    span.set_attribute("fcm.outcome", str(body.get("code", "ok")))
+    return JSONResponse(body)
+
+
+async def _json_body(request: Request) -> object:
+    try:
+        return await request.json()
+    except Exception:
+        raise QueueApiRefused(400, INVALID_INPUT)
+
+
+@router.post("/queues/join")
+async def join_queue_route(
+    request: Request,
+    person: ActingPerson = Depends(acting_person),
+) -> JSONResponse:
+    """Record a join for the verified person, optionally with arrival and note."""
+    config: QueueApiConfig = request.app.state.queue_api_config
+    provider = request.app.state.queue_api_client_for_team
+    payload = parse_join_body(await _json_body(request))
+    body = await run_in_threadpool(
+        functools.partial(
+            join_queue,
+            person,
+            config,
+            payload,
+            client_for_team=provider,
+        )
+    )
+    span = trace.get_current_span()
+    _set_queue_id(span, payload.queue)
+    span.set_attribute("fcm.outcome", str(body.get("code", "ok")))
+    return JSONResponse(body)
+
+
+@router.post("/queues/decline")
+async def decline_queue_route(
+    request: Request,
+    person: ActingPerson = Depends(acting_person),
+) -> JSONResponse:
+    """Record 'Can't make it' for the verified person, giving up any held place."""
+    config: QueueApiConfig = request.app.state.queue_api_config
+    provider = request.app.state.queue_api_client_for_team
+    payload = parse_decline_body(await _json_body(request))
+    body = await run_in_threadpool(
+        functools.partial(
+            decline_queue,
+            person,
+            config,
+            payload,
+            client_for_team=provider,
+        )
+    )
+    span = trace.get_current_span()
+    _set_queue_id(span, payload.queue)
     span.set_attribute("fcm.outcome", str(body.get("code", "ok")))
     return JSONResponse(body)
 

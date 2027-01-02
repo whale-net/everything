@@ -40,6 +40,8 @@ type ToolSpec struct {
 	Handler       ToolHandler
 	TimeoutResult string
 	Writes        bool
+	// OutcomeCode reads a refusal code from the handler's text when it is not "ok".
+	OutcomeCode func(text string) string
 }
 
 // ToolDeadline bounds one handler call. A handler that misses it gets
@@ -206,7 +208,13 @@ func (r *Registry) run(ctx context.Context, t registeredTool, person Person, arg
 			span.SetAttributes(attribute.String("fcm.outcome", outcomeError))
 			return textResult(t.spec.TimeoutResult, true)
 		}
-		span.SetAttributes(attribute.String("fcm.outcome", outcomeOK))
+		code := outcomeOK
+		if t.spec.OutcomeCode != nil {
+			if c := t.spec.OutcomeCode(o.text); c != "" {
+				code = c
+			}
+		}
+		span.SetAttributes(attribute.String("fcm.outcome", code))
 		return textResult(o.text, false)
 	case <-runCtx.Done():
 		cancel()

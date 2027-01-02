@@ -98,5 +98,7 @@ func run(logger *slog.Logger) error {
 func toolSpecs(queue *server.QueueClient) []server.ToolSpec {
 	return []server.ToolSpec{
 		server.ListQueuesTool(queue),
+		server.JoinQueueTool(queue),
+		server.DeclineQueueTool(queue),
 	}
 }
