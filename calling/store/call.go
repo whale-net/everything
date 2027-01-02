@@ -156,6 +156,12 @@ func (s *Store) GetTestCall(ctx context.Context, id uuid.UUID) (TestCall, error)
 	return c, nil
 }
 
+// SetSessionID sets the call's whagent-net session id while it is empty and
+// the call has not been dialled. The same id again is a no-op.
+func (s *Store) SetSessionID(ctx context.Context, callID uuid.UUID, sessionID string) error {
+	return ErrNotImplemented
+}
+
 // ClaimTestCallDial marks the dial as claimed. It returns false if a dial
 // was already claimed for the call.
 func (s *Store) ClaimTestCallDial(ctx context.Context, id uuid.UUID, at time.Time) (bool, error) {

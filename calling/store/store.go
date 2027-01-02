@@ -22,6 +22,10 @@ func New(pool *pgxpool.Pool) *Store {
 	return &Store{pool: pool}
 }
 
+// ErrNotImplemented marks a method whose query lands in the Implementation
+// phase.
+var ErrNotImplemented = errors.New("calling/store: not implemented")
+
 // ErrNotFound is returned when no row matches.
 var ErrNotFound = errors.New("calling/store: not found")
 
@@ -42,6 +46,13 @@ var (
 	ErrIncompleteRecord = errors.New("calling/store: record is incomplete")
 	ErrInvalidTiming    = errors.New("calling/store: ring time or maximum length out of range")
 	ErrCallEnded        = errors.New("calling/store: call has already ended")
+)
+
+// Refusals and input errors from setting the whagent-net session id.
+var (
+	ErrSessionIDEmpty      = errors.New("calling/store: session id is empty")
+	ErrSessionIDAlreadySet = errors.New("calling/store: session id already set")
+	ErrSessionIDAfterDial  = errors.New("calling/store: session id set after dial claim")
 )
 
 // admissionLockKey serialises admission and the stop switch, so starts made
