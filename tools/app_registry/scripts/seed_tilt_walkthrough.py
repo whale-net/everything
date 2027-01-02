@@ -2,8 +2,8 @@
 """
 Seed a local Tilt App Registry (tools/app_registry/Tiltfile) with a
 realistic, browsable dataset: multiple real domains, multi-version release
-history, an environment that's behind, one deliberate drift entry, one
-rollback, and a mix of ADOPTED vs. OBSERVED artifact provenance.
+history, an environment that's behind, one rollback, and a mix of
+ADOPTED vs. OBSERVED artifact provenance.
 
 Unlike scripts/seed_prod_artifacts.py (production disaster-recovery
 adoption of a fixed point-in-time snapshot), this script is meant to be run
@@ -101,7 +101,6 @@ PRODUCTS = [
             },
         ],
         "standalone": [],
-        "drift": None,
         "rollback": None,
     },
     {
@@ -164,14 +163,6 @@ PRODUCTS = [
                 "next_version": "v1.1.0",
             },
         ],
-        # Promote the OLD control-api image directly into stage, bypassing
-        # its chart -- stage's chart pins v0.2.20, so this creates a real
-        # drift entry for the Drift Audit screen.
-        "drift": {
-            "owner": "manmanv2-control-api",
-            "env": "stage",
-            "version": "v0.2.19",
-        },
         # Roll dev's host-manager back from v1.1.0 to v1.0.0 after
         # promoting both, for the Rollback screen + a rollback event in
         # History.
@@ -203,7 +194,6 @@ PRODUCTS = [
             },
         ],
         "standalone": [],
-        "drift": None,
         "rollback": None,
     },
     {
@@ -261,7 +251,6 @@ PRODUCTS = [
             },
         ],
         "standalone": [],
-        "drift": None,
         "rollback": None,
     },
 ]
@@ -313,7 +302,7 @@ def adopt(cli, kind, owner, repository, version, digest, contains=None, dry_run=
     return run(cli, cmd, dry_run=dry_run)
 
 
-def promote(cli, owner, version, env, kind="image", allow_override=False, dry_run=False):
+def promote(cli, owner, version, env, kind="image", dry_run=False):
     cmd = [
         "promote", owner, version,
         "--env", env,
@@ -321,8 +310,6 @@ def promote(cli, owner, version, env, kind="image", allow_override=False, dry_ru
         "--reason", REASON,
         "--idempotency-key", f"seed-promote-{owner}-{kind}-{version}-{env}",
     ]
-    if allow_override:
-        cmd.append("--allow-override")
     return run(cli, cmd, dry_run=dry_run)
 
 
@@ -438,11 +425,6 @@ def seed_product(cli, product, dry_run):
         # has a prior promotion to roll back to.
         promote(cli, s["owner"], s["baseline_version"], "dev", kind="image", dry_run=dry_run)
         promote(cli, s["owner"], s["next_version"], "dev", kind="image", dry_run=dry_run)
-
-    if product["drift"]:
-        d = product["drift"]
-        print(f"  ~  deliberate drift: {d['owner']} {d['version']} direct into {d['env']}")
-        promote(cli, d["owner"], d["version"], d["env"], kind="image", allow_override=True, dry_run=dry_run)
 
     if product["rollback"]:
         r = product["rollback"]
