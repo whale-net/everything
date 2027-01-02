@@ -18,8 +18,8 @@ func validateTurnResponseOverride(pinned *pb.ResponseSettings, override *pb.Turn
 }
 
 // sendTurnCorrelation returns the turn ordinal the accepted request will run
-// under, derived from committed turn_usage rows (the same NFR5 source of truth
-// usage and caps use).
+// under using the session's usage rows. A running turn has a row as soon as
+// its first response is recorded.
 func (s *SessionServer) sendTurnCorrelation(ctx context.Context, sessionID uuid.UUID) (int32, error) {
 	summary, err := s.store.Usage().Summary(ctx, sessionID)
 	if err != nil {

@@ -131,6 +131,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -232,6 +233,9 @@ var callModelActivityOptions = workflow.ActivityOptions{
 		MaximumAttempts: 3,
 	},
 }
+
+// modelFailureUsageChangeID gates terminal commits for unusable responses with unrecorded usage.
+const modelFailureUsageChangeID = "session-workflow-model-failure-usage"
 
 // codeExecutionChangeID gates exposing/dispatching run_python and passing
 // artifact-guidance flags to CallModel (NFR1).
@@ -729,13 +733,13 @@ func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTur
 		}
 		return failTurn(ctx, sessionID, turn, err)
 	}
+	if modelResult.Failure != "" && workflow.GetVersion(ctx, modelFailureUsageChangeID, workflow.DefaultVersion, 1) >= 1 {
+		return failTurnWithUsage(ctx, sessionID, turn, errors.New(modelResult.Failure),
+			terminalModelUsage(resolved, modelResult, CommitToolLoopIterationResult{}))
+	}
 	if responseContractVersion >= 1 && modelResult.Capped {
-		return cappedTurnWithUsage(ctx, sessionID, turn, modelResult.CapKind, &TerminalTurnUsage{
-			Model:                resolved.Model,
-			Usage:                modelResult.Response.Usage,
-			UsageRecorded:        modelResult.UsageRecorded,
-			WebSearchMaxSearches: webSearchLimit(resolved),
-		})
+		return cappedTurnWithUsage(ctx, sessionID, turn, modelResult.CapKind,
+			terminalModelUsage(resolved, modelResult, CommitToolLoopIterationResult{}))
 	}
 
 	// loopVersion gates "add the inner tool loop" (this file's package doc
@@ -929,19 +933,11 @@ func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTur
 			if err := workflow.ExecuteActivity(workflow.WithActivityOptions(ctx, callModelActivityOptions), ActivityCallModel, loopCallIn).Get(ctx, &modelResult); err != nil {
 				return failTurn(ctx, sessionID, turn, err)
 			}
+			if modelResult.Failure != "" && workflow.GetVersion(ctx, modelFailureUsageChangeID, workflow.DefaultVersion, 1) >= 1 {
+				return failTurnWithUsage(ctx, sessionID, turn, errors.New(modelResult.Failure), terminalModelUsage(resolved, modelResult, priorUnrecorded))
+			}
 			if responseContractVersion >= 1 && modelResult.Capped {
-				return cappedTurnWithUsage(ctx, sessionID, turn, modelResult.CapKind, &TerminalTurnUsage{
-					Model:                         resolved.Model,
-					Usage:                         modelResult.Response.Usage,
-					UsageRecorded:                 modelResult.UsageRecorded,
-					WebSearchMaxSearches:          webSearchLimit(resolved),
-					PriorPromptTokens:             priorUnrecorded.PromptTokens,
-					PriorCompletionTokens:         priorUnrecorded.CompletionTokens,
-					PriorCostUSD:                  priorUnrecorded.CostUSD,
-					PriorCostEstimated:            priorUnrecorded.CostEstimated,
-					PriorWebSearchRequests:        priorUnrecorded.WebSearchRequests,
-					PriorWebSearchCountIncomplete: priorUnrecorded.WebSearchCountIncomplete,
-				})
+				return cappedTurnWithUsage(ctx, sessionID, turn, modelResult.CapKind, terminalModelUsage(resolved, modelResult, priorUnrecorded))
 			}
 		}
 	} else if toolVersion >= 1 {
@@ -968,6 +964,7 @@ func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTur
 		WebSearchMaxSearches:  webSearchLimit(resolved),
 		ContextChainVersion:   int(contextChainVersion),
 		UsageRecorded:         modelResult.UsageRecorded,
+		UnrecordedUsage:       modelResult.UnrecordedUsage,
 
 		PriorWebSearchRequests:        priorUnrecorded.WebSearchRequests,
 		PriorWebSearchCountIncomplete: priorUnrecorded.WebSearchCountIncomplete,
@@ -1133,6 +1130,22 @@ type failureEventPayload struct {
 	ErrorDetail   string                `json:"error_detail"`
 }
 
+func terminalModelUsage(res ResolveAgentDefinitionResult, result CallModelResult, prior CommitToolLoopIterationResult) *TerminalTurnUsage {
+	return &TerminalTurnUsage{
+		Model:                         res.Model,
+		Usage:                         result.Response.Usage,
+		UsageRecorded:                 result.UsageRecorded,
+		UnrecordedUsage:               result.UnrecordedUsage,
+		WebSearchMaxSearches:          webSearchLimit(res),
+		PriorPromptTokens:             prior.PromptTokens,
+		PriorCompletionTokens:         prior.CompletionTokens,
+		PriorCostUSD:                  prior.CostUSD,
+		PriorCostEstimated:            prior.CostEstimated,
+		PriorWebSearchRequests:        prior.WebSearchRequests,
+		PriorWebSearchCountIncomplete: prior.WebSearchCountIncomplete,
+	}
+}
+
 // failTurn is processTurn's shared terminal-failure path (FR2/FR3):
 // classifies cause exactly once via classifyError, commits the failure
 // transcript event carrying that classification (CommitTerminalEvent,
@@ -1151,6 +1164,10 @@ type failureEventPayload struct {
 // whagent-net cannot even record why the session failed) propagates a
 // real error here, since there is nothing safe to report in that case.
 func failTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, cause error) (CommitTurnResult, error) {
+	return failTurnWithUsage(ctx, sessionID, turn, cause, nil)
+}
+
+func failTurnWithUsage(ctx workflow.Context, sessionID uuid.UUID, turn int, cause error, usage *TerminalTurnUsage) (CommitTurnResult, error) {
 	category, detail := classifyError(cause)
 
 	payload, err := json.Marshal(failureEventPayload{ErrorCategory: category, ErrorDetail: detail})
@@ -1162,6 +1179,7 @@ func failTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, cause error) 
 		Turn:      turn,
 		EventType: events.EventTypeFailure,
 		Payload:   payload,
+		Usage:     usage,
 	}).Get(ctx, nil); err != nil {
 		return CommitTurnResult{}, err
 	}

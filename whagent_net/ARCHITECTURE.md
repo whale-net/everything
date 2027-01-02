@@ -736,7 +736,7 @@ Tripping any cap ends the session in `capped`, a terminal status distinct
 from `done` with its own transcript event, so consumers can react to "ran
 out" differently from "finished"; `GetSession`'s `cap_kind` names which one
 (`turns` / `cost` / `tool_iterations`). Cap evaluation always reads
-`UsageStore.SumCost`'s committed running total, never a separately-mutated
+`UsageStore.SumCost`'s running total, never a separately-mutated
 counter, and the turn/cost cap check itself (`whagent_net/worker/caps.go`'s
 `checkCaps`) reads the effective (pinned override or definition) values. Every
 effective cost cap is at most $10 (`session.MaxCostUSDCeiling`), enforced by
@@ -745,9 +745,23 @@ the value changes) and `config.Validate`. The
 `GetSessionUsage` read path
 (`whagent_net/api/handlers/usage.go`, backed by `UsageStore.Summary`) sums
 the same `turn_usage` rows `SumCost` does — one COUNT/COALESCE(SUM)/bool_or
-query, not a separately-mutated counter — so a client reading usage never
-sees a figure that could diverge from what cap evaluation itself used to
-decide `capped`.
+query, not a separately-mutated counter. Mid-turn checks exclude the current
+turn from that sum before adding its running tally.
+
+Each model response's cost is written to `model_call_usage` when the response
+arrives (`UsageStore.RecordModelCall`, keyed by a `call_id` minted before the
+write) and folded into its turn's `turn_usage` row in the same transaction. A
+turn that fails, is stopped, or trips a cap keeps the cost of every response it
+received, and a response that arrives after Stop is still recorded; a model call
+that never returns leaves no record. A write that still fails after retries is
+logged at ERROR. The turn commit adds the unrecorded charge; an unusable
+response carries it to the failure-event commit without retrying the model.
+
+Turn counts: `turns_used` (`UsageStore.Summary`) counts `turn_usage` rows, so a
+turn counts from its first recorded response, including one that then fails,
+is stopped, or caps. The turn cap reads the workflow's turn ordinal, not this
+count, so it is unchanged. `SendTurn` returns `turns_used` + 1, including when the
+previous turn is still running but has a recorded response.
 
 Speech costs live in their own append-only `speech_usage` table, outside
 `turn_usage` and turns; see [docs/VOICE.md](docs/VOICE.md) "Cost records".
@@ -755,11 +769,7 @@ Speech costs live in their own append-only `speech_usage` table, outside
 Each `turn_usage` row also records `web_search_requests`, summed over the
 turn's model calls, and `web_search_count_incomplete`, set when a call made
 with search on reported no count; `GetSessionUsage` returns the sum and the
-OR. Each model response's cost and searches are recorded the moment the
-response arrives (`model_call_usage`, folded into the turn's `turn_usage` row
-in the same transaction), so a turn that ends capped, failed or stopped still
-counts every response it received. Only a model call that never returned is
-left out.
+OR.
 
 `GetUsageReport` (`UsageStore.UsageReport`, `session/usage_report.go`) is the
 cross-session cost read: one SQL statement aggregating `turn_usage` by UTC

@@ -31,11 +31,11 @@ type TurnUsage struct {
 	CreatedAt                time.Time
 }
 
-// UsageSummary is FR4's read-path aggregate over a session's committed
-// `turn_usage` rows (NFR5: summed fresh from the rows every call, never a
-// separately-mutated counter -- the same rule SumCost already follows).
+// UsageSummary aggregates the session's turn_usage rows at read time.
 type UsageSummary struct {
-	// TurnsUsed is COUNT(*) of turn_usage rows for the session.
+	// TurnsUsed is COUNT(*) of turn_usage rows for the session. A turn counts from
+	// its first recorded response even if it never commits. The turn cap uses
+	// the workflow's ordinal instead.
 	TurnsUsed int
 	// CostUSD is COALESCE(SUM(cost_usd), 0) across those rows, to full
 	// NUMERIC(12,6) precision.

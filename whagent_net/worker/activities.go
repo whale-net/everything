@@ -419,6 +419,10 @@ type CallModelResult struct {
 	// UsageRecorded reports that this response's cost was already written to
 	// model_call_usage on arrival, so the turn commits must not add it again.
 	UsageRecorded bool
+	// UnrecordedUsage is the priced remainder of a correction loop.
+	UnrecordedUsage *session.TurnUsage
+	// Failure carries an unusable response to the terminal commit without retrying the model call.
+	Failure string
 }
 
 // CallModel is per-turn activity #3 (ARCHITECTURE.md "Session workflow"):
@@ -527,10 +531,12 @@ func (a *Activities) CallModel(ctx context.Context, in CallModelInput) (CallMode
 
 	resp, err := a.LLM.Complete(ctx, llm.Request{SessionID: in.SessionID.String(), Model: in.Model, Messages: messages, Tools: toolDefs, Provider: in.Provider, WebSearch: in.WebSearch, ResponseMode: responseMode})
 	if err != nil {
-		// A response the provider charged for but the client could not use
-		// still reports its usage; record it before failing the activity.
-		if hasReportedUsage(resp.Usage) {
-			a.recordArrivedUsage(ctx, in, resp.Usage)
+		// A charged but unusable response still needs a terminal usage commit if recording failed.
+		if hasReportedUsage(resp.Usage) && !a.recordArrivedUsage(ctx, in, resp.Usage) {
+			return CallModelResult{
+				Response: llm.Response{Usage: resp.Usage},
+				Failure:  "call model: unusable provider response",
+			}, nil
 		}
 		return CallModelResult{}, fmt.Errorf("call model: %w", err)
 	}
@@ -572,7 +578,8 @@ type CommitTurnInput struct {
 	WebSearchMaxSearches int
 	// UsageRecorded reports that Response's cost is already in turn_usage
 	// (recorded on arrival by CallModel), so this commit adds none of it.
-	UsageRecorded bool
+	UsageRecorded   bool
+	UnrecordedUsage *session.TurnUsage
 
 	// PriorPromptTokens/PriorCompletionTokens/PriorCostUSD/
 	// PriorCostEstimated aggregate every earlier loop iteration's usage
@@ -654,7 +661,7 @@ func (a *Activities) CommitTurn(ctx context.Context, in CommitTurnInput) (Commit
 		return CommitTurnResult{}, fmt.Errorf("worker: Activities.Store is nil")
 	}
 
-	own, err := responseTurnUsage(a.Prices, in.Response.Usage, in.Model, in.WebSearchMaxSearches, in.UsageRecorded)
+	own, err := responseTurnUsage(a.Prices, in.Response.Usage, in.Model, in.WebSearchMaxSearches, in.UsageRecorded, in.UnrecordedUsage)
 	if err != nil {
 		return CommitTurnResult{}, fmt.Errorf("commit turn: resolve cost: %w", err)
 	}
@@ -802,7 +809,10 @@ func resolveCost(prices *llm.PriceTable, usage llm.UsageReport, model string, se
 
 // modelCallUsageWriteAttempts bounds recordArrivedUsage's retries; each retry
 // waits one step longer than the last.
-const modelCallUsageWriteAttempts = 3
+const (
+	modelCallUsageWriteAttempts = 3
+	modelCallUsageWriteTimeout  = 2 * time.Second
+)
 
 // recordArrivedUsage writes one model response's cost to model_call_usage as
 // soon as the response arrives, so a turn that later fails, is stopped or
@@ -854,7 +864,9 @@ func (a *Activities) recordArrivedUsage(ctx context.Context, in CallModelInput, 
 	writeCtx := context.WithoutCancel(ctx)
 	var attempt int
 	for attempt = 1; ; attempt++ {
-		err = a.Store.Usage().RecordModelCall(writeCtx, call)
+		attemptCtx, cancel := context.WithTimeout(writeCtx, modelCallUsageWriteTimeout)
+		err = a.Store.Usage().RecordModelCall(attemptCtx, call)
+		cancel()
 		if err == nil {
 			return true
 		}
@@ -870,15 +882,15 @@ func (a *Activities) recordArrivedUsage(ctx context.Context, in CallModelInput, 
 // hasReportedUsage reports whether a response carries any usage the provider
 // reported, so a failed call that still charged is recorded.
 func hasReportedUsage(usage llm.UsageReport) bool {
-	return usage.PromptTokens > 0 || usage.CompletionTokens > 0 || usage.ProviderCostUSD != nil || usage.GenerationID != ""
+	return usage.PromptTokens > 0 || usage.CompletionTokens > 0 || usage.ProviderCostUSD != nil || usage.WebSearchRequests != nil || usage.GenerationID != ""
 }
 
-// responseTurnUsage is one model response's share of its turn_usage row: the
-// cost, tokens and search counts CommitTurn and CommitTerminalEvent add for
-// it. A response recorded on arrival is already in that row, so it adds
-// nothing here and its cost is not re-resolved. Model and GenerationID are
-// always set.
-func responseTurnUsage(prices *llm.PriceTable, usage llm.UsageReport, model string, searchLimit int, recorded bool) (session.TurnUsage, error) {
+// responseTurnUsage returns only usage not already recorded on arrival.
+// Correction loops can supply their pre-priced unrecorded remainder.
+func responseTurnUsage(prices *llm.PriceTable, usage llm.UsageReport, model string, searchLimit int, recorded bool, remainder *session.TurnUsage) (session.TurnUsage, error) {
+	if remainder != nil {
+		return *remainder, nil
+	}
 	out := session.TurnUsage{Model: model}
 	if usage.GenerationID != "" {
 		genID := usage.GenerationID
@@ -996,20 +1008,20 @@ type CommitTerminalEventInput struct {
 	EventType string
 	Payload   json.RawMessage
 	// Usage, when non-nil, records the turn's usage atomically with this
-	// terminal event (used when a response-contract correction loop trips
-	// the cost cap after accumulating attempts).
+	// terminal event when a charged response could not be recorded on arrival.
 	Usage *TerminalTurnUsage
 }
 
 // TerminalTurnUsage is the usage metadata CommitTerminalEvent folds into a
-// turn_usage row alongside a capped terminal event.
+// turn_usage row alongside a terminal event.
 type TerminalTurnUsage struct {
 	Model                string
 	Usage                llm.UsageReport
 	WebSearchMaxSearches int
 	// UsageRecorded reports that Usage's cost is already in turn_usage
 	// (recorded on arrival), so only the Prior* amounts are added here.
-	UsageRecorded bool
+	UsageRecorded   bool
+	UnrecordedUsage *session.TurnUsage
 
 	PriorPromptTokens             int64
 	PriorCompletionTokens         int64
@@ -1046,7 +1058,7 @@ func (a *Activities) CommitTerminalEvent(ctx context.Context, in CommitTerminalE
 		return CommitTerminalEventResult{}, fmt.Errorf("worker: Activities.Store is nil")
 	}
 	if in.Usage != nil {
-		own, err := responseTurnUsage(a.Prices, in.Usage.Usage, in.Usage.Model, in.Usage.WebSearchMaxSearches, in.Usage.UsageRecorded)
+		own, err := responseTurnUsage(a.Prices, in.Usage.Usage, in.Usage.Model, in.Usage.WebSearchMaxSearches, in.Usage.UsageRecorded, in.Usage.UnrecordedUsage)
 		if err != nil {
 			return CommitTerminalEventResult{}, fmt.Errorf("commit terminal event: resolve turn cost: %w", err)
 		}

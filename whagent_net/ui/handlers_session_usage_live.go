@@ -16,24 +16,8 @@ import (
 	"github.com/whale-net/everything/whagent_net/ui/components"
 )
 
-// sessionUsageTopics computes the htmxsse topic set for sessionID's usage
-// panel SSE stream (FR4, issue #2248): assistant_message, capped, failure and
-// the stopped status change only -- deliberately narrower than
-// sessionEventTopics' (handlers_session_live.go) full session-lifecycle-plus-
-// tool-call set. A turn_usage row changes on every recorded model response
-// (RecordModelCall, model_call_usage.go) and on a turn's final commit
-// (turn_commit.go's CommitTurn, exactly once per assistant_message event), so
-// assistant_message and the terminal or stop events are the ones a fresh
-// GetSessionUsage read can reflect something new for. capped is included too even though it adds no
-// turn_usage row of its own, so the "which cap tripped" label
-// (components.SessionUsage's usageCapLabel, sourced from GetSession's
-// cap_kind) swaps into the panel the same moment the state badge and
-// terminal banner do, rather than lagging until the next heartbeat.
-// Subscribing to the remaining topics would only add SSE churn with
-// nothing new for this panel to show.
-// failure and status_change:stopped refresh the panel too: a failed or stopped
-// turn keeps the cost of its responses (model_call_usage, recorded on
-// arrival), and that cost must show without waiting for the next turn.
+// Refresh after a reply or a terminal event so the panel picks up model costs
+// recorded during turns that do not finish with a reply.
 func sessionUsageTopics(sessionID uuid.UUID) []string {
 	return []string{
 		events.RoutingKey(sessionID, events.EventTypeAssistantMessage),
