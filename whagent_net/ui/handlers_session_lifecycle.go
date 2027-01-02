@@ -254,8 +254,9 @@ func (app *App) handleSendTurn(w http.ResponseWriter, r *http.Request) {
 
 	mode, schema, limit := formTurnResponseArgs(r)
 	controls, override := buildTurnResponseControls(sessionID.String(), sessionView, mode, schema, limit)
+	canRecord := !components.IsTerminalSessionState(sessionView.State)
 	if msg := firstResponseFormError(controls); msg != "" {
-		renderComposerWithResponse(ctx, w, sessionID, msg, input, controls)
+		renderComposerWithResponse(ctx, w, sessionID, msg, input, controls, canRecord)
 		return
 	}
 
@@ -273,12 +274,12 @@ func (app *App) handleSendTurn(w http.ResponseWriter, r *http.Request) {
 
 	if errMsg != "" {
 		// Failed send retains the prompt and unsaved one-turn settings.
-		renderComposerWithResponse(ctx, w, sessionID, errMsg, input, controls)
+		renderComposerWithResponse(ctx, w, sessionID, errMsg, input, controls, canRecord)
 		return
 	}
 
 	// Successful send resets the next turn to inheritance.
-	renderComposerWithResponse(ctx, w, sessionID, "", "", initialTurnResponseControls(sessionID.String(), sessionView))
+	renderComposerWithResponse(ctx, w, sessionID, "", "", initialTurnResponseControls(sessionID.String(), sessionView), canRecord)
 }
 
 // firstResponseFormError returns the first inline form error, if any.
@@ -332,11 +333,11 @@ func (app *App) handleStopSession(w http.ResponseWriter, r *http.Request) {
 
 // renderComposerWithResponse writes the composer fragment (text/html, 200)
 // with the prompt and one-turn response settings retained verbatim.
-func renderComposerWithResponse(ctx context.Context, w http.ResponseWriter, sessionID uuid.UUID, errMsg string, prompt string, controls components.TurnResponseControlsData) {
+func renderComposerWithResponse(ctx context.Context, w http.ResponseWriter, sessionID uuid.UUID, errMsg string, prompt string, controls components.TurnResponseControlsData, canRecord bool) {
 	logger := logging.Get("main")
 	w.Header().Set("Content-Type", "text/html")
 	w.WriteHeader(http.StatusOK)
-	if err := components.ComposerWithResponse(sessionID.String(), errMsg, prompt, controls).Render(ctx, w); err != nil {
+	if err := components.ComposerWithResponse(sessionID.String(), errMsg, prompt, controls, canRecord).Render(ctx, w); err != nil {
 		logger.Error("failed to render composer fragment", "session_id", sessionID, "error", err)
 	}
 }

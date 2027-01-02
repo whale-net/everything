@@ -122,3 +122,28 @@ timeout. If the ingress is nginx, set
 `nginx.ingress.kubernetes.io/proxy-body-size: 16m` and
 `nginx.ingress.kubernetes.io/proxy-read-timeout: 90s`. Production is not
 changed by this route; the release-check task has a person verify it.
+
+## Recording
+
+On the session page the session's owner can record a spoken prompt from
+the microphone button inside the composer pill beside Send. The button
+and its status region are absent for non-owners and ended sessions.
+
+Recording uses `MediaRecorder` with the first supported of
+`audio/webm;codecs=opus`, `audio/webm`, `audio/mp4` at 24,000 bits per
+second. The browser releases the microphone as soon as a recording ends,
+is cancelled, or the page is left. A recording stops by itself at 5
+minutes and the whole recording is uploaded.
+
+The finished recording is uploaded to `POST /sessions/{id}/transcriptions`
+as the raw body with its audio content type. Success appends the text
+after whatever is already in the message box and sends nothing. A denied
+permission, missing microphone or unsupported browser each get their own
+message, and pressing the button again retries. Failures, empty results
+and uploads not finished within 60 seconds leave the message box
+unchanged. A redirect to sign-in is reported as such, never shown as
+HTML.
+
+The recorder state machine lives in
+`whagent_net/ui/voiceassets/recorder.js`, with browser APIs, the clock and
+fetch injected so Node tests can drive it.

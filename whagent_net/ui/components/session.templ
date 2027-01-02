@@ -315,6 +315,12 @@ templ SessionLive(session SessionView, evs []TranscriptEventView) {
 // SessionWorkflow left to signal (whagent_net/api/handlers/stop.go's
 // StopSession doc comment), so FR1's stop control has nothing left to do
 // for the owner and is omitted entirely rather than rendered disabled.
+// IsTerminalSessionState exposes isTerminalSessionState to the ui package
+// so its composer handlers make the same recording-availability decision.
+func IsTerminalSessionState(state string) bool {
+	return isTerminalSessionState(state)
+}
+
 func isTerminalSessionState(state string) bool {
 	switch state {
 	case "done", "stopped", "failed", "capped", "expired":
@@ -365,7 +371,10 @@ templ OwnerControlsWithResponse(sessionID string, state string, prompt string, r
 				@StopControl(sessionID, "")
 			</div>
 		}
-		@ComposerWithResponse(sessionID, "", prompt, response)
+		@ComposerWithResponse(sessionID, "", prompt, response, !isTerminalSessionState(state))
+		if !isTerminalSessionState(state) {
+			@VoiceStatus(sessionID)
+		}
 	</div>
 }
 
@@ -417,12 +426,12 @@ templ Composer(sessionID string, errMsg string) {
 		PreviewMode:    "inherit",
 		PinnedDefault:  3,
 		PreviewLimit:   3,
-	})
+	}, true)
 }
 
 // ComposerWithResponse renders the composer with retained prompt and
 // one-turn response settings after a failed preview or send.
-templ ComposerWithResponse(sessionID string, errMsg string, prompt string, response TurnResponseControlsData) {
+templ ComposerWithResponse(sessionID string, errMsg string, prompt string, response TurnResponseControlsData, canRecord bool) {
 	<form
 		id={ composerFormID }
 		hx-post={ fmt.Sprintf("/sessions/%s/turns", sessionID) }
@@ -455,6 +464,9 @@ templ ComposerWithResponse(sessionID string, errMsg string, prompt string, respo
 				placeholder="Send a message..."
 				required
 			>{ prompt }</textarea>
+			if canRecord {
+				@VoiceMic()
+			}
 			<button type="submit" class="btn btn-circle btn-primary btn-sm shrink-0" aria-label="Send message">
 				@sendIcon()
 			</button>

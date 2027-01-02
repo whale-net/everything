@@ -1,0 +1,52 @@
+package components
+
+// VoiceMic is the microphone button rendered inside the composer's input
+// pill beside Send. Its events are delegated from the document so a
+// recording survives the composer form being swapped after a send.
+templ VoiceMic() {
+	<button
+		type="button"
+		id="voice-mic-button"
+		data-voice-mic
+		class="btn btn-circle btn-ghost btn-sm shrink-0"
+		aria-label="Record a message"
+		title="Record a message"
+	>
+		@micIcon()
+	</button>
+}
+
+// VoiceStatus is the recording status region, mounted outside
+// #turn-composer so it survives that form's swap. It announces state
+// changes to screen readers.
+templ VoiceStatus(sessionID string) {
+	<div
+		id="voice-status"
+		data-voice-session={ sessionID }
+		role="status"
+		aria-live="polite"
+		aria-atomic="true"
+		class="flex flex-wrap items-center gap-2 text-sm text-base-content/70"
+	></div>
+	<script type="module">
+		import { createRecorder } from "/static/voice/recorder.js";
+		if (!window.__whagentRecorder) {
+			var region = document.getElementById("voice-status");
+			if (region) {
+				window.__whagentRecorder = createRecorder({
+					sessionId: region.getAttribute("data-voice-session") || "",
+				});
+			}
+		}
+	</script>
+}
+
+// micIcon is the microphone glyph for VoiceMic.
+templ micIcon() {
+	<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+		<rect x="9" y="2" width="6" height="12" rx="3"></rect>
+		<path d="M5 10a7 7 0 0 0 14 0"></path>
+		<path d="M12 17v4"></path>
+		<path d="M8 21h8"></path>
+	</svg>
+}
