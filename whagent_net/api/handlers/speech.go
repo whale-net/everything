@@ -24,22 +24,43 @@ const MaxSpeechAudioBytes = 16 << 20
 // WHAGENT_SPEECH_TRANSCRIPTION_MODEL is unset.
 const DefaultSpeechTranscriptionModel = "openai/whisper-large-v3-turbo"
 
+const (
+	// DefaultSpeechModel is the text-to-speech model used when
+	// WHAGENT_SPEECH_MODEL is unset.
+	DefaultSpeechModel = "hexgrad/kokoro-82m"
+	// DefaultSpeechVoice is the voice used when WHAGENT_SPEECH_VOICE is unset.
+	DefaultSpeechVoice = "af_heart"
+	// DefaultSpeechMaxChars is the per-request text limit used when
+	// WHAGENT_SPEECH_MAX_CHARS is unset.
+	DefaultSpeechMaxChars = 1000
+	// MinSpeechMaxChars and MaxSpeechMaxChars bound WHAGENT_SPEECH_MAX_CHARS.
+	MinSpeechMaxChars = 100
+	MaxSpeechMaxChars = 10000
+)
+
 // speechTranscriptionTimeout bounds the detached provider call and the
 // detached cost-record update.
 const speechTranscriptionTimeout = 60 * time.Second
 
-// SpeechConfig holds the deployment's speech transcription settings.
+// SpeechConfig holds the deployment's speech settings, both transcription
+// and spoken replies. MaxChars is the most code points one spoken reply
+// request carries; zero means DefaultSpeechMaxChars.
 type SpeechConfig struct {
 	TranscriptionModel string
 	RestrictProviders  bool
+	SpeechModel        string
+	Voice              string
+	MaxChars           int
 }
 
-// SpeechClient is the transcription provider TranscribeSpeech calls.
+// SpeechClient is the speech provider TranscribeSpeech and SpeakReply call.
 type SpeechClient interface {
 	Transcribe(ctx context.Context, req llm.TranscriptionRequest) (llm.TranscriptionResult, error)
+	Synthesize(ctx context.Context, req llm.SynthesisRequest) (llm.SynthesisResult, error)
 }
 
-// SetSpeechClient wires TranscribeSpeech's provider and settings.
+// SetSpeechClient wires the speech provider and settings for
+// TranscribeSpeech and SpeakReply.
 func (s *SessionServer) SetSpeechClient(client SpeechClient, cfg SpeechConfig) {
 	s.speechClient = client
 	s.speechConfig = cfg

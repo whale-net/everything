@@ -148,6 +148,10 @@ func (p *transcribeSpeechUnitProvider) Transcribe(ctx context.Context, req llm.T
 	return llm.TranscriptionResult{Text: "ok"}, nil
 }
 
+func (p *transcribeSpeechUnitProvider) Synthesize(ctx context.Context, req llm.SynthesisRequest) (llm.SynthesisResult, error) {
+	return llm.SynthesisResult{}, errors.New("synthesis not stubbed")
+}
+
 func (p *transcribeSpeechUnitProvider) callCount() int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
