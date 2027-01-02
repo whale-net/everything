@@ -727,6 +727,17 @@ py_test(
         "conftest.py",
         "queue_api/conftest.py",
         "queue_api/test_auth.py",
+        "queue_api/test_ingress_rendering.py",
     ],
-    deps = ["//friendly_computing_machine/src:fcm_lib"],
+    data = [
+        "@helm_cli_linux_amd64//:helm",
+        "//tools/helm:templates",
+    ],
+    env = {
+        "FCM_TEST_HELM": "$(rlocationpath @helm_cli_linux_amd64//:helm)",
+    },
+    deps = [
+        "//friendly_computing_machine/src:fcm_lib",
+        "@pypi//:pyyaml",
+    ],
 )
