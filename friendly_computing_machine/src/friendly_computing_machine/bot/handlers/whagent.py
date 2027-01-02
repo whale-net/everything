@@ -12,6 +12,8 @@ calls it.
 
 import logging
 import re
+from dataclasses import dataclass
+from typing import Literal
 
 from opentelemetry import trace
 
@@ -31,6 +33,7 @@ from friendly_computing_machine.src.friendly_computing_machine.db.dal.identity_d
     get_keycloak_identity,
 )
 from friendly_computing_machine.src.friendly_computing_machine.models.slack import (
+    SlackThreadSession,
     SlackThreadSessionStatusEnum,
 )
 from friendly_computing_machine.src.friendly_computing_machine.temporal.util import (
@@ -54,6 +57,42 @@ tracer = trace.get_tracer(__name__)
 # Slack renders a mention as "<@U12345> actual text" at the start of the
 # message -- strip exactly that leading token, not every mention in the text.
 _LEADING_MENTION_RE = re.compile(r"^\s*<@[^>]+>\s*")
+
+# Ephemeral notices for kept-back thread messages.
+NOT_STARTER_NOTICE = (
+    "This agent is acting for someone else in this thread. "
+    "Mention the bot outside the thread to start your own."
+)
+STARTER_NOT_RECORDED_NOTICE = (
+    "This agent no longer follows this thread. "
+    "Mention the bot outside the thread to start a new one."
+)
+
+ThreadLogReason = Literal["starter_not_recorded", "not_starter"]
+
+
+@dataclass(frozen=True)
+class ThreadDecision:
+    """Outcome of the starter-only rules for one message in an ACTIVE thread."""
+
+    pass_on: bool
+    notice: str | None = None
+    log_reason: ThreadLogReason | None = None
+
+
+def decide_thread_message(
+    *,
+    channel_slack_id: str,
+    thread_ts: str,
+    slack_user_id: str,
+    thread_session: SlackThreadSession,
+) -> ThreadDecision:
+    """Decide whether a human message in an ACTIVE thread reaches the agent.
+
+    Makes no Slack or Temporal calls; reads the round-up run record and the
+    channel's enabled agent link, then applies the starter-only rules.
+    """
+    raise NotImplementedError("decide_thread_message lands in Implementation")
 
 
 def _strip_bot_mention(text: str) -> str:

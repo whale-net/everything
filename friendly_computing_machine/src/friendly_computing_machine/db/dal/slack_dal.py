@@ -414,6 +414,15 @@ def get_thread_session(
         return session.exec(stmt).one_or_none()
 
 
+def is_music_roundup_thread(
+    channel_slack_id: str,
+    thread_ts: str,
+    session: Optional[Session] = None,
+) -> bool:
+    """True when channel_slack_id and thread_ts identify a music round-up post."""
+    raise NotImplementedError("is_music_roundup_thread lands in Implementation")
+
+
 def insert_thread_session(
     slack_channel_id: int,
     thread_ts: str,
