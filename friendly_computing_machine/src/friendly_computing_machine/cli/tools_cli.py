@@ -7,6 +7,9 @@ app = typer.Typer(
 shitposter_app = typer.Typer(help="Shitposter operator reads, paged for the shell.")
 app.add_typer(shitposter_app, name="shitposter")
 
+music_app = typer.Typer(help="Music poll / curator backfill commands.")
+app.add_typer(music_app, name="music")
+
 PageOption = typer.Option(1, "--page", min=1, help="1-based page number.")
 PageSizeOption = typer.Option(20, "--page-size", min=1, max=100, help="Rows per page.")
 
@@ -65,6 +68,55 @@ def shitposter_weights(page: int = PageOption, page_size: int = PageSizeOption):
     )
 
     typer.echo(page_weight_history(page, page_size))
+
+
+@music_app.command("backfill")
+def music_backfill(
+    channel: str = typer.Option(
+        None, "--channel", help="Slack channel ID; all music-poll channels when omitted."
+    ),
+    limit: int = typer.Option(
+        None, "--limit", min=1, help="Maximum distinct songs to process this pass."
+    ),
+    force: bool = typer.Option(
+        False, "--force", help="Re-fetch metadata and re-run research even when cached."
+    ),
+    process_messages: bool = typer.Option(
+        True,
+        "--process-messages/--no-process-messages",
+        help="First turn pending closed-poll Slack messages into response rows.",
+    ),
+):
+    """Backfill metadata + whagent research for tracks shared in closed polls."""
+    from friendly_computing_machine.src.friendly_computing_machine.music_metadata.backfill import (
+        backfill_closed_poll_tracks,
+    )
+    from friendly_computing_machine.src.friendly_computing_machine.whagent.client import (
+        get_whagent_client,
+    )
+
+    if process_messages:
+        from friendly_computing_machine.src.friendly_computing_machine.bot.task.musicpoll import (
+            MusicPollProcessPoll,
+        )
+
+        status = MusicPollProcessPoll()._run()
+        typer.echo(f"poll processing: {status}")
+
+    outcome = backfill_closed_poll_tracks(
+        channel_slack_id=channel,
+        limit=limit,
+        force=force,
+        whagent_client=get_whagent_client(),
+    )
+    typer.echo(
+        "backfill complete: "
+        f"total={outcome.total} "
+        f"metadata_ok={outcome.metadata_ok} "
+        f"metadata_failed={outcome.metadata_failed} "
+        f"researched_ok={outcome.researched_ok} "
+        f"researched_failed={outcome.researched_failed}"
+    )
 
 
 # NO LONGER NEEDED

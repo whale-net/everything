@@ -59,6 +59,7 @@ def test_handle_whale_admin_command_emits_all_five_action_ids():
     }
     assert action_ids == {
         whale_admin.ACTION_PROCESS_POLL,
+        whale_admin.ACTION_BACKFILL,
         whale_admin.ACTION_DRY_RUN_ROUNDUP,
         whale_admin.ACTION_POST_ROUNDUP,
         whale_admin.ACTION_RETRY_FAILED,
@@ -89,3 +90,86 @@ def test_dispatch_weekly_music_poll_uses_main_queue(monkeypatch):
     )
     assert fake_start.call_args.kwargs["task_queue"] == "fcm-test-main"
     assert wf_id == "whale-admin-music-dry-run-C_MUSIC"
+
+
+def test_music_backfill_command_dispatches_workflow(monkeypatch):
+    calls = {}
+
+    def fake_dispatch(*, channel_id, limit, user_id):
+        calls["channel"] = channel_id
+        calls["limit"] = limit
+        calls["user"] = user_id
+        return "wf-123"
+
+    monkeypatch.setattr(whale_admin, "_dispatch_music_backfill", fake_dispatch)
+    respond = Mock()
+    whale_admin.handle_whale_admin_command(
+        user_id="U_ADMIN",
+        channel_id="C_MUSIC",
+        text="music backfill 7",
+        respond=respond,
+        admin_ids=frozenset({"U_ADMIN"}),
+    )
+
+    assert calls == {"channel": "C_MUSIC", "limit": 7, "user": "U_ADMIN"}
+    text = respond.call_args.kwargs["text"]
+    assert "Started music backfill" in text
+    assert "limit 7" in text
+    assert "wf-123" in text
+
+
+def test_music_backfill_command_rejects_bad_limit(monkeypatch):
+    called = Mock()
+    monkeypatch.setattr(whale_admin, "_dispatch_music_backfill", called)
+    respond = Mock()
+    whale_admin.handle_whale_admin_command(
+        user_id="U_ADMIN",
+        channel_id="C_MUSIC",
+        text="music backfill nope",
+        respond=respond,
+        admin_ids=frozenset({"U_ADMIN"}),
+    )
+    called.assert_not_called()
+    assert "Usage" in respond.call_args.kwargs["text"]
+
+
+def test_music_menu_opens_modal_when_open_modal_provided():
+    opened = {}
+    respond = Mock()
+    whale_admin.handle_whale_admin_command(
+        user_id="U_ADMIN",
+        channel_id="C_MUSIC",
+        text="music",
+        respond=respond,
+        admin_ids=frozenset({"U_ADMIN"}),
+        open_modal=lambda view: opened.update(view),
+    )
+    assert opened["type"] == "modal"
+    assert opened["title"]["text"] == "Music Poll Admin"
+    respond.assert_not_called()
+
+
+def test_dispatch_music_backfill_uses_main_queue(monkeypatch):
+    from friendly_computing_machine.src.friendly_computing_machine.temporal import (
+        util as temporal_util,
+    )
+    from friendly_computing_machine.src.friendly_computing_machine.temporal.music_backfill.workflow import (
+        MusicBackfillParams,
+    )
+
+    fake_queue_name = Mock(return_value="fcm-test-main")
+    fake_start = Mock()
+    monkeypatch.setattr(temporal_util, "get_temporal_queue_name", fake_queue_name)
+    monkeypatch.setattr(temporal_util, "start_workflow", fake_start)
+
+    wf_id = whale_admin._dispatch_music_backfill(
+        channel_id="C_MUSIC", limit=12, user_id="U_ADMIN"
+    )
+
+    fake_queue_name.assert_called_once_with("main")
+    fake_start.assert_called_once()
+    assert fake_start.call_args.args[1] == MusicBackfillParams(
+        channel="C_MUSIC", limit=12
+    )
+    assert fake_start.call_args.kwargs["task_queue"] == "fcm-test-main"
+    assert wf_id.startswith("whale-admin-music-backfill-C_MUSIC-")

@@ -4,6 +4,7 @@ py_test(
     name = "test_music_metadata",
     size = "small",
     srcs = [
+        "test_backfill.py",
         "test_music_metadata.py",
         "test_pipeline.py",
         "test_roundup_e2e.py",
