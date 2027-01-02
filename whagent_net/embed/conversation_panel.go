@@ -29,6 +29,10 @@ type conversationView struct {
 }
 
 // pending reports whether the latest turn is waiting for a reply.
+//
+// Known gap, accepted: a reload before the transcript holds the user's message
+// shows pending with no user bubble. The requirement (4169908b) asks for the
+// unanswered turn as pending, which holds; it does not ask for the message.
 func (v conversationView) pending() bool {
 	return v.Turn == conversation.TurnPending
 }
