@@ -159,6 +159,7 @@ type repositoryStore interface {
 	membershipStore
 	exportStore
 	sensorChangeStore
+	boardChangeStore
 }
 
 // configPublisher is the one *rmq.Publisher method PushDeviceConfig calls,

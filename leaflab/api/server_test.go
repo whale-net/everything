@@ -122,6 +122,7 @@ type publishedMessage struct {
 // rather than panicking on a nil map.
 type fakeRepository struct {
 	sensorChanges []sensorChangeWrite
+	boardChanges  []boardChangeRecord
 
 	// users maps an OIDC subject to a leaflab_user_id. A subject absent
 	// here has no leaflab_user row (LB1 -- leaflab-api never creates one).
