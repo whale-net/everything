@@ -14,7 +14,12 @@ export const PLAYBACK_OUTCOMES = Object.freeze({
   FINISHED: "finished",
   STOPPED: "stopped",
   FAILED: "failed",
+  BLOCKED: "blocked",
 });
+
+// Short silent WAV data URL used to unlock the audio element inside a tap.
+export const AUDIO_UNLOCK_DATA_URL =
+  "data:audio/wav;base64,UklGRkQDAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YSADAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==";
 
 export const REPLY_PLAY_SELECTOR = "[data-reply-play]";
 export const RECORDING_START_EVENT = "voice:recording-start";
@@ -38,6 +43,10 @@ const SIGNIN_MESSAGE =
 
 function hasOwn(object, key) {
   return Object.prototype.hasOwnProperty.call(object, key);
+}
+
+function isNotAllowedError(error) {
+  return Boolean(error && error.name === "NotAllowedError");
 }
 
 function replySpeechUrl(sessionId, eventId) {
@@ -177,6 +186,8 @@ export function createPlayer(deps = {}) {
   let recording = false;
   let message = "";
   let focusedEventId = null;
+  let unlocked = false;
+  let unlocking = null;
 
   function resolveStore() {
     if (storeResolved) return audioStore;
@@ -610,6 +621,54 @@ export function createPlayer(deps = {}) {
     token.bufferedPart = null;
   }
 
+  function blockActive(token) {
+    if (active !== token || token.aborted) return;
+    unlocked = false;
+    const eventId = token.eventId;
+    clearToken(token);
+    active = null;
+    message = "";
+    resetAudio();
+    sync();
+    emitOutcome(eventId, PLAYBACK_OUTCOMES.BLOCKED);
+  }
+
+  // unlock starts a silent clip on the page's audio element; a browser that
+  // only grants sound per element (Safari) accepts later parts once this play
+  // call happens inside a user gesture.
+  function unlock() {
+    if (unlocking) return unlocking;
+    if (!audio || unlocked) return Promise.resolve(true);
+    let played;
+    try {
+      audio.src = AUDIO_UNLOCK_DATA_URL;
+      if (typeof audio.load === "function") audio.load();
+      played = typeof audio.play === "function" ? audio.play() : undefined;
+    } catch (error) {
+      if (isNotAllowedError(error)) return Promise.resolve(false);
+      unlocked = true;
+      return Promise.resolve(true);
+    }
+    if (played && typeof played.then === "function") {
+      unlocking = Promise.resolve(played).then(
+        () => {
+          unlocking = null;
+          unlocked = true;
+          return true;
+        },
+        (error) => {
+          unlocking = null;
+          if (isNotAllowedError(error)) return false;
+          unlocked = true;
+          return true;
+        },
+      );
+      return unlocking;
+    }
+    unlocked = true;
+    return Promise.resolve(true);
+  }
+
   function finishActive(outcome) {
     const token = active;
     if (!token) return;
@@ -666,9 +725,10 @@ export function createPlayer(deps = {}) {
       if (played && typeof played.then === "function") {
         played.then(
           () => markSoundStarted(token, part),
-          () => {
+          (error) => {
             if (active === token && !token.aborted) {
-              failActive(token, FAILED_MESSAGE, "");
+              if (isNotAllowedError(error)) blockActive(token);
+              else failActive(token, FAILED_MESSAGE, "");
             }
           },
         );
@@ -897,6 +957,7 @@ export function createPlayer(deps = {}) {
       const failedId = failureRoot ? eventIdOf(failureRoot) : "";
       const failure = failedId ? failures.get(failedId) : null;
       if (!failure || recording) return;
+      unlock();
       retryReply(failedId, failure.offset);
       return;
     }
@@ -909,6 +970,7 @@ export function createPlayer(deps = {}) {
     if (active && active.eventId === eventId) {
       stop();
     } else {
+      unlock();
       playReply(eventId);
     }
   }
@@ -976,6 +1038,7 @@ export function createPlayer(deps = {}) {
     playReply,
     stop,
     sync,
+    unlock,
     getState() {
       return active ? active.state : PLAYER_STATES.IDLE;
     },

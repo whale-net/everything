@@ -236,6 +236,19 @@ announces waiting, recording, transcribing and result messages to screen
 readers. There is one voice service for everyone: no model, language,
 format or voice picker.
 
+A recording also stops by itself once the speaker has finished talking, so
+speaking a prompt needs no second tap on the microphone. The browser reads
+the microphone's loudness about every 50 ms (`AUTO_STOP_SAMPLE_MS`); speech
+counts as heard once it stays above `AUTO_STOP_SPEECH_LEVEL` for about 300
+ms (`AUTO_STOP_SPEECH_MS`), and after that 2 seconds of continuous silence
+(`AUTO_STOP_SILENCE_MS`) ends the recording exactly as the Stop button does,
+with the status message "Recording stopped because you stopped speaking."
+Silence before any speech has been heard never stops a recording, so the
+5-minute limit and Stop and Cancel still apply. There is no setting:
+auto-stop is always on for recordings. The detector is
+`whagent_net/ui/voiceassets/auto_stop.js` and the browser loudness source is
+`whagent_net/ui/voiceassets/level_source.js`.
+
 The finished recording is uploaded to `POST /sessions/{id}/transcriptions`
 as the raw body with its audio content type. Success appends the text
 after whatever is already in the message box and sends nothing, unless the
@@ -332,3 +345,13 @@ requests speech, so waiting replies cost nothing. Two tabs on one session may
 both read aloud; there is no coordination between them. Each listener's
 speech requests are charged to that listener's own account (see "Cost
 records").
+
+Browsers refuse sound until the listener has acted on the page, and Safari
+grants that permission per audio element, so before the first automatic
+reply the page tries a short silent clip on its one audio element. If the
+browser refuses, the reply and any later ones wait without requesting
+speech, and the status region says "Your browser blocked sound" with one
+"Play waiting replies" button. The button unlocks the same element and
+reads the waiting replies in order; later replies then play without a tap.
+Turning the toggle on or pressing any play control also unlocks the element
+and clears that message.

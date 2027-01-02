@@ -24,6 +24,14 @@ templ ReplyPlayer(sessionID string) {
 			class="text-sm text-base-content/70"
 		>
 			<span data-reply-player-message></span>
+			<div data-reply-blocked hidden class="mt-1 flex flex-wrap items-center gap-2">
+				<span role="alert">Your browser blocked sound</span>
+				<button
+					type="button"
+					data-reply-blocked-play
+					class="btn btn-primary btn-sm min-h-11 min-w-11"
+				>Play waiting replies</button>
+			</div>
 		</div>
 		<template id="reply-player-failure-template" data-reply-failure-template>
 			<span data-reply-failure role="alert" class="inline-flex flex-wrap items-center gap-2">
