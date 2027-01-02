@@ -225,11 +225,16 @@ revived).
 After whagent-net's deploy/migrate has registered it, read the definition and replace it with
 this environment's server address:
 
-1. Reading and updating an agent requires the agent admin role: `WHAGENT_API_ADMIN_ROLE` on
+1. Updating (and retiring) an agent requires the agent admin role: `WHAGENT_API_ADMIN_ROLE` on
    `api` and a matching `WHAGENT_AGENT_ADMIN_ROLE` on `ui` (they must be equal; unset fails
-   closed). The admin's token must carry that realm role.
+   closed). The admin's token must carry that realm role. Reading is open to any signed-in
+   user: `GetAgent` returns the current definition without the admin role, and the Agents
+   detail page (`/agents/<agent_id>`) is sign-in only. Only `include_history` reads and
+   reading a retired agent require the admin role (a non-admin gets not found for a retired
+   agent).
 2. Read it with `GetAgent` (`get_agent` on whagent-net's MCP server, or the Agents page at
-   `WHAGENT_UI_PUBLIC_URL/agents/fcm-queue-helper`).
+   `WHAGENT_UI_PUBLIC_URL/agents/fcm-queue-helper`; the Agents page is the read-only detail
+   page, and its Edit form is the admin-only `/agents/fcm-queue-helper/edit`).
 3. Send the **whole** definition back with `UpdateAgent` (`update_agent` on the MCP server),
    changing only the `server_url` inside the `tool_set` value to this environment's
    `FCM_MCP_AUDIENCE` character for character, trailing slash included. Update replaces the
@@ -276,7 +281,8 @@ results privately without real identifiers.
    for agent "fcm-queue-helper"` and no session is created (no redirect to a session page; no
    session row or workflow).
 3. **Sessions are private.** As Friend B or an admin, open
-   `WHAGENT_UI_PUBLIC_URL/sessions/<Friend A's session id>`: the page is `404 Not found`. The
+   `WHAGENT_UI_PUBLIC_URL/sessions/<Friend A's session id>`: the page is
+   `404 page not found`. The
    session is absent from `/sessions`, the dashboard and `/cost` for them. Friend A can still
    read and control it.
 4. **Turn and cost limits are set.** `get_agent` / the Agents page shows `max_turns: 40` and
@@ -331,20 +337,27 @@ the token to refresh.
 
 Each tool call is its own span, `mcp.tool/<name>` (today `mcp.tool/list_queues`), from
 service `fcm-queue-mcp`, inside the trace of the whagent-net turn that made it (service
-`whagent-net-worker`). FCM's `web` app adds the child span `queue_api GET
-/internal/queue/v1/queues` (service `friendly-computing-machine-web`). The tool-call span
-carries the tool name (`mcp.tool`), the agent (`agent.id`), the session
-(`whagent.session_id`), whether the call writes (`mcp.writes`; false for listing) and the
-outcome (`fcm.outcome`: `ok`, `invalid_input`, `timeout` or `error`). The `web` span carries
-`http.route`, `http.response.status_code` and `fcm.outcome` (the outcome code from the
-response body, `ok` or `not_linked` today). The current listing call covers every queue and
-has no single queue id. Tokens and note text never appear in spans or logs.
+`whagent-net-worker`). The tool-call span carries the tool name (`mcp.tool`), the agent
+(`agent.id`), the session (`whagent.session_id`), whether the call writes (`mcp.writes`;
+false for listing) and the outcome (`fcm.outcome`: `ok`, `invalid_input`, `timeout` or
+`error`). The current listing call covers every queue and has no single queue id. Tokens and
+note text never appear in spans or logs.
+
+FCM's `web` app also records a span `queue_api GET /internal/queue/v1/queues` (service
+`friendly-computing-machine-web`), carrying `http.route`, `http.response.status_code` and
+`fcm.outcome` (the outcome code from the response body, `ok` or `not_linked` today). Today
+that span is a **separate root trace**, not a child of `mcp.tool/list_queues`: `queue-mcp`
+sends its call to the queue API with a plain HTTP client that does not propagate the W3C
+`traceparent` header (a known code gap, tracked in a scope note). Correlate the two traces by
+time and the session's turn, not by trace id, until that gap is closed; when it is fixed, the
+`web` span will appear as a child of the tool span.
 
 In Grafana, open the Tempo view and search service `fcm-queue-mcp` for span name
 `mcp.tool/list_queues`, or filter on `whagent.session_id` / `agent.id`; open the trace to see
-the POST span, the tool span and the `queue_api GET ...` child. The exact Grafana data source
-name is environment-specific — check first. Logs for the service are searchable in Grafana
-Loki by the same service name and link to the trace.
+the POST span and the tool span. Search service `friendly-computing-machine-web` for span
+name `queue_api GET /internal/queue/v1/queues` in the same time window to find the `web`
+span. The exact Grafana data source name is environment-specific — check first. Logs for the
+service are searchable in Grafana Loki by the same service name and link to the trace.
 
 A refused request is not a tool span: the `fcm/mcp/auth` logger writes a WARNING `request
 refused` with `reason=<one of these>`, and the caller receives HTTP 401 with the body
