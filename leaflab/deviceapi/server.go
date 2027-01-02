@@ -63,7 +63,7 @@ func (s *Server) Handler() http.Handler {
 func (s *Server) handleEnrol(w http.ResponseWriter, r *http.Request) {
 	var req EnrolRequest
 	r.Body = http.MaxBytesReader(w, r.Body, 4096)
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.DeviceID == "" || req.Code == "" || req.Credential == "" {
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || !validDeviceID(req.DeviceID) || req.Code == "" || req.Credential == "" {
 		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "invalid request"})
 		return
 	}
@@ -83,7 +83,7 @@ func (s *Server) handleEnrol(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 	var req TokenRequest
 	r.Body = http.MaxBytesReader(w, r.Body, 4096)
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.DeviceID == "" || req.Credential == "" {
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || !validDeviceID(req.DeviceID) || req.Credential == "" {
 		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "invalid request"})
 		return
 	}
@@ -126,7 +126,7 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleReplaceCredential(w http.ResponseWriter, r *http.Request) {
 	var req ReplaceCredentialRequest
 	r.Body = http.MaxBytesReader(w, r.Body, 4096)
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.DeviceID == "" || req.Credential == "" ||
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || !validDeviceID(req.DeviceID) || req.Credential == "" ||
 		req.NewCredential == "" || req.NewCredential == req.Credential {
 		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "invalid request"})
 		return
