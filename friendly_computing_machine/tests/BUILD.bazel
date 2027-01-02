@@ -803,3 +803,22 @@ py_test(
         "//friendly_computing_machine/src/migrations:migrations",
     ],
 )
+
+# Every queue message edit goes through the shared module: ordering across
+# processes, final redraw after closing, 20s due-redraw schedule (real Postgres).
+py_test(
+    name = "test_queue_message_order",
+    size = "medium",
+    srcs = [
+        "conftest.py",
+        "postgres_support.py",
+        "ping/fake_slack_edits.py",
+        "ping/test_queue_message_order.py",
+    ],
+    data = ["//friendly_computing_machine/src/migrations:migration_versions"],
+    tags = ["fcm-postgres"],
+    deps = [
+        "//friendly_computing_machine/src:fcm_lib",
+        "//friendly_computing_machine/src/migrations:migrations",
+    ],
+)

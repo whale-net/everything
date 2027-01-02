@@ -98,3 +98,10 @@ def tick_ping_queues(client, now, session=None):
 @activity.defn
 async def tick_ping_queues_activity(now: datetime.datetime) -> None:
     tick_ping_queues(None, now)
+
+
+@activity.defn
+async def run_due_queue_redraws_activity(now: datetime.datetime) -> None:
+    raise NotImplementedError(
+        "run_due_queue_redraws_activity: implemented in the Implementation lane"
+    )
