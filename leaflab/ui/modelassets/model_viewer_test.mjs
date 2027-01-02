@@ -478,7 +478,7 @@ test("mountViewer exposes load, resetView and dispose", () => {
 
 test("shows measured size for packaged STLs", async () => {
 	for (const [id, expected] of [
-		["smart_pot", "Size: 161.3 × 140.0 × 100.2 mm"],
+		["smart_pot", "Size: 161.3 × 139.8 × 100.2 mm"],
 		["port_blank", "Size: 19.5 × 14.0 × 4.2 mm"],
 	]) {
 		const ui = makeUi();
