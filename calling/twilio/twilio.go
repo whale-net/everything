@@ -5,11 +5,15 @@ package twilio
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha1"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -96,16 +100,52 @@ func NewSignatureChecker(authToken string) *SignatureChecker {
 // address and the request's path and query. It never uses the host the ingress
 // presents.
 func PublicURL(publicBaseURL, path string, query url.Values) string {
-	_, _, _ = publicBaseURL, path, query
-	return ""
+	signed := strings.TrimSuffix(publicBaseURL, "/")
+	if path != "" {
+		if !strings.HasPrefix(path, "/") {
+			path = "/" + path
+		}
+		signed += path
+	}
+	if len(query) > 0 {
+		signed += "?" + query.Encode()
+	}
+	return signed
 }
 
 // Verify reports whether signature is Twilio's signature for signedURL and
 // params, in constant time. params are the posted form fields, or the query
 // parameters of the live connection. It reads nothing but what it is given.
 func (c *SignatureChecker) Verify(signedURL string, params url.Values, signature string) bool {
-	_, _, _, _ = c, signedURL, params, signature
-	return false
+	if c == nil || c.authToken == "" || signedURL == "" || signature == "" {
+		return false
+	}
+	mac := hmac.New(sha1.New, []byte(c.authToken))
+	_, _ = mac.Write([]byte(signaturePayload(signedURL, params)))
+	expected := base64.StdEncoding.EncodeToString(mac.Sum(nil))
+	return hmac.Equal([]byte(expected), []byte(signature))
+}
+
+// signaturePayload is the address Twilio signed followed by each parameter's
+// name and value in name order.
+func signaturePayload(signedURL string, params url.Values) string {
+	if len(params) == 0 {
+		return signedURL
+	}
+	names := make([]string, 0, len(params))
+	for name := range params {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	var b strings.Builder
+	b.WriteString(signedURL)
+	for _, name := range names {
+		for _, value := range params[name] {
+			b.WriteString(name)
+			b.WriteString(value)
+		}
+	}
+	return b.String()
 }
 
 // CreateCall places one call. A refusal is ErrRejected; any failure after
@@ -206,11 +246,15 @@ func (c *Client) do(ctx context.Context, method, path string, form url.Values) (
 	return resp, raw, nil
 }
 
-// decodeCall reads the sid and status from a Twilio call reply.
+// decodeCall reads the sid, status, voicemail result and price from a Twilio
+// call reply. A price Twilio has not reported is nil, never zero.
 func decodeCall(raw []byte) (Call, error) {
 	var reply struct {
-		SID    string `json:"sid"`
-		Status string `json:"status"`
+		SID        string  `json:"sid"`
+		Status     string  `json:"status"`
+		AnsweredBy string  `json:"answered_by"`
+		Price      *string `json:"price"`
+		PriceUnit  *string `json:"price_unit"`
 	}
 	if err := json.Unmarshal(raw, &reply); err != nil {
 		return Call{}, err
@@ -218,5 +262,20 @@ func decodeCall(raw []byte) (Call, error) {
 	if reply.SID == "" {
 		return Call{}, errors.New("no sid")
 	}
-	return Call{SID: reply.SID, Status: reply.Status}, nil
+	return Call{
+		SID:        reply.SID,
+		Status:     reply.Status,
+		AnsweredBy: reply.AnsweredBy,
+		Price:      nonBlank(reply.Price),
+		PriceUnit:  nonBlank(reply.PriceUnit),
+	}, nil
+}
+
+// nonBlank returns s unless it is nil or blank, so an empty field reads as
+// unknown.
+func nonBlank(s *string) *string {
+	if s == nil || strings.TrimSpace(*s) == "" {
+		return nil
+	}
+	return s
 }
