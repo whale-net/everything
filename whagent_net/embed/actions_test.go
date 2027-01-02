@@ -179,6 +179,37 @@ func TestActionsSignedOutRefused(t *testing.T) {
 	}
 }
 
+// TestActionsExcludedPageRefused checks a request the host excludes reaches no
+// server action, even for a signed-in user.
+func TestActionsExcludedPageRefused(t *testing.T) {
+	fake := conversation.NewFakeWhagent()
+	var rec actionsTestRecorder
+	conv := conversation.NewClientWithRPC(fake, conversation.Config{AgentID: "agent-1", Store: conversation.NewMemoryStore(), Hook: convPanelHook{}})
+	excluded := false
+	mux := http.NewServeMux()
+	_, err := Mount(mux, Options{
+		PathPrefix:   "/assistant",
+		Conversation: conv,
+		CurrentUser: func(*http.Request) (conversation.User, bool) {
+			return conversation.User{ID: "user-1", Issuer: "https://issuer.example", Subject: "subject-1"}, true
+		},
+		Include: func(*http.Request) bool { return !excluded },
+		Actions: []Action{{Info: "help", Label: "Run", Handler: rec.handler(nil)}},
+	})
+	if err != nil {
+		t.Fatalf("Mount: %v", err)
+	}
+	actionsTestReply(t, fake, mux, "```help\nx\n```\n")
+
+	excluded = true
+	if got := actionsTestPost(mux, url.Values{"message": {"1"}, "block": {"0"}}, actionsTestOrigin); got.Code != http.StatusNotFound {
+		t.Errorf("excluded = %d; want 404", got.Code)
+	}
+	if len(rec.calls) != 0 {
+		t.Errorf("handler ran on an excluded page: %q", rec.calls)
+	}
+}
+
 // TestActionsUnregisteredInfoIsCode checks an unregistered info string stays
 // ordinary code with no action.
 func TestActionsUnregisteredInfoIsCode(t *testing.T) {
@@ -290,5 +321,29 @@ func TestActionsCopyScriptInOrb(t *testing.T) {
 	}
 	if !strings.Contains(buf.String(), "<script>") || !strings.Contains(buf.String(), "data-wa-copy") {
 		t.Errorf("orb has no copy listener in %q", buf.String())
+	}
+}
+
+// TestActionsReplyStaysInertInPanel checks hostile reply markup stays inert
+// in the panel now that assistant replies render through the render package.
+func TestActionsReplyStaysInertInPanel(t *testing.T) {
+	fake := conversation.NewFakeWhagent()
+	mux := actionsTestMux(t, fake, true, nil)
+	actionsTestReply(t, fake, mux, `<script>alert(1)</script>
+
+<img src="https://x.test/a.png">
+
+<iframe src="https://x.test"></iframe>
+
+[bad](javascript:alert(3)) [ok](https://x.test/)
+`)
+	body := convPanelGet(mux).Body.String()
+	for _, live := range []string{"<script", "<img", "<iframe", `href="javascript:`, "hx-"} {
+		if strings.Contains(body, live) {
+			t.Errorf("reply markup %q is live in %q", live, body)
+		}
+	}
+	if !strings.Contains(body, `<a href="https://x.test/"`) {
+		t.Errorf("followable link missing in %q", body)
 	}
 }
