@@ -1,14 +1,18 @@
 package embed
 
-// conversationFragment is the panel's conversation body. Messages are escaped
-// text; reply markup is rendered by the render package in a later step.
+// conversationFragment is the panel's conversation body. User messages are
+// escaped text; replies go through the inert render package.
 templ conversationFragment(view conversationView) {
 	<div id="wa-orb-messages" class="wa-orb-messages" aria-live="polite" { view.liveAttrs()... }>
 		if view.Replaced {
 			<p class="wa-orb-status">Your earlier conversation ended, so this one starts fresh.</p>
 		}
-		for _, m := range view.Messages {
-			<p class="wa-orb-msg" data-role={ m.Role }>{ m.Text }</p>
+		for i, m := range view.Messages {
+			if m.Role == "assistant" {
+				<div class="wa-orb-msg" data-role={ m.Role }>@templ.Raw(view.reply.html(i, m.Text))</div>
+			} else {
+				<p class="wa-orb-msg" data-role={ m.Role }>{ m.Text }</p>
+			}
 		}
 		if view.pending() {
 			<p class="wa-orb-status" role="status">Waiting for a reply.</p>

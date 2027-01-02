@@ -728,6 +728,53 @@ def test_list_queues_failed_membership_check_is_logged_and_not_a_member_is_quiet
         assert LIST_QUEUES_TOKEN not in record.getMessage()
 
 
+def test_list_queues_partial_slack_failure_says_incomplete_and_names_nothing(
+    list_queues_db, list_queues_now, caplog: pytest.LogCaptureFixture
+) -> None:
+    now = list_queues_now
+    other_channel = "C0LISTQROOM"
+    _link_person(TEAM, USER_A)
+    seed_slack_users({CREATOR: "Alice", USER_A: "Ann"}, team_id=TEAM)
+    seed_slack_channel(channel_id=CHANNEL, name="general", team_id=TEAM)
+    seed_slack_channel(channel_id=other_channel, name="private-room", team_id=TEAM)
+    checked = make_queue(now=now, title="Checked queue", channel_id=CHANNEL)
+    unchecked = make_queue(now=now, title="Unchecked queue", channel_id=other_channel)
+    slack = ListQueuesSlack(
+        members={CHANNEL: [USER_A]},
+        errors={other_channel: RuntimeError("private-room read refused")},
+    )
+
+    with caplog.at_level(logging.WARNING):
+        partial = _list_queues(_list_queues_http_client(slack=slack))
+
+    assert partial["code"] == "ok"
+    assert set(_entries_by_queue_id(partial)) == {checked.queue.id}
+    assert partial["message"] == (
+        "Slack could not be checked, so this list may be incomplete."
+    )
+    for named in (
+        "Unchecked queue",
+        other_channel,
+        "private-room",
+        str(unchecked.queue.id),
+    ):
+        assert named not in partial["message"]
+    warned = [
+        record.getMessage()
+        for record in _fcm_warnings(caplog)
+        if "slack membership check failed" in record.getMessage()
+    ]
+    assert len(warned) == 1
+    assert str(unchecked.queue.id) in warned[0]
+    assert str(checked.queue.id) not in warned[0]
+
+    # the same list once every check passes: the sentence is gone
+    slack.errors.clear()
+    complete = _list_queues(_list_queues_http_client(slack=slack))
+    assert set(_entries_by_queue_id(complete)) == {checked.queue.id}
+    assert "message" not in complete
+
+
 def test_list_queues_not_linked_returns_help_and_never_empty_list_or_not_found(
     list_queues_db, list_queues_now, caplog: pytest.LogCaptureFixture
 ) -> None:

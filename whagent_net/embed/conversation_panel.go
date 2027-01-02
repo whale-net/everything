@@ -31,6 +31,8 @@ type conversationView struct {
 	// Live is the route that holds the body until the pending turn ends, or
 	// empty when no turn is pending.
 	Live string
+	// reply renders assistant messages with the host's actions.
+	reply replyView
 }
 
 // liveAttrs makes a pending body ask for its reply as soon as it is shown.
@@ -132,6 +134,7 @@ func (a *Assistant) readConversation(r *http.Request, user conversation.User) co
 // writeConversation renders the conversation body. An accepted send also
 // clears the message box out of band; a refused one leaves the text in it.
 func (a *Assistant) writeConversation(w http.ResponseWriter, r *http.Request, view conversationView, cleared bool) {
+	view.reply = replyView{prefix: a.opts.PathPrefix, actions: a.opts.Actions}
 	if err := conversationFragment(view).Render(r.Context(), w); err != nil {
 		slog.ErrorContext(r.Context(), "embed: render conversation", "err", err)
 		return

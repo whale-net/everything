@@ -124,12 +124,12 @@ func TestQueueAnswerToolSpecsDeclareWritesKeyAndLimits(t *testing.T) {
 		}
 	}
 
-	for _, want := range []string{"1 to 180", "120", "one line", "everyone in the channel sees it"} {
+	for _, want := range []string{"1 to 180", "120", "one line", "everyone in the channel sees it", "clearly asks to join", "ask which queue first"} {
 		if !strings.Contains(join.Description, want) {
 			t.Errorf("join description missing %q: %q", want, join.Description)
 		}
 	}
-	for _, want := range []string{"15 minutes", "Can't make it", "giving up any held place"} {
+	for _, want := range []string{"15 minutes", "Can't make it", "giving up any held place", "clearly asks to decline", "ask which queue first"} {
 		if !strings.Contains(decline.Description, want) {
 			t.Errorf("decline description missing %q: %q", want, decline.Description)
 		}

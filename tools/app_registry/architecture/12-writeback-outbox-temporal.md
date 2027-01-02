@@ -73,9 +73,15 @@ state" only** — the render and publish steps exist, the S3 put does not
 - When `WRITEBACK_GITOPS_REPO` is set, `worker/main.go` registers
   `GitOpsActivities` (`worker/writeback/gitops.go`) instead, implementing
   the same `Writeback` interface against the real gitops repo:
-  `RenderEnvironmentState` calls `GetEnvironmentState` with the promotion's
-  `Domain` set (see above) and renders the domain's chart `targetRevision`
-  per whale-net/argok8s#68 (e.g. `targetRevision: v0.0.39`). `Publish` mints a
+  `RenderEnvironmentState` first reads the promotion's `chart_id` via
+  `PromotionRegistry.GetPromotionDetails` (unauthenticated), then calls
+  `GetEnvironmentState` with the promotion's `Domain` set (see above) and
+  renders that chart's own current `targetRevision` per whale-net/argok8s#68
+  (e.g. `targetRevision: v0.0.39`). A domain with several charts writes and
+  targets only the promoted chart: the chart is picked by id, never the first
+  chart artifact in the environment state, and a promotion with no chart, or
+  whose chart has no entry, errors without falling back to another chart. The
+  StubActivities path does the same chart selection. `Publish` mints a
   GitHub App installation token (a hand-rolled
   RS256 JWT signed with `WRITEBACK_GITHUB_APP_PRIVATE_KEY`, exchanged via
   `POST /app/installations/{id}/access_tokens`), shallow-clones

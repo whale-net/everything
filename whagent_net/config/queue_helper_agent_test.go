@@ -64,6 +64,10 @@ func TestRealAgentsYAML_FCMQueueHelper(t *testing.T) {
 		"ask which one",
 		"write nothing until they choose",
 		"by display name",
+		// An unclear reply is never a join or decline (validator note 0c85dbca).
+		"clearly asks for it",
+		"is not a request to join or decline",
+		"name the candidate",
 		// Note wording and limits.
 		"finishing dinner",
 		"Keep the note close",
@@ -98,4 +102,14 @@ func TestRealAgentsYAML_FCMQueueHelper(t *testing.T) {
 	} {
 		assert.Contains(t, prompt, want, "system_prompt must cover %q", want)
 	}
+
+	// Regression: "no, there is a new one" named no queue and was declined.
+	// The rule must sit in the queue-choice paragraph, before any join or decline.
+	ambiguous := strings.Index(prompt, `"no, there is a new one"`)
+	needAsk := strings.Index(prompt, "name the candidate queues")
+	joining := strings.Index(prompt, "Joining:")
+	require.GreaterOrEqual(t, ambiguous, 0, "system_prompt must name the ambiguous reply")
+	require.GreaterOrEqual(t, needAsk, 0)
+	assert.Less(t, ambiguous, joining, "the ambiguous-reply rule must come before the joining rules")
+	assert.Less(t, needAsk, joining, "the candidate-naming rule must come before the joining rules")
 }

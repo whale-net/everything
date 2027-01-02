@@ -15,11 +15,15 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import event
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, create_engine, select
 
 from friendly_computing_machine.src.friendly_computing_machine.db import (
     util as db_util,
+)
+from friendly_computing_machine.src.friendly_computing_machine.db.dal import (
+    queue_answer_dal as queue_answer_dal_mod,
 )
 from friendly_computing_machine.src.friendly_computing_machine.db.dal.ping_queue_dal import (
     DeclineOutcome,
@@ -607,6 +611,48 @@ def test_answer_join_limits_refuse_and_write_nothing(
     assert slack.calls == []
 
 
+def test_answer_join_minute_and_note_limit_edges_are_accepted(answer_queue_db) -> None:
+    now = _answer_now()
+    _link_person(TEAM, USER_A, USER_B)
+    seed_slack_users({USER_A: "Ada", USER_B: "Grace"}, team_id=TEAM)
+    snapshot = make_queue(
+        now=now,
+        duration=datetime.timedelta(hours=4),
+        capacity=3,
+        title="Limit edges",
+        mentions=[(USER_A, True), (USER_B, True)],
+        message_ts=TS_AGENT,
+    )
+    client = _answer_client(AnswerSlack())
+
+    shortest = _post_answer(
+        client,
+        "join",
+        {
+            "queue": make_queue_reference(snapshot.queue.id, TEAM, USER_A),
+            "idempotency_key": "k-edge-min",
+            "arrival_minutes": 1,
+        },
+    )
+    assert shortest["code"] == "ok"
+    assert shortest["note"] is None
+
+    # 120 characters after trimming is the longest note; the padding is not counted.
+    longest = _post_answer(
+        client,
+        "join",
+        {
+            "queue": make_queue_reference(snapshot.queue.id, TEAM, USER_B),
+            "idempotency_key": "k-edge-max",
+            "arrival_minutes": 180,
+            "note": "  " + "x" * 120 + "  ",
+        },
+    )
+    assert longest["code"] == "ok"
+    assert longest["note"] == {USER_TEXT_KEY: "x" * 120}
+    assert longest["minutes_until_arrival"] in (179, 180)
+
+
 def test_answer_join_blank_note_counts_as_no_note(answer_queue_db) -> None:
     now = _answer_now()
     _link_person(TEAM, USER_A)
@@ -1074,6 +1120,101 @@ def test_answer_unlimited_queue_has_no_fifteen_minute_cutoff(answer_queue_db) ->
     assert body["places_left"] == "no limit"
     assert len(_declines(answer_queue_db, snapshot.queue.id)) == 1
     assert _active_signups(answer_queue_db, snapshot.queue.id) == []
+
+
+def test_answer_fifteen_minute_cutoff_is_more_than_fifteen_minutes(
+    answer_queue_db,
+) -> None:
+    now = _answer_now()
+    _link_person(TEAM, USER_A)
+    seed_slack_users({USER_A: "Ada"}, team_id=TEAM)
+    inside = make_queue(
+        now=now - datetime.timedelta(minutes=14, seconds=30),
+        duration=datetime.timedelta(hours=1),
+        capacity=2,
+        title="Inside cut-off",
+        joined=[USER_A],
+        mentions=[(USER_A, True)],
+        message_ts=TS_AGENT,
+    )
+    outside = make_queue(
+        now=now - datetime.timedelta(minutes=15, seconds=30),
+        duration=datetime.timedelta(hours=1),
+        capacity=2,
+        title="Outside cut-off",
+        joined=[USER_A],
+        mentions=[(USER_A, True)],
+        message_ts=TS_BUTTON,
+    )
+    client = _answer_client(AnswerSlack())
+
+    still_allowed = _post_answer(
+        client,
+        "decline",
+        {
+            "queue": make_queue_reference(inside.queue.id, TEAM, USER_A),
+            "idempotency_key": "k-cutoff-inside",
+        },
+    )
+    assert still_allowed["code"] == "ok"
+    assert still_allowed["gave_up_place"] is True
+
+    refused = _post_answer(
+        client,
+        "decline",
+        {
+            "queue": make_queue_reference(outside.queue.id, TEAM, USER_A),
+            "idempotency_key": "k-cutoff-outside",
+        },
+    )
+    assert refused == {
+        "code": "too_late_to_leave",
+        "message": TOO_LATE_OPEN_TEXT,
+    }
+    assert [s.slack_user_id for s in _active_signups(answer_queue_db, outside.queue.id)] == [
+        USER_A
+    ]
+    assert _declines(answer_queue_db, outside.queue.id) == []
+
+
+def test_answer_decline_past_close_time_closes_as_expired_and_refuses(
+    answer_queue_db,
+) -> None:
+    now = _answer_now()
+    _link_person(TEAM, USER_A)
+    seed_slack_users({USER_A: "Ada"}, team_id=TEAM)
+    overdue = make_queue(
+        now=now - datetime.timedelta(minutes=10),
+        duration=datetime.timedelta(minutes=5),
+        capacity=2,
+        title="Overdue decline",
+        joined=[USER_A],
+        mentions=[(USER_A, True)],
+        message_ts=TS_AGENT,
+    )
+    slack = AnswerSlack()
+
+    refused = _post_answer(
+        _answer_client(slack),
+        "decline",
+        {
+            "queue": make_queue_reference(overdue.queue.id, TEAM, USER_A),
+            "idempotency_key": "k-decline-overdue",
+        },
+    )
+
+    assert refused == {"code": "queue_closed", "message": QUEUE_CLOSED_TEXT}
+    row = _queue_row(answer_queue_db, overdue.queue.id)
+    assert row.closed_at is not None
+    assert row.close_reason == "expired"
+    assert len(slack.calls) > 0
+    assert slack.message_text(CHANNEL, TS_AGENT) is not None
+    assert [
+        s.slack_user_id
+        for s in _active_signups(answer_queue_db, overdue.queue.id)
+    ] == [USER_A]
+    assert _declines(answer_queue_db, overdue.queue.id) == []
+    assert _tool_calls(answer_queue_db) == []
 
 
 def test_answer_key_reused_refuses_different_inputs_and_writes_nothing(
@@ -1585,3 +1726,115 @@ def test_answer_repeat_same_key_returns_first_result_across_restart(
     )
     assert retried["code"] == "ok"
     assert retried["display_name"] == {USER_TEXT_KEY: "Ada"}
+
+
+def test_answer_decline_repeat_same_key_returns_first_result_after_restart(
+    answer_queue_db,
+) -> None:
+    now = _answer_now()
+    _link_person(TEAM, USER_A)
+    seed_slack_users({USER_A: "Ada"}, team_id=TEAM)
+    snapshot = make_queue(
+        now=now,
+        capacity=2,
+        title="Decline repeats",
+        joined=[USER_A],
+        mentions=[(USER_A, True)],
+        message_ts=TS_AGENT,
+    )
+    slack = AnswerSlack()
+    ref = make_queue_reference(snapshot.queue.id, TEAM, USER_A)
+    payload = {"queue": ref, "idempotency_key": "k-decline-repeat"}
+    first_client = _answer_client(
+        slack,
+        person_headers={
+            **ANSWER_PERSON_HEADERS,
+            "X-Acting-Agent-Id": "agent-decline-a",
+            "X-Whagent-Session-Id": "session-decline-a",
+        },
+    )
+    first = _post_answer(first_client, "decline", payload)
+    assert first["code"] == "ok"
+    assert first["gave_up_place"] is True
+    edits_after_first = len(slack.calls)
+
+    restarted = _answer_client(
+        slack,
+        person_headers={
+            **ANSWER_PERSON_HEADERS,
+            "X-Acting-Agent-Id": "agent-decline-b",
+            "X-Whagent-Session-Id": "session-decline-b",
+        },
+    )
+    repeat = _post_answer(restarted, "decline", payload)
+    assert repeat == first
+    assert len(slack.calls) == edits_after_first
+    assert len(_declines(answer_queue_db, snapshot.queue.id)) == 1
+    assert _active_signups(answer_queue_db, snapshot.queue.id) == []
+
+    # A later join is not undone when the decline call is replayed again.
+    rejoined = _post_answer(
+        restarted,
+        "join",
+        {"queue": ref, "idempotency_key": "k-decline-rejoin"},
+    )
+    assert rejoined["code"] == "ok"
+    replayed_again = _post_answer(restarted, "decline", payload)
+    assert replayed_again == first
+    assert [s.slack_user_id for s in _active_signups(answer_queue_db, snapshot.queue.id)] == [
+        USER_A
+    ]
+    assert [c.idempotency_key for c in _tool_calls(answer_queue_db)] == [
+        "k-decline-repeat",
+        "k-decline-rejoin",
+    ]
+
+
+def test_answer_decline_write_failure_keeps_place_and_records_nothing(
+    answer_queue_db, monkeypatch
+) -> None:
+    now = _answer_now()
+    _link_person(TEAM, USER_A)
+    seed_slack_users({USER_A: "Ada"}, team_id=TEAM)
+    snapshot = make_queue(
+        now=now,
+        capacity=2,
+        title="Write fails",
+        joined=[USER_A],
+        mentions=[(USER_A, True)],
+        message_ts=TS_AGENT,
+    )
+    client = _answer_client(AnswerSlack())
+    ref = make_queue_reference(snapshot.queue.id, TEAM, USER_A)
+    real_add_tool_call = queue_answer_dal_mod._add_tool_call
+    failing = {"on": True}
+
+    def _add_tool_call_until_restored(*args, **kwargs):
+        if failing["on"]:
+            raise SQLAlchemyError("simulated write failure")
+        return real_add_tool_call(*args, **kwargs)
+
+    monkeypatch.setattr(
+        queue_answer_dal_mod, "_add_tool_call", _add_tool_call_until_restored
+    )
+    unknown = _post_answer(
+        client, "decline", {"queue": ref, "idempotency_key": "k-write-fail"}
+    )
+
+    assert unknown == {"code": "unconfirmed", "message": UNCONFIRMED_TEXT}
+    assert [s.slack_user_id for s in _active_signups(answer_queue_db, snapshot.queue.id)] == [
+        USER_A
+    ]
+    assert _declines(answer_queue_db, snapshot.queue.id) == []
+    assert _tool_calls(answer_queue_db) == []
+
+    # Nothing was recorded, so the same key is judged afresh and now succeeds.
+    failing["on"] = False
+    retried = _post_answer(
+        client, "decline", {"queue": ref, "idempotency_key": "k-write-fail"}
+    )
+    assert retried["code"] == "ok"
+    assert retried["gave_up_place"] is True
+    assert _active_signups(answer_queue_db, snapshot.queue.id) == []
+    assert len(_declines(answer_queue_db, snapshot.queue.id)) == 1
+    assert len(_tool_calls(answer_queue_db)) == 1

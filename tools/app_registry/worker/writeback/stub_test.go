@@ -129,6 +129,7 @@ func TestStubActivities_Publish_DifferentEnvironmentsIndependent(t *testing.T) {
 // "-dev" ArgoCD Application name in WritebackWorkflow (workflow.go).
 func TestStubActivities_RenderEnvironmentState_ResolvesChartName(t *testing.T) {
 	fakeClient := &fakePromotionClient{
+		getPromotionDetails: promotedChartDetailsFixture("chart-123"),
 		getEnvState: func(ctx context.Context, in *pb.GetEnvironmentStateRequest) (*pb.GetEnvironmentStateResponse, error) {
 			require.Equal(t, "dev", in.EnvironmentKey)
 			require.Equal(t, "app-registry", in.Domain)
@@ -183,6 +184,7 @@ func TestStubActivities_RenderEnvironmentState_ResolvesChartName(t *testing.T) {
 // TestGitOpsActivities_RenderEnvironmentState_MissingChartError).
 func TestStubActivities_RenderEnvironmentState_NoChartArtifactErrors(t *testing.T) {
 	fakeClient := &fakePromotionClient{
+		getPromotionDetails: promotedChartDetailsFixture("chart-123"),
 		getEnvState: func(ctx context.Context, in *pb.GetEnvironmentStateRequest) (*pb.GetEnvironmentStateResponse, error) {
 			return &pb.GetEnvironmentStateResponse{
 				StateHash: "hash-123",
@@ -198,7 +200,7 @@ func TestStubActivities_RenderEnvironmentState_NoChartArtifactErrors(t *testing.
 		Domain:         "app-registry",
 	})
 	require.Error(t, err)
-	require.Contains(t, err.Error(), "no chart artifact found")
+	require.Contains(t, err.Error(), "no chart artifact for chart \"chart-123\"")
 }
 
 // TestStubActivities_RenderEnvironmentState_ListChartsNoMatchErrors proves
@@ -209,6 +211,7 @@ func TestStubActivities_RenderEnvironmentState_NoChartArtifactErrors(t *testing.
 // EnvironmentKey, so an empty ChartName produces a malformed "-dev" name).
 func TestStubActivities_RenderEnvironmentState_ListChartsNoMatchErrors(t *testing.T) {
 	fakeClient := &fakePromotionClient{
+		getPromotionDetails: promotedChartDetailsFixture("chart-123"),
 		getEnvState: func(ctx context.Context, in *pb.GetEnvironmentStateRequest) (*pb.GetEnvironmentStateResponse, error) {
 			return &pb.GetEnvironmentStateResponse{
 				StateHash: "hash-123",
@@ -250,6 +253,7 @@ func TestStubActivities_RenderEnvironmentState_ListChartsNoMatchErrors(t *testin
 // ChartName.
 func TestStubActivities_RenderEnvironmentState_ListChartsErrorPropagates(t *testing.T) {
 	fakeClient := &fakePromotionClient{
+		getPromotionDetails: promotedChartDetailsFixture("chart-123"),
 		getEnvState: func(ctx context.Context, in *pb.GetEnvironmentStateRequest) (*pb.GetEnvironmentStateResponse, error) {
 			return &pb.GetEnvironmentStateResponse{
 				StateHash: "hash-123",
@@ -280,4 +284,23 @@ func TestStubActivities_RenderEnvironmentState_ListChartsErrorPropagates(t *test
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "listcharts rpc failed")
 	require.Empty(t, rendered.ChartName)
+}
+
+// TestStubActivities_TwoChartsInDomain_EachPromotionTargetsOwnChart proves
+// the stub resolves each promotion's own chart -- ChartName and the ArgoCD
+// Application WritebackWorkflow will refresh -- when one domain holds two
+// charts and the other chart's artifact is first in the environment state.
+func TestStubActivities_TwoChartsInDomain_EachPromotionTargetsOwnChart(t *testing.T) {
+	client, app := twoChartDomainClients()
+	a := &StubActivities{Client: client, AppClient: app, OutDir: t.TempDir()}
+
+	web, err := a.RenderEnvironmentState(context.Background(), WritebackInput{PromotionID: "promo-web", EnvironmentKey: "dev", Domain: "app-registry"})
+	require.NoError(t, err)
+	require.Equal(t, "app-registry-web", web.ChartName)
+	require.Equal(t, "app-registry-web-dev", web.ArgoApplicationName)
+
+	api, err := a.RenderEnvironmentState(context.Background(), WritebackInput{PromotionID: "promo-api", EnvironmentKey: "dev", Domain: "app-registry"})
+	require.NoError(t, err)
+	require.Equal(t, "app-registry-api", api.ChartName)
+	require.Equal(t, "app-registry-api-dev", api.ArgoApplicationName)
 }
