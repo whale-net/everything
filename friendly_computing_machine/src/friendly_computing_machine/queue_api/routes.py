@@ -4,12 +4,16 @@ Endpoints added by later tasks go on ``router`` and take their person from
 ``acting_person``, never from the request body or query string.
 """
 
+import functools
 import logging
+from collections.abc import Callable
+from typing import Optional
 
 from fastapi import APIRouter, Depends, FastAPI, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from opentelemetry import trace
 from opentelemetry.propagate import extract
+from starlette.concurrency import run_in_threadpool
 
 from friendly_computing_machine.src.friendly_computing_machine.queue_api.auth import (
     ActingPerson,
@@ -50,16 +54,33 @@ async def list_queues_route(
 ) -> JSONResponse:
     """List the open queues the verified person could join; changes nothing."""
     config: QueueApiConfig = request.app.state.queue_api_config
-    # The Slack client provider is wired in the Implementation lane.
-    body = list_queues(person, config)
+    provider = request.app.state.queue_api_client_for_team
+    body = await run_in_threadpool(
+        functools.partial(
+            list_queues, person, config, client_for_team=provider
+        )
+    )
+    span = trace.get_current_span()
+    span.set_attribute("fcm.outcome", str(body.get("code", "ok")))
     return JSONResponse(body)
 
 
-def mount_queue_api(app: FastAPI, config: QueueApiConfig) -> None:
-    """Attach the queue API routes, refusal responses and per-request spans."""
+def mount_queue_api(
+    app: FastAPI,
+    config: QueueApiConfig,
+    *,
+    client_for_team: Optional[Callable[[str], object | None]] = None,
+) -> None:
+    """Attach the queue API routes, refusal responses and per-request spans.
+
+    ``client_for_team`` resolves a workspace's Slack client; the web app passes
+    its installed-app lookup. Without one, channel membership checks fail and
+    listing says the list may be incomplete.
+    """
     if not config.tool_server_token:
         raise RuntimeError("queue API requires a non-empty service credential")
     app.state.queue_api_config = config
+    app.state.queue_api_client_for_team = client_for_team
     app.add_exception_handler(QueueApiRefused, _refusal_response)
 
     @app.middleware("http")

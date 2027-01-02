@@ -27,6 +27,9 @@ from sqlmodel import Session
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.requests import Request
 
+from friendly_computing_machine.src.friendly_computing_machine.bot.app import (
+    get_slack_web_client,
+)
 from friendly_computing_machine.src.friendly_computing_machine.bot.installation_store import (
     PostgresInstallationStore,
     PostgresOAuthStateStore,
@@ -353,7 +356,9 @@ def create_app(
         return _html("Linked", "Your Slack account is now linked. Return to Slack.")
 
     if queue_api_config is not None:
-        mount_queue_api(app, queue_api_config)
+        mount_queue_api(
+            app, queue_api_config, client_for_team=get_slack_web_client
+        )
 
     @app.get("/link/{token}")
     async def link(

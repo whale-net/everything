@@ -9,6 +9,7 @@ py_library(
     deps = [
         "//friendly_computing_machine/src/friendly_computing_machine/db",
         "//friendly_computing_machine/src/friendly_computing_machine/models",
+        "//friendly_computing_machine/src/friendly_computing_machine/ping",
         "@pypi//:fastapi",
         "@pypi//:opentelemetry-api",
         "@pypi//:sqlmodel",

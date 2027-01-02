@@ -44,8 +44,8 @@ def require_linked(
         person.keycloak_iss, person.keycloak_sub, session=session
     )
     if not identities:
-        return ToolOutcome(
-            code=NOT_LINKED,
-            text=f"Your Slack account is not linked. {config.link_help}",
-        )
+        text = "Your Slack account is not linked."
+        if config.link_help:
+            text = f"{text} {config.link_help}"
+        return ToolOutcome(code=NOT_LINKED, text=text)
     return identities
