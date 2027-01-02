@@ -26,9 +26,13 @@ go_library(
 go_test(
     name = "conversation_test",
     size = "small",
-    srcs = ["conversation_test.go"],
+    srcs = [
+        "conversation_test.go",
+        "read_test.go",
+    ],
     embed = [":conversation"],
     deps = [
+        "//whagent_net/events",
         "//whagent_net/protos:whagentpb",
         "@org_golang_google_grpc//codes",
         "@org_golang_google_grpc//status",
