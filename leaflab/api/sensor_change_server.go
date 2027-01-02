@@ -28,6 +28,7 @@ func (s *LeafLabAPIServer) AddSensorChip(ctx context.Context, req *pb.AddSensorC
 	if err := s.authorizeSensorChange(ctx, req.BoardId); err != nil {
 		return nil, err
 	}
+	defer s.lockBoardWrite(req.BoardId)()
 	// Names are stored as the UI's add form sends them.
 	for _, sensor := range req.Sensors {
 		sensor.Name = strings.TrimSpace(sensor.GetName())
@@ -87,6 +88,7 @@ func (s *LeafLabAPIServer) RewireChip(ctx context.Context, req *pb.RewireChipReq
 	if err := s.authorizeSensorChange(ctx, boardID); err != nil {
 		return nil, err
 	}
+	defer s.lockBoardWrite(boardID)()
 	deviceID, in, err := s.boardComposeInput(ctx, boardID)
 	if err != nil {
 		return nil, err

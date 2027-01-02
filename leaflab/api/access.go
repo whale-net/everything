@@ -41,7 +41,7 @@ type GrantRef struct {
 // answers with (M17-07). A member helps run a board shared with their
 // household, so this becomes AccessChange; the actions that stay with the
 // owner are fenced separately (household_member_change.go).
-const householdBoardChangeLevel = AccessView
+const householdBoardChangeLevel = AccessChange
 
 // AccessLevel is how far a caller may go with a thing.
 type AccessLevel string

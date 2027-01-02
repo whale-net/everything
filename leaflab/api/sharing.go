@@ -690,6 +690,11 @@ func (s *LeafLabAPIServer) ShareBoard(ctx context.Context, req *pb.ShareBoardReq
 		return nil, status.Errorf(codes.PermissionDenied, "board %d is unowned -- claim it before writing to it", req.GetBoardId())
 	}
 	if ownerID != callerID {
+		if member, merr := s.callerHoldsHouseholdBoard(ctx, callerID, req.GetBoardId()); merr != nil {
+			return nil, merr
+		} else if member {
+			return nil, ownerOnlyRefusal("share the board")
+		}
 		return nil, status.Error(codes.PermissionDenied, "caller does not own this board")
 	}
 
@@ -797,8 +802,22 @@ func (s *LeafLabAPIServer) ShareWithHousehold(ctx context.Context, req *pb.Share
 		case errors.Is(err, ErrNotInHousehold):
 			return nil, status.Error(codes.FailedPrecondition, "create or join a household before sharing with it")
 		case errors.Is(err, ErrNotBoardOwner):
+			if member, merr := s.callerHoldsHouseholdBoard(ctx, callerID, target.BoardID); merr != nil {
+				return nil, merr
+			} else if member {
+				return nil, ownerOnlyRefusal("share the board")
+			}
 			return nil, status.Error(codes.PermissionDenied, "caller does not own this board")
 		case errors.Is(err, ErrNotRegionOwner):
+			if target.RegionID != 0 {
+				ans, aerr := s.repo.Access(ctx, callerID, Thing{Kind: ThingRegion, ID: target.RegionID})
+				if aerr != nil {
+					return nil, status.Errorf(codes.Internal, "check region access: %v", aerr)
+				}
+				if ans.MaySee && ans.Grant != nil && ans.Grant.Kind == GrantHouseholdLocation {
+					return nil, ownerOnlyRefusal("share the location")
+				}
+			}
 			return nil, status.Error(codes.PermissionDenied, "caller does not own this location")
 		case errors.Is(err, ErrHouseholdShareAlreadyOpen):
 			return nil, status.Error(codes.AlreadyExists, "this item is already shared with your household")

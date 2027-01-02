@@ -83,7 +83,7 @@ func newHouseholdShareScene(t *testing.T) *householdShareScene {
 	ctx := context.Background()
 	repo, pool := newTestRepository(t)
 	s := &householdShareScene{t: t, ctx: ctx, repo: repo, pool: pool,
-		srv: NewLeafLabAPIServer(repo, nil, slog.Default())}
+		srv: NewLeafLabAPIServer(repo, boardRegionNopPublisher{}, slog.Default())}
 
 	s.managerID = householdIntegSeedUser(t, pool, householdShareManagerSub, householdShareManagerName, householdShareManagerEmail, true)
 	s.ownerID = householdIntegSeedUser(t, pool, householdShareOwnerSub, householdShareOwnerName, householdShareOwnerEmail, true)
@@ -541,7 +541,7 @@ func TestHouseholdShare_RealDB_MemberReadsBoardAsOwner(t *testing.T) {
 		row := householdShareBoardByID(t, boards.GetBoards(), s.boardID)
 		assert.Equal(t, householdShareBoardName, row.GetBoardName())
 		assert.Equal(t, householdShareOwnerName, row.GetOwnerDisplayName())
-		assert.Equal(t, string(AccessView), row.GetAccessLevel())
+		assert.Equal(t, string(AccessChange), row.GetAccessLevel())
 		assert.False(t, row.GetOwnedByCaller())
 		assert.Nil(t, row.GetOwner(), "a member is given no owner contact details")
 		assert.Nil(t, row.RecordedRegionId)
@@ -560,7 +560,7 @@ func TestHouseholdShare_RealDB_MemberReadsBoardAsOwner(t *testing.T) {
 		require.Len(t, boardList.GetBoards(), 2)
 		for _, b := range boardList.GetBoards() {
 			assert.Equal(t, householdShareOwnerName, b.GetOwnerDisplayName())
-			assert.Equal(t, string(AccessView), b.GetAccessLevel())
+			assert.Equal(t, string(AccessChange), b.GetAccessLevel())
 		}
 		ownerOmitted, err := s.srv.ListBoards(s.memberCtx, &pb.ListBoardsRequest{})
 		require.NoError(t, err)
@@ -573,7 +573,7 @@ func TestHouseholdShare_RealDB_MemberReadsBoardAsOwner(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, householdShareBoardName, detail.GetBoardName())
 		assert.Equal(t, householdShareOwnerName, detail.GetOwnerDisplayName())
-		assert.Equal(t, string(AccessView), detail.GetAccessLevel())
+		assert.Equal(t, string(AccessChange), detail.GetAccessLevel())
 		assert.False(t, detail.GetOwnedByCaller())
 		assert.Nil(t, detail.GetOwner())
 		assert.Nil(t, detail.RecordedRegionId)
@@ -599,7 +599,7 @@ func TestHouseholdShare_RealDB_MemberReadsBoardAsOwner(t *testing.T) {
 		probe := householdShareSensorByID(t, sensors.GetSensors(), s.sensorID)
 		assert.Equal(t, householdShareBoardName, probe.GetBoardName())
 		assert.Equal(t, householdShareOwnerName, probe.GetOwnerDisplayName())
-		assert.Equal(t, string(AccessView), probe.GetAccessLevel())
+		assert.Equal(t, string(AccessChange), probe.GetAccessLevel())
 		assert.Nil(t, probe.RegionId)
 		assert.Empty(t, probe.GetCurrentLocationPath())
 		assert.True(t, probe.GetPlacedSomewhereNotShared())
@@ -625,7 +625,7 @@ func TestHouseholdShare_RealDB_MemberReadsBoardAsOwner(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, hist.GetPoints(), 1)
 		assert.Equal(t, householdShareOwnerName, hist.GetOwnerDisplayName())
-		assert.Equal(t, string(AccessView), hist.GetAccessLevel())
+		assert.Equal(t, string(AccessChange), hist.GetAccessLevel())
 
 		handedHist, err := s.srv.GetSensorReadingHistory(s.memberCtx, &pb.GetSensorReadingHistoryRequest{
 			SensorId: handedSensor, From: timestamppb.New(now.Add(-72 * time.Hour)), To: timestamppb.New(now.Add(time.Hour)),
@@ -648,7 +648,7 @@ func TestHouseholdShare_RealDB_MemberReadsBoardAsOwner(t *testing.T) {
 		require.Contains(t, bySensor, s.sensorID)
 		assert.Equal(t, householdShareBoardName, bySensor[s.sensorID].GetBoardName())
 		assert.Equal(t, householdShareOwnerName, bySensor[s.sensorID].GetOwnerDisplayName())
-		assert.Equal(t, string(AccessView), bySensor[s.sensorID].GetAccessLevel())
+		assert.Equal(t, string(AccessChange), bySensor[s.sensorID].GetAccessLevel())
 		assert.Empty(t, bySensor[s.sensorID].GetLocationPaths(), "an unshared location is not named")
 		require.Len(t, bySensor[s.sensorID].GetPoints(), 1)
 		require.Contains(t, bySensor, handedSensor)
@@ -692,7 +692,7 @@ func TestHouseholdShare_RealDB_MemberReadsBoardAsOwner(t *testing.T) {
 		timeline, err := s.srv.GetBoardSensorTimeline(s.memberCtx, &pb.GetBoardSensorTimelineRequest{BoardId: s.boardID})
 		require.NoError(t, err)
 		assert.Equal(t, householdShareOwnerName, timeline.GetOwnerDisplayName())
-		assert.Equal(t, string(AccessView), timeline.GetAccessLevel())
+		assert.Equal(t, string(AccessChange), timeline.GetAccessLevel())
 		require.Len(t, timeline.GetSensors(), 1)
 		assert.Empty(t, timeline.GetSensors()[0].GetRegionName(), "an unshared location is not named")
 		require.NotEmpty(t, timeline.GetSensors()[0].GetPeriods())
@@ -1115,15 +1115,15 @@ func TestHouseholdShare_RealDB_MemberOwnerOnlyWritesRefused(t *testing.T) {
 			_, err := s.srv.EndHouseholdShare(ctx, &pb.EndHouseholdShareRequest{HouseholdShareId: boardShareID})
 			return err
 		}},
-		{"rename the owner's location", codes.NotFound, func(ctx context.Context) error {
+		{"rename the owner's location", codes.PermissionDenied, func(ctx context.Context) error {
 			_, err := s.srv.RenameRegion(ctx, &pb.RenameRegionRequest{RegionId: regionID, Name: "hh-share-hijacked"})
 			return err
 		}},
-		{"move the owner's location", codes.NotFound, func(ctx context.Context) error {
+		{"move the owner's location", codes.PermissionDenied, func(ctx context.Context) error {
 			_, err := s.srv.ReparentRegion(ctx, &pb.ReparentRegionRequest{RegionId: regionID, ParentRegionId: 0})
 			return err
 		}},
-		{"create a location under the owner's", codes.NotFound, func(ctx context.Context) error {
+		{"create a location under the owner's", codes.PermissionDenied, func(ctx context.Context) error {
 			_, err := s.srv.CreateRegion(ctx, &pb.CreateRegionRequest{Name: "hh-share-child", ParentRegionId: regionID})
 			return err
 		}},
@@ -1134,6 +1134,9 @@ func TestHouseholdShare_RealDB_MemberOwnerOnlyWritesRefused(t *testing.T) {
 			err := c.call(s.memberCtx)
 			require.Error(t, err, c.who)
 			assert.Equal(t, c.code, status.Code(err), "%s: %v", c.who, err)
+			if c.code == codes.PermissionDenied {
+				assert.Contains(t, status.Convert(err).Message(), "belongs to the owner", c.who)
+			}
 			assert.Equal(t, before, credentialScopeSnapshot(t, s.pool), "%s changed the database on refusal", c.who)
 		})
 	}
@@ -1141,52 +1144,48 @@ func TestHouseholdShare_RealDB_MemberOwnerOnlyWritesRefused(t *testing.T) {
 	assert.Nil(t, householdShareValidTo(t, s.pool, locationShareID))
 }
 
-// TestHouseholdShare_RealDB_MemberHelpRunWritesStillRefused: M17-04 grants view
-// only, so every change the M17-07 help-run set will open is still refused and
-// writes nothing here. M17-07 replaces this test's expectations when it opens
-// member writes; the owner-only actions above stay refused for good.
-func TestHouseholdShare_RealDB_MemberHelpRunWritesStillRefused(t *testing.T) {
+// TestHouseholdShare_RealDB_MemberHelpRunWritesAllowed: M17-07 opens the
+// help-run change set to a current household member, and every change is
+// recorded under the member, not the owner. The owner-only actions above stay
+// refused for good.
+func TestHouseholdShare_RealDB_MemberHelpRunWritesAllowed(t *testing.T) {
 	s := newHouseholdShareScene(t)
 	s.shareBoard(s.boardID)
-	regionID := s.regionID
+	s.shareRegion(s.regionID)
+	childID, err := s.repo.CreateRegion(s.ctx, "hh-share-child-room", &s.regionID, s.ownerID)
+	require.NoError(t, err)
 
-	cases := []struct {
-		who  string
-		call func(context.Context) error
-	}{
-		{"rename the board", func(ctx context.Context) error {
-			_, err := s.srv.RenameBoard(ctx, &pb.RenameBoardRequest{BoardId: s.boardID, Name: "hh-share-renamed"})
-			return err
-		}},
-		{"rename a sensor", func(ctx context.Context) error {
-			_, err := s.srv.RenameSensor(ctx, &pb.RenameSensorRequest{SensorId: s.sensorID, Name: "hh-share-renamed-probe"})
-			return err
-		}},
-		{"retire a sensor", func(ctx context.Context) error {
-			_, err := s.srv.RetireSensor(ctx, &pb.RetireSensorRequest{SensorId: s.sensorID})
-			return err
-		}},
-		{"push the board's configuration", func(ctx context.Context) error {
-			_, err := s.srv.PushDeviceConfig(ctx, &pb.PushDeviceConfigRequest{DeviceId: householdShareDevice})
-			return err
-		}},
-		{"place a sensor in the owner's location", func(ctx context.Context) error {
-			_, err := s.srv.PlaceSensor(ctx, &pb.PlaceSensorRequest{SensorId: s.sensorID, RegionId: regionID})
-			return err
-		}},
-		{"record the board's location", func(ctx context.Context) error {
-			_, err := s.srv.SetBoardRegion(ctx, &pb.SetBoardRegionRequest{BoardId: s.boardID, RegionId: &regionID})
-			return err
-		}},
+	_, err = s.srv.RenameBoard(s.memberCtx, &pb.RenameBoardRequest{BoardId: s.boardID, Name: "hh-share-renamed"})
+	require.NoError(t, err)
+	_, err = s.srv.RenameSensor(s.memberCtx, &pb.RenameSensorRequest{SensorId: s.sensorID, Name: "hh-share-renamed-probe"})
+	require.NoError(t, err)
+	_, err = s.srv.PushDeviceConfig(s.memberCtx, &pb.PushDeviceConfigRequest{DeviceId: householdShareDevice})
+	require.NoError(t, err)
+	_, err = s.srv.PlaceSensor(s.memberCtx, &pb.PlaceSensorRequest{SensorId: s.sensorID, RegionId: childID})
+	require.NoError(t, err)
+	_, err = s.srv.SetBoardRegion(s.memberCtx, &pb.SetBoardRegionRequest{BoardId: s.boardID, RegionId: &childID})
+	require.NoError(t, err)
+	_, err = s.srv.RetireSensor(s.memberCtx, &pb.RetireSensorRequest{SensorId: s.sensorID})
+	require.NoError(t, err)
+
+	detail, err := s.srv.GetBoardDetail(s.memberCtx, &pb.GetBoardDetailRequest{BoardId: s.boardID})
+	require.NoError(t, err)
+	assert.Equal(t, "hh-share-renamed", detail.GetBoardName())
+	assert.Equal(t, householdShareOwnerName, detail.GetOwnerDisplayName(), "the board stays the owner's")
+
+	records, err := s.repo.ListBoardChanges(s.ctx, s.boardID, boardChangeMaxLimit)
+	require.NoError(t, err)
+	require.NotEmpty(t, records)
+	kinds := map[string]bool{}
+	for _, rec := range records {
+		assert.Equal(t, s.memberID, rec.ActorUserID, "change %s must be recorded under the member", rec.ChangeKind)
+		kinds[rec.ChangeKind] = true
 	}
-	for _, c := range cases {
-		t.Run(c.who, func(t *testing.T) {
-			before := credentialScopeSnapshot(t, s.pool)
-			err := c.call(s.memberCtx)
-			require.Error(t, err, c.who)
-			assert.Equal(t, codes.PermissionDenied, status.Code(err), "%s: %v", c.who, err)
-			assert.Equal(t, before, credentialScopeSnapshot(t, s.pool), "%s changed the database on refusal", c.who)
-		})
+	for _, kind := range []string{
+		boardChangeKindRename, boardChangeKindSensorRename, boardChangeKindConfigPush,
+		boardChangeKindSensorPlacement, boardChangeKindBoardPlacement, boardChangeKindSensorRetire,
+	} {
+		assert.True(t, kinds[kind], "expected a %s row", kind)
 	}
 }
 

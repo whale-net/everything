@@ -309,6 +309,10 @@ see; another user's region is `NotFound`, as an unknown id is. Regions whose own
 Re-parenting never changes ownership, and the cycle check (parent = self
 or a descendant → `codes.FailedPrecondition`) runs after authorization, via
 a single recursive-CTE ancestor walk (`Repository.ReparentCreatesCycle`).
+A household member who sees the owner's location through a household share
+is refused `RenameRegion`, `ReparentRegion` and `CreateRegion` under it with
+the belongs-to-the-owner message (M17-07); a region they neither own nor see
+is still `NotFound`.
 
 One access rule (`Repository.Access`, `leaflab/api/access.go`) answers per
 (user, thing) whether the caller may see or change a board, region or sensor,
@@ -341,16 +345,33 @@ display name, sensor names/types/units and readings, and uses the owner's
 history window (`full_history` respected, earlier-retired sensors hidden).
 Regions, configuration, wiring, sensor changes, firmware, enrolment state and
 owner contact are never disclosed to a friend. A household board grant is
-view-only in M17-04 and discloses what the owner sees within the current
+help-run (M17-07): it discloses what the owner sees within the current
 ownership — board and owner names, sensors (including those added or rewired
 after the share, with their wiring and change history), readings,
 configuration, locations the caller may see and firmware status — but never
-enrolment codes or owner contact, and no owner email. A caller holding both a
+enrolment codes or owner contact, and no owner email. A current household
+member may also rename the board, add, rewire, rename, retire and undo-retire
+its sensors, enable/disable and set poll intervals, push its configuration,
+and place the board or its sensors in the owner's locations shared with that
+household; the board stays the owner's and every such change is recorded in
+`board_change_log` under the member (`board_change_log.go`). The actions that
+stay with the owner are refused for a member by every route with one message
+saying the action belongs to the owner (`ownerOnlyRefusal`,
+`household_member_change.go`): release, repair code, web flash
+(`CheckBrowserFlashBoard` refuses before anything is sent to the device),
+approve firmware, request or queue a development build, share or unshare, and
+creating, renaming or moving the owner's locations. Friend grants and
+location-only viewers stay view-only for every write, and the admin role gains
+nothing. A caller holding both a
 household and a friend grant on one board gets the wider household answer.
 A location the household has not also been shared (`household_share.region_id`,
 read in M17-05) is not named: the board and its sensors report
 `placed_somewhere_not_shared` with the region id, name and location path left
-empty, which is distinct from being unplaced (all unset, flag false). A friend
+empty, which is distinct from being unplaced (all unset, flag false). That
+placement is also out of a member's reach (M17-07): a member may place the
+board or a sensor only in the owner's locations shared with the household, and
+a member change that would move or clear a hidden placement is refused with
+the belongs-to-the-owner message instead of silently dropping it. A friend
 grant is never told the placement at all. A household location grant grants
 view-only access to the shared location and the owner's locations beneath it
 over recorded `region_parent_history` (inferred history never matches a
@@ -363,15 +384,23 @@ within the shared subtree are visible; a reading whose only match is inferred
 tree history is withheld, other owners' locations and sensors are not covered,
 and moving a sensor out ends access to it. Combined with a household board
 share the caller gets the wider household board view, and locations shared
-this way are named on that board. Every write by a household member
-is still refused in M17-04 (`MayChange` false; member writes are M17-07), and
-ownership and trust actions stay with the owner. Every caller (`visibility.go`,
+this way are named on that board. Member writes and the owner-only refusals
+on a shared board are described above (M17-07); reads still report the member's
+access level as `change` for a board and `view` for a location. Every caller (`visibility.go`,
 `server.go`, `query.go`, `export.go`, `membership.go`, `sensor_timeline.go`,
 `sensor_change_server.go`, `browser_flash.go` and the firmware reads) consumes
 that answer and adds no access filter of its own; `ListVisibleBoards`,
 `ListVisibleRegions`, `HiddenSensorIDs`, `visibleBoard`, `visibleSensor`,
-`visibleRegion`, `authorizeBoardWrite` and `authorizeRegionWrite` all derive
-from it.
+`visibleRegion`, `authorizeBoardWrite`, `authorizeBoardOwner`,
+`authorizeRegionWrite` and `authorizeRegionOwner` all derive from it.
+Board and sensor changes compose from the board's stored state and desired
+changes under a per-board write lock (`lockBoardWrite`), so an owner's and a
+member's concurrent edits never compose from stale state and overwrite each
+other's change; a change that clashes with one already wanted on the same
+field is refused by validation rather than dropped. Setup-agent proposals
+(`setup_proposals.go`) keep the proposing user's own change setting and
+proposal ownership, apply as the proposer under the same authorization, and
+are refused at apply when the member's access has ended in between.
 
 Board reads are own-only by default for every caller, admins included: list
 RPCs cover owned boards unless `include_shared` is set or a shared board/sensor
@@ -398,7 +427,8 @@ wiring and regions blanked. A household board grant is served as the owner
 would be served on those reads within the current ownership, with locations
 outside the caller's visible regions blanked or reported as
 `placed_somewhere_not_shared`; browser flash check-in and flashing stay
-owner-only, and no owner email or contact is disclosed. History before the owner's window is clamped away
+owner-only (a member calling `CheckBrowserFlashBoard` gets the
+belongs-to-the-owner refusal), and no owner email or contact is disclosed. History before the owner's window is clamped away
 (`visibility.go`'s `VisibleBoard`). `ExportReadings` re-checks access before
 each chunk and fails with an error rather than truncated success when an
 ownership change or withdrawn share ends access mid-stream.
