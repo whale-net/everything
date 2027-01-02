@@ -1,6 +1,7 @@
 """Block Kit builders for ping queue messages."""
 
 import datetime
+import html
 
 PING_QUEUE_JOIN_ACTION = "ping_queue_join"
 PING_QUEUE_JOIN_OPTION_ACTION = "ping_queue_join_option"
@@ -97,21 +98,56 @@ def _spots_text(queue, count):
     return f":busts_in_silhouette: *Players:* `{count} joined`"
 
 
-def _signup_eta_suffix(signup, now):
+def render_plain_note(text):
+    """A rich_text text element that Slack shows literally, without parsing it."""
+    return {"type": "text", "text": text}
+
+
+def _has_plain_note(signup):
+    return bool(
+        getattr(signup, "eta_note_plain", False) and getattr(signup, "eta_note", None)
+    )
+
+
+def _signup_eta_label(signup, now):
     eta_at = getattr(signup, "eta_at", None)
     if eta_at is None:
-        return ""
-    note = getattr(signup, "eta_note", None)
-    note_part = f" — {note}" if note else ""
+        return None
     if getattr(signup, "eta_pinged_at", None) is not None:
-        return f" _(pinged{note_part})_"
+        return "pinged"
     if now is None:
-        return f" _(delayed{note_part})_"
+        return "delayed"
     seconds = (_as_aware(eta_at) - _as_aware(now)).total_seconds()
     mins = max(0, int(seconds / 60 + 0.5))
     if mins == 0:
-        return f" _(ready now{note_part})_"
-    return f" _(needs {mins}m{note_part})_"
+        return "ready now"
+    return f"needs {mins}m"
+
+
+def _signup_eta_suffix(signup, now):
+    label = _signup_eta_label(signup, now)
+    if label is None:
+        return ""
+    note = getattr(signup, "eta_note", None)
+    note_part = f" — {note}" if note else ""
+    return f" _({label}{note_part})_"
+
+
+def _signup_eta_plain_elements(signup, now):
+    label = _signup_eta_label(signup, now)
+    if label is None:
+        return []
+    italic = {"italic": True}
+    note = getattr(signup, "eta_note", None)
+    if not note:
+        return [{"type": "text", "text": f" ({label})", "style": italic}]
+    note_element = render_plain_note(note)
+    note_element["style"] = italic
+    return [
+        {"type": "text", "text": f" ({label} — ", "style": italic},
+        note_element,
+        {"type": "text", "text": ")", "style": italic},
+    ]
 
 
 def _player_roster_text(signups, now=None):
@@ -122,6 +158,71 @@ def _player_roster_text(signups, now=None):
         for s in signups
     )
     return f":busts_in_silhouette: *Players*\n{bullets}"
+
+
+def _rich_roster_blocks(signups, now, with_header):
+    sections = []
+    if with_header:
+        sections.append(
+            {
+                "type": "rich_text_section",
+                "elements": [
+                    {"type": "emoji", "name": "busts_in_silhouette"},
+                    {"type": "text", "text": " "},
+                    {"type": "text", "text": "Players", "style": {"bold": True}},
+                ],
+            }
+        )
+    for signup in signups:
+        elements = [
+            {"type": "text", "text": "- "},
+            {"type": "user", "user_id": signup.slack_user_id},
+        ]
+        elements.extend(_signup_eta_plain_elements(signup, now))
+        sections.append({"type": "rich_text_section", "elements": elements})
+    # Keep each rich_text block well under Slack's per-block section limit.
+    return [
+        {"type": "rich_text", "elements": sections[start : start + 40]}
+        for start in range(0, len(sections), 40)
+    ]
+
+
+def _roster_blocks(signups, now):
+    if not signups or not any(_has_plain_note(s) for s in signups):
+        return [
+            {
+                "type": "section",
+                "text": {"type": "mrkdwn", "text": _player_roster_text(signups, now)},
+            }
+        ]
+    blocks = []
+    first_block = True
+    index = 0
+    while index < len(signups):
+        plain = _has_plain_note(signups[index])
+        end = index + 1
+        while end < len(signups) and _has_plain_note(signups[end]) == plain:
+            end += 1
+        run = signups[index:end]
+        if plain:
+            blocks.extend(_rich_roster_blocks(run, now, with_header=first_block))
+        else:
+            lines = []
+            if first_block:
+                lines.append(":busts_in_silhouette: *Players*")
+            lines.extend(
+                f"- {_mention_text(s.slack_user_id)}{_signup_eta_suffix(s, now)}"
+                for s in run
+            )
+            blocks.append(
+                {
+                    "type": "section",
+                    "text": {"type": "mrkdwn", "text": "\n".join(lines)},
+                }
+            )
+        first_block = False
+        index = end
+    return blocks
 
 
 def _decline_text(declines):
@@ -217,10 +318,7 @@ def render_queue_blocks(snapshot, now):
             },
         },
         {"type": "divider"},
-        {
-            "type": "section",
-            "text": {"type": "mrkdwn", "text": _player_roster_text(signups, now)},
-        },
+        *_roster_blocks(signups, now),
     ]
 
     declines = getattr(snapshot, "declines", None) or []
@@ -305,6 +403,39 @@ def render_reping_message(snapshot) -> str:
 def render_eta_ping_message(signup, queue=None) -> str:
     mention = _mention_text(signup.slack_user_id)
     note = getattr(signup, "eta_note", None)
+    if note and getattr(signup, "eta_note_plain", False):
+        note = html.escape(note, quote=False)
     note_clause = f' ("{note}")' if note else ""
     template = _ETA_PING_TEMPLATES[(getattr(signup, "id", 0) or 0) % len(_ETA_PING_TEMPLATES)]
     return template.format(mention=mention, note_clause=note_clause)
+
+
+def render_eta_ping_blocks(signup, queue=None):
+    """Rich-text blocks for an agent-note reminder; the user mention still notifies."""
+    template = _ETA_PING_TEMPLATES[
+        (getattr(signup, "id", 0) or 0) % len(_ETA_PING_TEMPLATES)
+    ]
+    before, rest = template.split("{mention}", 1)
+    after, _ = rest.split("{note_clause}", 1)
+    elements = []
+    if before.startswith(":"):
+        end = before.find(":", 1)
+        if end > 1:
+            elements.append({"type": "emoji", "name": before[1:end]})
+            before = before[end + 1 :]
+    if before:
+        elements.append({"type": "text", "text": before})
+    elements.append({"type": "user", "user_id": signup.slack_user_id})
+    if after:
+        elements.append({"type": "text", "text": after})
+    note = getattr(signup, "eta_note", None)
+    if note:
+        elements.append({"type": "text", "text": ' ("'})
+        elements.append(render_plain_note(note))
+        elements.append({"type": "text", "text": '")'})
+    return [
+        {
+            "type": "rich_text",
+            "elements": [{"type": "rich_text_section", "elements": elements}],
+        }
+    ]
