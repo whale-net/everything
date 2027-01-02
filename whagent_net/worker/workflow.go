@@ -185,6 +185,9 @@ type SendTurnSignal struct {
 	// ResponseOverride is the optional one-turn response contract override;
 	// nil inherits the pinned settings.
 	ResponseOverride *whagentpb.TurnResponseOverride
+	// HostContext is the optional host-supplied untrusted context; empty when
+	// the host sent none.
+	HostContext string
 }
 
 // defaultActivityOptions applies to every activity SessionWorkflow

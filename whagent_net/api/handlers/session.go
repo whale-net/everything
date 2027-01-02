@@ -655,6 +655,9 @@ func sessionToProto(sess *session.Session) *pb.Session {
 		// Presence and size only; the text is never put on the wire here.
 		PinnedContextPresent: sess.PinnedContextBytes > 0,
 		PinnedContextBytes:   int32(sess.PinnedContextBytes),
+
+		// Snapshot from start; absent on the wire reads as false.
+		PrivateSessions: sess.PrivateSessions,
 	}
 	if sess.ParentSessionID != nil {
 		out.ParentSessionId = sess.ParentSessionID.String()

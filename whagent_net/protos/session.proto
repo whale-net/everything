@@ -281,6 +281,9 @@ message Session {
   int32 pinned_context_bytes = 14;
   // Response settings pinned from the session's agent definition revision.
   optional ResponseSettings response_settings = 15;
+  // True when the session was started as private (agent definition opt-in).
+  // Absent reads as false.
+  bool private_sessions = 16;
 }
 
 message GetSessionRequest {
@@ -373,6 +376,9 @@ message SendTurnRequest {
   string input = 2;
   // One-turn response contract override; omission inherits the pinned settings.
   TurnResponseOverride response_override = 3;
+  // Host-supplied untrusted context for this turn, at most 8 KiB. Recorded as
+  // its own transcript event; never sent as the user message.
+  optional string host_context = 4;
 }
 
 message SendTurnResponse {
