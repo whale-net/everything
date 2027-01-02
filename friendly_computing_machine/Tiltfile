@@ -86,6 +86,12 @@ APPS = {
         'bazel_target': _FCM_BAZEL_TARGET,
         'image_name': _FCM_IMAGE_NAME,
     },
+    # Go queue MCP tool server: its own image, not the fcm_cli one.
+    'queue-mcp': {
+        'enabled_env': 'FCM_ENABLE_MCP',
+        'bazel_target': '//friendly_computing_machine:queue-mcp_image_load',
+        'image_name': 'friendly-computing-machine-queue-mcp',
+    },
 }
 
 # ===========================
@@ -115,6 +121,29 @@ whagent_keycloak_token_url = os.environ.get('WHAGENT_KEYCLOAK_TOKEN_URL', '')
 whagent_client_id = os.environ.get('WHAGENT_CLIENT_ID', '')
 whagent_client_secret = os.environ.get('WHAGENT_CLIENT_SECRET', '')
 
+# Queue MCP tool server (FCM_ENABLE_MCP). Local defaults match whagent_net's
+# Tiltfile: issuer whagent-net, JWKS on the api's port 8090, namespace
+# whagent-net-local-dev. The queue API token is shared with the Python side
+# (FCM_QUEUE_API_TOKEN) and must be set in .env outside local dev.
+fcm_mcp_audience = os.environ.get(
+    'FCM_MCP_AUDIENCE',
+    'http://friendly-computing-machine-queue-mcp.{}.svc.cluster.local:8000/'.format(namespace),
+)
+fcm_mcp_whagent_jwks_url = os.environ.get(
+    'FCM_MCP_WHAGENT_JWKS_URL',
+    'http://whagent-net-api.whagent-net-local-dev.svc.cluster.local:8090/.well-known/jwks.json',
+)
+fcm_mcp_whagent_issuer = os.environ.get('FCM_MCP_WHAGENT_ISSUER', 'whagent-net')
+fcm_mcp_link_help = os.environ.get(
+    'FCM_MCP_LINK_HELP',
+    'Link your Slack account to your whagent-net identity from the FCM web page, then try again.',
+)
+fcm_queue_api_url = os.environ.get(
+    'FCM_QUEUE_API_URL',
+    'http://friendly-computing-machine-web-dev-service.{}.svc.cluster.local:8000'.format(namespace),
+)
+fcm_queue_api_token = os.environ.get('FCM_QUEUE_API_TOKEN', 'fcm-local-dev-queue-token')
+
 apps_config = build_apps_config(
     APPS,
     'friendly-computing-machine',
@@ -131,6 +160,12 @@ apps_config = build_apps_config(
         'WHAGENT_KEYCLOAK_TOKEN_URL': whagent_keycloak_token_url,
         'WHAGENT_CLIENT_ID': whagent_client_id,
         'WHAGENT_CLIENT_SECRET': whagent_client_secret,
+        'FCM_MCP_AUDIENCE': fcm_mcp_audience,
+        'FCM_MCP_WHAGENT_JWKS_URL': fcm_mcp_whagent_jwks_url,
+        'FCM_MCP_WHAGENT_ISSUER': fcm_mcp_whagent_issuer,
+        'FCM_MCP_LINK_HELP': fcm_mcp_link_help,
+        'FCM_QUEUE_API_URL': fcm_queue_api_url,
+        'FCM_QUEUE_API_TOKEN': fcm_queue_api_token,
     }
 )
 

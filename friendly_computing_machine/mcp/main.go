@@ -55,21 +55,30 @@ func run(logger *slog.Logger) error {
 		return fmt.Errorf("whagent verifier: %w", err)
 	}
 
-	// No tools registered yet; later tasks add them via server.ToolSpec.
-	srv := mcp.NewServer(&mcp.Implementation{Name: "fcm-queue-mcp", Version: "0.1.0"}, nil)
+	queue := server.NewQueueClient(cfg.QueueAPIURL, cfg.QueueAPIToken)
+	registry, err := server.NewRegistry(toolSpecs(queue), logging.Get("fcm/mcp/tools"), logging.Tracer("fcm/mcp/tools"))
+	if err != nil {
+		return fmt.Errorf("tool registry: %w", err)
+	}
 
+	srv := mcp.NewServer(&mcp.Implementation{Name: "fcm-queue-mcp", Version: "0.1.0"}, nil)
+	registry.Install(srv)
+
+	auth := server.Auth{Verifier: verifier, Audience: cfg.Audience, Logger: logging.Get("fcm/mcp/auth")}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
-	mux.Handle("/", whagent.HTTPMiddleware(verifier, cfg.Audience)(mcpobs.NewStreamableHandler(srv)))
+	mux.Handle("/", auth.Wrap(mcpobs.NewStreamableHandler(srv)))
 
 	httpSrv := &http.Server{
 		Addr:              ":" + cfg.Port,
 		Handler:           mcpobs.NewHTTPHandler(mux, "fcm-queue-mcp"),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
+	shutdownDone := make(chan struct{})
 	go func() {
+		defer close(shutdownDone)
 		<-ctx.Done()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -79,5 +88,13 @@ func run(logger *slog.Logger) error {
 	if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
+	// Wait for in-flight calls to finish, so their spans are flushed with the rest.
+	<-shutdownDone
+	return nil
+}
+
+// toolSpecs returns the server's tools. Later tasks append their ToolSpec
+// here; each one reads queue data through queue.
+func toolSpecs(_ *server.QueueClient) []server.ToolSpec {
 	return nil
 }
