@@ -178,6 +178,36 @@ erDiagram
         bigint      ended_by_leaflab_user_id FK
     }
 
+    household {
+        bigserial   household_id PK
+        bigint      created_by_leaflab_user_id FK
+        timestamptz valid_from
+        timestamptz valid_to
+        bigint      ended_by_leaflab_user_id FK
+    }
+
+    household_membership {
+        bigserial   household_membership_id PK
+        bigint      household_id FK
+        bigint      leaflab_user_id FK
+        boolean     is_manager
+        timestamptz valid_from
+        timestamptz valid_to
+        bigint      created_by_leaflab_user_id FK
+        bigint      ended_by_leaflab_user_id FK
+    }
+
+    household_invitation {
+        bigserial   household_invitation_id PK
+        bigint      household_id FK
+        bigint      invitee_leaflab_user_id FK
+        bigint      created_by_leaflab_user_id FK
+        timestamptz valid_from
+        timestamptz valid_to
+        bigint      ended_by_leaflab_user_id FK
+        text        outcome
+    }
+
     support_access {
         bigserial   support_access_id PK
         bigint      admin_leaflab_user_id FK
@@ -294,6 +324,11 @@ erDiagram
     board            ||--o{ board_share          : "granted shares"
     board_owner_history ||--o{ board_share       : "made under"
     leaflab_user     ||--o{ board_share          : "receives"
+    leaflab_user     ||--o{ household            : "manages"
+    household        ||--o{ household_membership : "has members"
+    leaflab_user     ||--o{ household_membership : "belongs to"
+    household        ||--o{ household_invitation : "invites to"
+    leaflab_user     ||--o{ household_invitation : "is invited"
     leaflab_user     ||--o{ support_access       : "admin opens"
     leaflab_user     ||--o{ support_access       : "target of"
     support_access   ||--o| support_access_end   : "ended by"
@@ -361,6 +396,16 @@ board's open shares in the same transaction, and no share is ever reopened.
 No rows are backfilled, so after upgrade no board is visible to anyone but
 its owner. `leaflab_user.email_verified` (migration 044) records whether the
 user's sign-in email was verified, `FALSE` by default.
+
+`household`, `household_membership` and `household_invitation` (migration 046)
+record a household managed by its creator, its memberships and its
+invitations as SCD2 rows: `valid_from` / `valid_to` are set together with
+`created_by_leaflab_user_id` and `ended_by_leaflab_user_id`, and ended rows
+are kept. Partial unique indexes enforce at most one open membership per user
+and one open manager (the creator) per household; a household has at most one
+open invitation per invitee, and a closed invitation carries its `outcome`
+(`accepted`, `declined`, `cancelled` or `dissolved`). Nothing is backfilled,
+so after upgrade no household exists.
 
 Audited support access (migration 045) is an append-only record of an admin
 viewing another user's content. `support_access` holds the admin, target,

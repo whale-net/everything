@@ -218,6 +218,80 @@ var apiSharedMatrixProbes = map[string]apiMatrixProbe{
 		return matrixUnary(m, err)
 	}},
 
+	// households (M17-02)
+	"GetHousehold": {call: func(t *testing.T, f *twoOwnerFixture, c twoOwnerCaller, shared bool) matrixObservation {
+		m, err := f.client.GetHousehold(f.as(c), &pb.GetHouseholdRequest{})
+		return matrixUnary(m, err)
+	}},
+	"CreateHousehold": {call: func(t *testing.T, f *twoOwnerFixture, c twoOwnerCaller, shared bool) matrixObservation {
+		m, err := f.client.CreateHousehold(f.as(c), &pb.CreateHouseholdRequest{})
+		return matrixUnary(m, err)
+	}},
+	"InviteToHousehold": func() apiMatrixProbe {
+		return apiMatrixProbe{
+			setup: func(t *testing.T, f *twoOwnerFixture) {
+				twoOwnerHouseholdSeedHousehold(t, f, f.ownerAID)
+				twoOwnerHouseholdSeedEmail(t, f, f.ownerBID, "two-owner-b@example.com", true)
+			},
+			call: func(t *testing.T, f *twoOwnerFixture, c twoOwnerCaller, shared bool) matrixObservation {
+				m, err := f.client.InviteToHousehold(f.as(c), &pb.InviteToHouseholdRequest{RecipientEmail: "two-owner-b@example.com"})
+				return matrixUnary(m, err)
+			},
+		}
+	}(),
+	"RespondToInvitation": func() apiMatrixProbe {
+		var invitationID int64
+		return apiMatrixProbe{
+			setup: func(t *testing.T, f *twoOwnerFixture) {
+				householdID := twoOwnerHouseholdSeedHousehold(t, f, f.ownerBID)
+				invitationID = twoOwnerHouseholdSeedInvitation(t, f, householdID, f.ownerAID, f.ownerBID)
+			},
+			call: func(t *testing.T, f *twoOwnerFixture, c twoOwnerCaller, shared bool) matrixObservation {
+				m, err := f.client.RespondToInvitation(f.as(c), &pb.RespondToInvitationRequest{
+					HouseholdInvitationId: invitationID, Accept: true,
+				})
+				return matrixUnary(m, err)
+			},
+		}
+	}(),
+	"RemoveMember": func() apiMatrixProbe {
+		return apiMatrixProbe{
+			setup: func(t *testing.T, f *twoOwnerFixture) {
+				householdID := twoOwnerHouseholdSeedHousehold(t, f, f.ownerAID)
+				twoOwnerHouseholdSeedMember(t, f, householdID, f.ownerBID, f.ownerAID)
+			},
+			call: func(t *testing.T, f *twoOwnerFixture, c twoOwnerCaller, shared bool) matrixObservation {
+				m, err := f.client.RemoveMember(f.as(c), &pb.RemoveMemberRequest{LeaflabUserId: f.ownerBID})
+				return matrixUnary(m, err)
+			},
+		}
+	}(),
+	"CancelInvitation": func() apiMatrixProbe {
+		var invitationID int64
+		return apiMatrixProbe{
+			setup: func(t *testing.T, f *twoOwnerFixture) {
+				householdID := twoOwnerHouseholdSeedHousehold(t, f, f.ownerAID)
+				invitationID = twoOwnerHouseholdSeedInvitation(t, f, householdID, f.ownerBID, f.ownerAID)
+			},
+			call: func(t *testing.T, f *twoOwnerFixture, c twoOwnerCaller, shared bool) matrixObservation {
+				m, err := f.client.CancelInvitation(f.as(c), &pb.CancelInvitationRequest{HouseholdInvitationId: invitationID})
+				return matrixUnary(m, err)
+			},
+		}
+	}(),
+	"LeaveHousehold": func() apiMatrixProbe {
+		return apiMatrixProbe{
+			setup: func(t *testing.T, f *twoOwnerFixture) {
+				householdID := twoOwnerHouseholdSeedHousehold(t, f, f.ownerAID)
+				twoOwnerHouseholdSeedMember(t, f, householdID, f.ownerBID, f.ownerAID)
+			},
+			call: func(t *testing.T, f *twoOwnerFixture, c twoOwnerCaller, shared bool) matrixObservation {
+				m, err := f.client.LeaveHousehold(f.as(c), &pb.LeaveHouseholdRequest{})
+				return matrixUnary(m, err)
+			},
+		}
+	}(),
+
 	// history reads
 	"GetSensorReadingHistory": {call: func(t *testing.T, f *twoOwnerFixture, c twoOwnerCaller, shared bool) matrixObservation {
 		now := time.Now()
@@ -861,6 +935,7 @@ var supportVolatileMethods = map[string]bool{
 	"EndBoardShare":           true,
 	"WithdrawFirmwareRelease": true,
 	"ImportFirmwareRelease":   true,
+	"CreateHousehold":         true,
 }
 
 // supportAdminGlobalMethods are admin-only lists whose own answers cover every

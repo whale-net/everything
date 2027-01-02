@@ -163,6 +163,9 @@ firmware_release          — imported production builds; immutable apart from o
 firmware_release_flash_part — USB flash-set parts of a release; immutable, child of firmware_release
 firmware_release_approval — owner approval per board; at most one pending
 firmware_promotion        — this environment's promotion history, copied from App Registry
+household                 — a household, managed by its creator (SCD-2)
+  ├── household_membership — open membership per user, one manager per household (SCD-2)
+  └── household_invitation — pending invitation to one account (SCD-2)
 ```
 
 All three `*_history` tables are SCD-2 using the uniform `valid_from` / `valid_to` column convention. `valid_to IS NULL` is the current open row; a partial index makes that lookup O(1).
@@ -369,6 +372,26 @@ upgrade; closing an ownership period ends the board's open shares in the same
 transaction) and `leaflab_user.email_verified` (default FALSE). Locations with
 no owner at the upgrade go to the longest-standing admin, or stay hidden from
 everyone when there is no admin.
+
+Households (`household`, `household_membership`, `household_invitation`;
+migration 046) are per-user groups managed by their creator. The household
+RPCs (`CreateHousehold`, `InviteToHousehold`, `RespondToInvitation`,
+`RemoveMember`, `CancelInvitation`, `LeaveHousehold`, `GetHousehold` in
+`leaflab/api/household.go`) are web sign-in only: API tokens, agent, notebook
+and export credentials, setup-agent claims and agent/export grant sign-ins are
+refused, and an admin gains nothing for another user. An invitation is by
+exact verified sign-in email, resolved by M15-04's `FindShareRecipientByEmail`
+and refused with its one recipient message for no account, several accounts or
+an unverified email; it binds the invitee account and grants nothing until
+accepted. A user holds at most one open membership (a partial unique index,
+which also settles concurrent accepts), and a household has one open manager
+its creator. `GetHousehold` shows a member the member names and the manager,
+shows the manager the pending invitations, shows an invitee only their own
+invitation and its inviter, and shows an outsider the same empty answer as a
+user in no household. Removing a member, leaving and dissolving all end a
+membership through one code path (`endHouseholdMembership`) so household
+shares can be ended in the same transaction; the manager leaving dissolves
+the household, ending every open membership and pending invitation.
 
 `QueryReadings` (`query.go`) applies the same rules to every series, count and
 figure: boards, sensors, regions and sensor types the caller cannot see are

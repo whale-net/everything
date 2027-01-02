@@ -84,6 +84,15 @@ var apiAccessRules = map[string]apiAccessRule{
 	"EndBoardShare": {apiRuleOwnershipWrite, "board owner or recipient, web sign-in only; no CRED", apiSharedOwnerOnly, apiSupportRefused},
 	"ListShares":    {apiRuleCurrent, "both directions of caller's board shares; CRED allowed", apiSharedShares, apiSupportRefused},
 
+	// Households (M17-02)
+	"GetHousehold":        {apiRuleCurrent, "caller's own household, members and manager, or invitee's own invitation; web sign-in only, no CRED", apiSharedOwnerOnly, apiSupportRefused},
+	"CreateHousehold":     {apiRuleOwnershipWrite, "signed-in web user, one household each; no CRED", apiSharedCallerOwn, apiSupportRefused},
+	"InviteToHousehold":   {apiRuleOwnershipWrite, "household manager, exact verified email; no CRED", apiSharedOwnerOnly, apiSupportRefused},
+	"RespondToInvitation": {apiRuleOwnershipWrite, "invitee's own invitation, web sign-in only; no CRED", apiSharedOwnerOnly, apiSupportRefused},
+	"RemoveMember":        {apiRuleOwnershipWrite, "household manager only, web sign-in only; no CRED", apiSharedOwnerOnly, apiSupportRefused},
+	"CancelInvitation":    {apiRuleOwnershipWrite, "household manager only, web sign-in only; no CRED", apiSharedOwnerOnly, apiSupportRefused},
+	"LeaveHousehold":      {apiRuleOwnershipWrite, "member only; manager leaving dissolves the household; web sign-in only; no CRED", apiSharedOwnerOnly, apiSupportRefused},
+
 	// history
 	"GetSensorReadingHistory": {apiRuleHistory, "OWN; CRED refused", apiSharedNamedRead, apiSupportServed},
 	"GetDeviceConfig":         {apiRuleHistory, "OWN; CRED refused", apiSharedOwnerOnly, apiSupportServed},

@@ -90,18 +90,25 @@ func (s *LeafLabAPIServer) sharingStore() (sharingStore, error) {
 // sign-in: API tokens, agent and notebook credentials, setup-agent claims and
 // agent/export grant sign-ins are refused regardless of change access.
 func (s *LeafLabAPIServer) refuseSharingWrite(ctx context.Context) error {
+	return s.refuseWebOnlyCall(ctx, sharingWebOnlyRefusalMessage)
+}
+
+// refuseWebOnlyCall refuses anything but a person signed in to the LeafLab web
+// UI: setup-agent claims, API tokens, agent and notebook credentials, and
+// agent/export grant sign-ins, whatever their owner's roles or change access.
+func (s *LeafLabAPIServer) refuseWebOnlyCall(ctx context.Context, message string) error {
 	if _, isClaim := claimCallerFromContext(ctx); isClaim {
-		return status.Error(codes.PermissionDenied, sharingWebOnlyRefusalMessage)
+		return status.Error(codes.PermissionDenied, message)
 	}
 	claims, ok := grpcauth.ClaimsFromContext(ctx)
 	if !ok {
 		return status.Error(codes.Unauthenticated, "authentication required")
 	}
 	if claims.Issuer == apitoken.Issuer {
-		return status.Error(codes.PermissionDenied, sharingWebOnlyRefusalMessage)
+		return status.Error(codes.PermissionDenied, message)
 	}
 	if s.grantClientID != "" && claims.ClientID == s.grantClientID {
-		return status.Error(codes.PermissionDenied, sharingWebOnlyRefusalMessage)
+		return status.Error(codes.PermissionDenied, message)
 	}
 	return nil
 }
