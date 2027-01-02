@@ -1,0 +1,21 @@
+load("@rules_go//go:def.bzl", "go_binary", "go_library")
+
+go_library(
+    name = "mcp_lib",
+    srcs = ["main.go"],
+    importpath = "github.com/whale-net/everything/friendly_computing_machine/mcp",
+    visibility = ["//visibility:private"],
+    deps = [
+        "//friendly_computing_machine/mcp/server",
+        "//libs/go/logging",
+        "//libs/go/mcpobs",
+        "//libs/go/whagent",
+        "@com_github_modelcontextprotocol_go_sdk//mcp",
+    ],
+)
+
+go_binary(
+    name = "queue_mcp",
+    embed = [":mcp_lib"],
+    visibility = ["//visibility:public"],
+)

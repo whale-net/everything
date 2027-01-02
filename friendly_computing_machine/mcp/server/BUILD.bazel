@@ -1,0 +1,12 @@
+load("@rules_go//go:def.bzl", "go_library")
+
+go_library(
+    name = "server",
+    srcs = [
+        "config.go",
+        "tools.go",
+    ],
+    importpath = "github.com/whale-net/everything/friendly_computing_machine/mcp/server",
+    visibility = ["//visibility:public"],
+    deps = ["@com_github_google_jsonschema_go//jsonschema"],
+)
