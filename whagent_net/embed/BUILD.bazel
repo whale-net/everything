@@ -11,6 +11,7 @@ templ_library(
         "conversation_panel.go",
         "embed.go",
         "guard.go",
+        "live.go",
         "mount.go",
         "orb.go",
     ],

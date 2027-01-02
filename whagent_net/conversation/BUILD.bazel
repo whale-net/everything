@@ -6,6 +6,7 @@ go_library(
         "client.go",
         "conversation.go",
         "fake.go",
+        "follow.go",
         "read.go",
         "send_path.go",
         "store.go",
