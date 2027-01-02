@@ -18,8 +18,16 @@ go_library(
 
 go_test(
     name = "server_test",
-    srcs = ["server_test.go"],
+    srcs = [
+        "operator_page_test.go",
+        "server_test.go",
+    ],
     embed = [":server_lib"],
+    deps = [
+        "//calling/ui",
+        "//libs/go/htmxauth",
+        "@com_github_google_uuid//:uuid",
+    ],
 )
 
 go_binary(
