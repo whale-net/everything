@@ -18,7 +18,9 @@ scad_package(
         "//leaflab/enclosures/sensor_hub:hub_lid_mux",
         "//leaflab/enclosures/sensor_hub:hub_lid_humid",
         "//leaflab/enclosures/smart_pot:smart_pot",
-        "//leaflab/enclosures/smart_pot:sensor_clip",
+        "//leaflab/enclosures/smart_pot:pot_sensor_lid",
+        "//leaflab/enclosures/smart_pot:cable_blank",
+        "//leaflab/enclosures/smart_pot:power_blank",
         "//leaflab/enclosures/smart_pot:feet",
     ],
 )
@@ -69,8 +71,10 @@ go_test(
         "//leaflab/enclosures/sensors:models_catalog_test_sources",
         "//leaflab/enclosures/smart_pot:feet",
         "//leaflab/enclosures/smart_pot:models_catalog_test_sources",
-        "//leaflab/enclosures/smart_pot:sensor_clip",
         "//leaflab/enclosures/smart_pot:smart_pot",
+        "//leaflab/enclosures/smart_pot:pot_sensor_lid",
+        "//leaflab/enclosures/smart_pot:cable_blank",
+        "//leaflab/enclosures/smart_pot:power_blank",
     ],
     embed = [":models"],
     deps = [

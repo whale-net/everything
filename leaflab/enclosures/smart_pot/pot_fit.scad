@@ -1,9 +1,7 @@
-// Fit scenario for the smart pot and its sensor clip, swept by scad_sim_test.
+// Fit scenario for the smart pot, swept by scad_sim_test.
 // Each `check` branch renders empty geometry when its constraint holds.
 SMART_POT_SCENARIO = true;
-SMART_CLIP_SCENARIO = true;
 include <smart_pot.scad>
-include <sensor_clip.scad>
 
 check = "liner";
 probe_margin = 0.25;
@@ -30,24 +28,17 @@ module cavity_probe(margin = 0) {
 module rail_shelves() {
     for (a = mount_angles)
         mount_at(a)
-            translate([-mount_embed, -(mount_rail_w/2 + mount_stop_over),
-                       -mount_stop_t])
-                cube([mount_embed + mount_rail_t + mount_stop_over,
-                      mount_rail_w + 2*mount_stop_over, mount_stop_t]);
+            rotate([90, 0, 0])
+                linear_extrude(height = mount_rail_w + 2*mount_stop_over,
+                               center = true)
+                    polygon([[-mount_embed, -mount_stop_t],
+                             [0, -mount_stop_t],
+                             [mount_stop_t, 0],
+                             [-mount_embed, 0]]);
 }
 
 module drain_cut() {
     translate([0, 0, -eps]) cylinder(d = drain_d, h = floor_t + 2*eps);
-}
-
-module rail_grown(grow) {
-    // Rail dovetail and shank grown outward by `grow`.
-    linear_extrude(height = mount_rail_h)
-        offset(delta = grow) union() {
-            polygon(rail_profile());
-            translate([-mount_embed, -mount_rail_neck/2])
-                square([mount_embed, mount_rail_neck]);
-        };
 }
 
 module shelf_probe() {
@@ -58,8 +49,7 @@ module shelf_probe() {
     r = r_crest(rz);
     translate([r * cos(a), r * sin(a), rz])
         rotate([0, 0, a])
-            translate([0.5, -0.5, -mount_stop_t + 0.5])
-                cube([2, 1, 1]);
+            translate([2, -0.5, -1]) cube([1, 1, 0.5]);
 }
 
 module floor_collisions() {
@@ -92,22 +82,24 @@ if (check == "liner") {
         cavity_probe(probe_inner);
         smart_pot();
     }
-} else if (check == "parts") {
-    // The clip seated on the rim rail clears the pot shell and the rail.
+} else if (check == "sbox") {
+    // The fused sensor box stays clear of the liner cavity and its lid plug
+    // fits the opening.
     intersection() {
-        translate([0, 0, 0.01]) // hair gap above the stop shelf
-            sensor_clip(mount_angles[0]);
+        sbox_at() sbox_cavity();
+        cavity_probe(0);
+    }
+    intersection() {
+        sbox_at() sbox_cavity();
+        liner_solid();
+    }
+    intersection() {
+        sbox_at() translate([sbox_front + 0.05, 0, sbox_h/2])
+            rotate([0, 90, 0]) sbox_lid();
         smart_pot();
     }
-    // A rail grown to just under its designed clearance still fits the clip's
-    // dovetail channel, so the clearance is not silently zeroed.
-    intersection() {
-        sensor_clip(mount_angles[0]);
-        mount_at(mount_angles[0]) rail_grown(0.30);
-    }
 } else if (check == "rail") {
-    // The rail's stop shelf rides 18 mm below the rim at every liner size, so
-    // the pot and the clip agree on the mount height.
+    // The rail's stop shelf rides 18 mm below the rim at every liner size.
     difference() {
         shelf_probe();
         smart_pot();

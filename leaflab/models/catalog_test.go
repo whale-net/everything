@@ -240,7 +240,7 @@ func TestCatalogueFamiliesGroupLikeModels(t *testing.T) {
 		"breakout_box":     {"Mux", "Sensor"},
 		"breakout_carrier": {"Board reference", "Carrier", "Accessories"},
 		"sensor_hub":       {"Hub bodies", "Lids"},
-		"smart_pot":        {"Shell", "Sensor clip", "Feet"},
+		"smart_pot":        {"Shell", "Sensor box", "Port blanks", "Feet"},
 	}
 	for _, enc := range Enclosures() {
 		for _, m := range enc.Models {
@@ -328,7 +328,7 @@ func TestPackagedSTLsMatchScadOutputsAndParse(t *testing.T) {
 			})
 		}
 	}
-	assert.Equal(t, 15, models)
+	assert.Equal(t, 17, models)
 }
 
 var (

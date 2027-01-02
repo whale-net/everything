@@ -65,6 +65,8 @@ const (
 	sensorDimsDep = "breakout_box/sensor_dims.scad"
 	perfboardDep  = "breakout_carrier/perfboard.scad"
 	mountDep      = "smart_pot/mount.scad"
+	portsDep      = "smart_pot/ports.scad"
+	sboxDep       = "smart_pot/sbox.scad"
 
 	materialPLAOrPETG = "PLA or PETG"
 	supportsNone      = "None"
@@ -341,12 +343,12 @@ var catalog = []Enclosure{
 	{
 		ID:    "smart_pot",
 		Name:  "Smart pot",
-		Holds: "90/120 mm nursery pot liner, TCA9548A mux and clip-mounted SHT31-D, BH1750 and optional soil probe",
+		Holds: "90/120 mm nursery pot liner, TCA9548A mux, fused bottom sensor box for SHT31-D and BH1750, and optional soil probe",
 		Models: []Model{
 			{
 				ID:          "smart_pot",
 				Name:        "Smart-pot outer shell",
-				Description: "Fluted pot shell with a round liner cavity, side mux bay for a TCA9548A, dished drain base and two shared dovetail rim rails.",
+				Description: "Fluted pot shell that prints base first with no supports: chamfered side mux bay with side cable slots, a fused bottom sensor box, a dished drain base and optional dovetail rim rails.",
 				Enclosure:   "smart_pot",
 				Family:      "Shell",
 				Quantity:    "1",
@@ -359,36 +361,61 @@ var catalog = []Enclosure{
 					"90/120 mm tapered nursery pot liner",
 				},
 				ScriptPath: "smart_pot/smart_pot.scad",
-				ScriptDeps: []string{mountDep},
+				ScriptDeps: []string{mountDep, portsDep, sboxDep},
 				Parameters: []Parameter{
-					withMates(paramLinerBaseD, "sensor_clip"),
-					withMates(paramLinerTopD, "sensor_clip"),
-					withMates(paramLinerH, "sensor_clip"),
+					paramLinerBaseD,
+					paramLinerTopD,
+					paramLinerH,
+					paramMountCount,
 				},
 				FixedNote: fixedSmartPotBay,
 			},
 			{
-				ID:          "sensor_clip",
-				Name:        "Clip-on sensor housing",
-				Description: "Clip-on housing that slides onto either pot rim rail, with open-front nooks for the SHT31-D and BH1750 and a centre soil-probe exit.",
+				ID:          "pot_sensor_lid",
+				Name:        "Bottom sensor-box lid",
+				Description: "Vented friction-fit lid for the fused bottom sensor box; covers the SHT31-D and BH1750 cavity.",
 				Enclosure:   "smart_pot",
-				Family:      "Sensor clip",
+				Family:      "Sensor box",
 				Quantity:    "1",
 				Orientation: "Upright",
 				Supports:    supportsNone,
 				Material:    materialPLAOrPETG,
-				Hardware: []string{
-					"SHT31-D sensor breakout",
-					"BH1750 sensor breakout",
-					"Optional capacitive soil-moisture probe",
-				},
-				ScriptPath: "smart_pot/sensor_clip.scad",
-				ScriptDeps: []string{mountDep},
-				Parameters: []Parameter{
-					withMates(paramLinerBaseD, "smart_pot"),
-					withMates(paramLinerTopD, "smart_pot"),
-					withMates(paramLinerH, "smart_pot"),
-				},
+				Hardware:    []string{"None"},
+				ScriptPath:  "smart_pot/pot_sensor_lid.scad",
+				ScriptDeps:  []string{sboxDep},
+				NoParametersNote: noParamsSensorLid,
+			},
+			{
+				ID:               "cable_blank",
+				Name:             "Cable-slot blank",
+				Description:      "Friction-fit blank that closes an unused mux-bay cable slot.",
+				Enclosure:        "smart_pot",
+				Family:           "Port blanks",
+				Quantity:         "1 per unused slot",
+				QuantityNote:     "Optional; print one for each cable slot you leave unused.",
+				Orientation:      "Upright",
+				Supports:         supportsNone,
+				Material:         materialPLAOrPETG,
+				Hardware:         []string{"None"},
+				ScriptPath:       "smart_pot/cable_blank.scad",
+				ScriptDeps:       []string{portsDep},
+				NoParametersNote: noParamsCableBlank,
+			},
+			{
+				ID:               "power_blank",
+				Name:             "Power-slot blank",
+				Description:      "Friction-fit blank that closes the mux-bay power-in slot.",
+				Enclosure:        "smart_pot",
+				Family:           "Port blanks",
+				Quantity:         "1",
+				QuantityNote:     "Optional; print if the power-in slot is left unused.",
+				Orientation:      "Upright",
+				Supports:         supportsNone,
+				Material:         materialPLAOrPETG,
+				Hardware:         []string{"None"},
+				ScriptPath:       "smart_pot/power_blank.scad",
+				ScriptDeps:       []string{portsDep},
+				NoParametersNote: noParamsPowerBlank,
 			},
 			{
 				ID:               "feet",

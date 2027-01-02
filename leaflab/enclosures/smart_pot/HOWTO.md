@@ -1,14 +1,17 @@
 # Smart-pot how-to manual
 
-This is the build and wiring walkthrough for the smart pot and its clip-on
-sensor housing. Read it once before printing, then follow the steps in order.
+This is the build and wiring walkthrough for the smart pot and its fused bottom
+sensor box. Read it once before printing, then follow the steps in order.
 
 ## What you need
 
 **Printed parts** (`bazel build //leaflab/enclosures/smart_pot:all`):
 
-- `smart_pot.stl` — outer shell, mux bay, and the two rim mount rails
-- `sensor_clip.stl` — clip-on housing for the local sensors and cable exits
+- `smart_pot.stl` — outer shell, mux bay with side ports, fused bottom sensor
+  box, and optional rim mount rails
+- `pot_sensor_lid.stl` — vented friction-fit lid for the sensor box
+- `cable_blank.stl` — optional blank for an unused cable slot
+- `power_blank.stl` — optional blank for the power-in slot
 - `feet.stl` — optional glue-in feet
 
 **Hardware:**
@@ -21,25 +24,22 @@ sensor housing. Read it once before printing, then follow the steps in order.
 - BH1750 light-sensor breakout
 - Optional capacitive soil-moisture probe
 - ESP32 / sensorboard, jumper wires, and the PSU you are already using
-- A chopstick (only when the future elevated-light holder is added)
 - 4 × foot pegs if you want extra clearance off wet surfaces
 
 ## 1. Print
 
 ![The printed smart-pot shell with fluted sides, mux bay, and rim mount rails](smart-pot.png)
 
-Print everything upright in PLA or PETG at 0.2 mm layers with three walls. No
-supports are needed: the dished underside slopes up toward the center, and the
-clip's dovetail channel is open top and bottom.
+Print the shell upright, base on the bed, in PLA or PETG at 0.2 mm layers with
+three walls. No supports are needed: the dished underside, the mux bay
+underside, the rim rail undersides and the rail stop shelf are all 45°
+chamfers. Print the lid and any blanks flat, plate down, plug up.
 
-Rim-down (top of the pot on the bed) is the other way to print the shell: the
-mux bay's roof and its opening lip are ramped at 45°, so the bay prints
-unsupported. Only the liner cavity's floor, a wide horizontal span, still needs
-support in that orientation.
+Set `mount_count=0` on the model page if you want no rim rails.
 
-Check in the slicer that the clip's dovetail channel on the back is open and
-that the two sensor nooks face outward. The clip back is cut 0.3 mm larger than
-the pot shell so it slides onto the fluted wall without scraping.
+The assembled result should look like this:
+
+![Assembly preview: mux in its bay, sensors in the fused box, soil probe, leads to the controller board](smart-pot-preview.png)
 
 ## 2. Prepare the pot
 
@@ -49,8 +49,8 @@ the pot shell so it slides onto the fluted wall without scraping.
 
 0. If your liner is not the default 90/120 × 100 mm pot, measure it across the
    outside at the flat base, across the outside at the rim, and from base to
-   rim, then re-render both the pot and the clip with those values (see the
-   parameter table in [README.md](README.md#customizing-the-liner-size)).
+   rim, then re-render the pot with those values (see the parameter table in
+   [README.md](README.md#customizing-the-liner-size)).
 1. Drop the nursery pot liner straight into the shell. Its base should rest on
    the four interior standoffs, leaving a 6 mm air and water gap under it. The
    shell's bottom drain hole lines up under the center.
@@ -65,75 +65,69 @@ puddle.
 
 ## 3. Load the mux
 
+![The mux bay: power-in slot on the -Y wall, two cable slots on each side wall](smart-pot-mux-bay.png)
+
 1. Screw the TCA9548A onto the four bosses in the side bay with M3 screws
    (the 2.8 mm pilots self-tap).
-2. Feed the main bus (VIN GND SDA SCL) through the Ø6 hole in the bay floor.
-   Feed the channel jumpers through the four Ø4.2 holes on the opposite wall.
-   The optional soil probe lead goes through the center Ø6 floor hole.
-3. Leave the bay opening clear until the clip is on; the sensor plugs route
-   through it.
+2. Feed the main bus (VIN GND SDA SCL) out through the 12 × 10 mm power slot on
+   the -Y wall.
+3. Feed the channel jumper leads out through the 10 × 8 mm cable slots on
+   either side wall. Slots you do not use get a `cable_blank` (and the power
+   slot a `power_blank`) pressed in; the plug is 0.3 mm undersize for a
+   friction fit.
 
-## 4. Load the sensor clip
+## 4. Load the fused sensor box
 
-![The clip housing: two open-front sensor nooks, roof, and floor cable exits](sensor-clip.png)
+![The fused bottom sensor box with the SHT31-D and BH1750 inside and the vented lid lifted off](smart-pot-sensor-box.png)
 
-With the clip off the pot, facing its two open nooks toward you:
+With the pot base on the bench, the sensor box is the open-front cavity low on
+one side wall:
 
-| Nook | Sensor | Nook size | Cable exit |
-| --- | --- | --- | --- |
-| Left | SHT31-D (VIN GND SCL SDA) | 14 × 12 mm | Ø4.5 floor hole |
-| Right | BH1750 (VCC GND SCL SDA ADD) | 17 × 13 mm | Ø4.5 floor hole |
-| Center | Soil-probe cable | — | Ø6 floor hole |
+| Position | Board | Lead exit |
+| --- | --- | --- |
+| Box left | SHT31-D (12 × 10) | Ø4.5 top exit |
+| Box right | BH1750 (13.9 × 10.5) | Ø4.5 top exit |
+| Box centre | Soil-probe cable | Ø6 top exit |
 
-1. Seat the SHT31-D and BH1750 boards in their nooks, component faces pointing
-   outward, and thread each lead out its own Ø4.5 floor hole.
-2. Thread the soil-probe cable (if used) through the center Ø6 hole. The probe
-   is analog — it does **not** go to the I2C mux; it runs to an ADC-capable pin
-   on the ESP32. The clip only carries its cable.
-3. Let the leads hang a few centimeters out of the clip floor exits.
+1. Seat the SHT31-D and BH1750 boards side by side with their component faces
+   outward.
+2. Thread each sensor lead out its Ø4.5 top exit; the leads run up the shell to
+   the mux bay.
+3. Thread the soil-probe cable through the Ø6 top exit and stand the probe in
+   the liner.
+4. Press the vented lid into the opening, plate flush with the box face.
 
-## 5. Clip it on and wire it up
+## 5. Wire it up
 
-![The clip seated on the mux-side rim rail directly above the mux bay](smart-pot-clip.png)
-
-1. Hold the clip above the mux-side rail (the rail at 0° directly above the
-   bay) with its dovetail channel on the back aligned over the rail.
-2. Slide the clip downward until its bottom rests on the rail's stop shelf. It
-   should sit against the fluted shell with a small uniform gap, and the sensor
-   fronts should face outward.
-3. Plug the SHT31-D and BH1750 leads into the mux channel headers on the board
-   below:
+1. Plug the SHT31-D and BH1750 leads into the mux channel headers:
    - Channel 0 (SD0/SC0) → SHT31-D
    - Channel 1 (SD1/SC1) → BH1750
    - Channel 2/3 → spare / future elevated light sensor
+2. The soil probe is analog: it does **not** go to the I2C mux. Run its lead to
+   an ADC-capable pin on the ESP32.
+3. Run the main bus cable from the power slot out to the ESP32 board.
 4. Power the mux and scan the I2C bus: the mux answers at its base address
    (0x70 by default; A0–A2 set the address), and the sensors answer behind
    their selected channel.
 
-The clip slides off upward if you need to reconnect a lead; the second rail at
-180° is left empty for the future chopstick light-sensor holder.
+The rim rails are left empty for future accessories such as the chopstick
+light-sensor holder.
 
 ## 6. Daily use
 
 - Water the liner pot, not the shell. Runoff flows under the liner and out the
-  bottom drain; sensors stay in their roofed nooks off the shell surface.
-- The SHT31-D needs air exchange; keep the liner rim from pressing against the
-  clip's front opening.
-- The BH1750 reads the light at the pot side. When the elevated holder is added,
-  slide it onto the opposite rail, stand a chopstick in it, and move the light
-  sensor to the top so the reading reflects the canopy rather than the side of
-  the pot.
+  bottom drain; the sensor box sits above the bench and off the runoff.
+- The SHT31-D needs air exchange; keep the vented lid clear.
+- The BH1750 reads the light at the pot side. Move it to an elevated holder on
+  a rim rail when the light sensor needs the canopy reading.
 
 ## Troubleshooting
 
-- **Clip won't slide on:** check the back cut — the clip must be printed without
-  supports and without elephant-foot compensation shrinking the channel; remove
-  any brim from the dovetail.
-- **Clip rattles:** reprint the clip slightly tighter by lowering
-  `mount_clearance` in `mount.scad` (for example 0.25), or add a small tape shim
-  on the rail.
-- **No mux on the bus:** confirm VIN and GND at the Ø6 main-bus exit and that
-  A0–A2 are strapped as you expect.
-- **Humidity reads high:** water got into the clip or the liner is sitting too
-  close to the nook; dry the clip and check that the roof overhang faces up and
-  the floor drain slots are clear.
+- **Lid won't stay in:** check that no brim or elephant foot shrank the plug;
+  add a strip of tape to the plug side.
+- **Mux bay slots tight:** file the slot edges or lower `blank_clearance` in
+  `ports.scad` to 0.2 for a looser blank.
+- **No mux on the bus:** confirm VIN and GND at the power slot and that A0–A2
+  are strapped as you expect.
+- **Humidity reads high:** water got into the sensor box; dry it and check the
+  lid vents and the box top exits are clear.

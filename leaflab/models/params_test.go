@@ -36,8 +36,10 @@ func TestParameterJSONShape(t *testing.T) {
 }
 
 var paramsTestExpected = map[string][]string{
-	"smart_pot":         {"liner_base_d", "liner_top_d", "liner_h"},
-	"sensor_clip":       {"liner_base_d", "liner_top_d", "liner_h"},
+	"smart_pot":         {"liner_base_d", "liner_top_d", "liner_h", "mount_count"},
+	"pot_sensor_lid":    nil,
+	"cable_blank":       nil,
+	"power_blank":       nil,
 	"mux_box":           {"mux_board_l", "mux_board_w", "mux_hole_inset"},
 	"mux_lid":           {"mux_board_l", "mux_board_w"},
 	"hub_body":          {"mux_board_l", "mux_board_w", "mux_hole_inset"},
@@ -55,14 +57,10 @@ var paramsTestExpected = map[string][]string{
 
 var paramsTestMates = map[string]map[string][]string{
 	"smart_pot": {
-		"liner_base_d": {"sensor_clip"},
-		"liner_top_d":  {"sensor_clip"},
-		"liner_h":      {"sensor_clip"},
-	},
-	"sensor_clip": {
-		"liner_base_d": {"smart_pot"},
-		"liner_top_d":  {"smart_pot"},
-		"liner_h":      {"smart_pot"},
+		"liner_base_d": {},
+		"liner_top_d":  {},
+		"liner_h":      {},
+		"mount_count":  {},
 	},
 	"mux_box": {
 		"mux_board_l":    {"mux_lid"},
@@ -160,7 +158,7 @@ func TestParametersValidNamesAndBounds(t *testing.T) {
 				assert.Regexpf(t, paramsTestNameRE, p.Name, "model %s parameter name", m.ID)
 				assert.NotEmptyf(t, p.Label, "model %s parameter %s Label", m.ID, p.Name)
 				assert.NotEmptyf(t, p.Measure, "model %s parameter %s Measure", m.ID, p.Name)
-				assert.Equalf(t, "mm", p.Unit, "model %s parameter %s Unit", m.ID, p.Name)
+				assert.Containsf(t, []string{"mm", "count"}, p.Unit, "model %s parameter %s Unit", m.ID, p.Name)
 				assert.LessOrEqualf(t, p.Min, p.Default, "model %s parameter %s min <= default", m.ID, p.Name)
 				assert.LessOrEqualf(t, p.Default, p.Max, "model %s parameter %s default <= max", m.ID, p.Name)
 				paramsTestOnGrid(t, p.Name, p.Min, p.Min, p.Step)
@@ -309,7 +307,7 @@ func TestParameterMateGroupsMatchExpected(t *testing.T) {
 }
 
 func TestParameterNotesCoverFixedPartsAndNoParameterModels(t *testing.T) {
-	for _, id := range []string{"feet", "port_blank", "hub_lid_humid"} {
+	for _, id := range []string{"feet", "port_blank", "hub_lid_humid", "pot_sensor_lid", "cable_blank", "power_blank"} {
 		m, ok := ByID(id)
 		require.Truef(t, ok, "ByID(%q)", id)
 		assert.Emptyf(t, m.Parameters, "model %s must offer no parameters", id)
