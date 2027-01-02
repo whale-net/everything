@@ -265,3 +265,10 @@ while one is kept asks the operator to retry or discard it first. Retry
 sends the same recording to the provider again, which is a new request and
 is charged again. With the audio store unavailable, Retry still works until
 the page is left.
+
+## Listening
+
+Anyone who may read a session can play a stored reply aloud from the play
+control on each assistant reply. The page keeps one audio element for all
+playback, outside `#transcript`, so live transcript updates never interrupt
+it. Two tabs on one session may both play; that is accepted.

@@ -1,0 +1,42 @@
+package components
+
+// ReplyPlayer mounts the page's single audio element and the small status
+// region for reading replies aloud. SessionDetail renders it outside
+// #transcript and #composer-slot for every viewer, so live transcript swaps
+// never replace the audio element or lose playback state.
+templ ReplyPlayer(sessionID string) {
+	<div id="reply-player" data-reply-player data-voice-session={ sessionID } class="mt-2">
+		<audio id="reply-audio" data-reply-audio preload="none"></audio>
+		<div
+			id="reply-player-status"
+			role="status"
+			aria-live="polite"
+			aria-atomic="true"
+			class="text-sm text-base-content/70"
+		>
+			<span data-reply-player-message></span>
+		</div>
+	</div>
+	<script type="module">
+		import { createPlayer } from "/static/voice/player.js";
+		(function() {
+			if (window.__whagentReplyPlayer) { return; }
+			var audio = document.getElementById("reply-audio");
+			if (!audio) { return; }
+			window.__whagentReplyPlayer = createPlayer({
+				audio: audio,
+				fetch: window.fetch.bind(window),
+				clock: function() { return Date.now(); },
+			});
+		})();
+	</script>
+}
+
+// replyPlayIcon is the speaker glyph for a reply's play control.
+templ replyPlayIcon() {
+	<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+		<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+		<path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+		<path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+	</svg>
+}
