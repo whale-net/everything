@@ -139,6 +139,36 @@ func TestVoiceStatusRetryAndDiscardControls(t *testing.T) {
 	}
 }
 
+func TestVoiceStatusAutoSendToggle(t *testing.T) {
+	status := renderVoiceStatus(t, "sess-1")
+	for _, want := range []string{
+		`data-voice-auto-send`,
+		`type="checkbox"`,
+		`class="toggle"`,
+		`aria-label="Auto-send transcriptions"`,
+		`Auto-send`,
+		`/static/voice/voice_prefs.js`,
+		`getPref("auto-send")`,
+		`setPref("auto-send"`,
+		`addEventListener("change"`,
+	} {
+		if !strings.Contains(status, want) {
+			t.Errorf("VoiceStatus missing auto-send markup/wiring %q", want)
+		}
+	}
+
+	body := renderOwnerVoiceControls(t, "running")
+	formIndex := strings.Index(body, `id="turn-composer"`)
+	formEndRel := strings.Index(body[formIndex:], `</form>`)
+	autoSendIndex := strings.Index(body, `data-voice-auto-send`)
+	if formIndex < 0 || formEndRel < 0 || autoSendIndex < 0 {
+		t.Fatalf("missing composer form or auto-send toggle: %s", body)
+	}
+	if autoSendIndex < formIndex+formEndRel {
+		t.Errorf("auto-send toggle must sit outside #turn-composer so a send does not reset it")
+	}
+}
+
 func TestOwnerControlsPlaceVoiceStatusOutsideComposerForm(t *testing.T) {
 	body := renderOwnerVoiceControls(t, "running")
 

@@ -30,6 +30,7 @@ sh_test(
         "recorder_test.mjs",
         "signout.js",
         "signout_test.mjs",
+        "voice_prefs.js",
         "//tools/openscad:node_bin",
     ],
 )

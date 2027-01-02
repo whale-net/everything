@@ -3,6 +3,7 @@
 // drive every state without a DOM or microphone.
 
 import { AUDIO_TTL_MS } from "./audio_store.js";
+import { getPref } from "./voice_prefs.js";
 
 export const RECORDER_STATES = Object.freeze({
   IDLE: "idle",
@@ -148,6 +149,7 @@ export function createRecorder(deps = {}) {
   const nowMs = typeof deps.now === "function" ? deps.now : () => Date.now();
   const audioStore = deps.audioStore || null;
   let audioStoreUsable = Boolean(audioStore);
+  const readPref = typeof deps.getPref === "function" ? deps.getPref : getPref;
 
   let state = {
     status: RECORDER_STATES.IDLE,
@@ -485,6 +487,36 @@ export function createRecorder(deps = {}) {
     return null;
   }
 
+  function findComposerForm(textarea) {
+    if (typeof deps.getComposerForm === "function") return deps.getComposerForm();
+    if (textarea && textarea.form) return textarea.form;
+    if (!doc) return null;
+    try {
+      if (typeof doc.getElementById === "function") {
+        const form = doc.getElementById("turn-composer");
+        if (form) return form;
+      }
+      if (textarea && typeof textarea.closest === "function") {
+        const form = textarea.closest("form");
+        if (form) return form;
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
+  function submitComposer(textarea) {
+    const form = findComposerForm(textarea);
+    if (!form || typeof form.requestSubmit !== "function") return false;
+    try {
+      form.requestSubmit();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   function insertText(textarea, text) {
     const existing = typeof textarea.value === "string" ? textarea.value : "";
     let combined;
@@ -648,6 +680,7 @@ export function createRecorder(deps = {}) {
       return;
     }
     insertText(textarea, text);
+    if (readPref("auto-send")) submitComposer(textarea);
     finishUploadSuccess(upload);
   }
 
