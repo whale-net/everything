@@ -370,7 +370,8 @@ and clears that message.
 ## Native route
 
 Measurements of one speech-to-speech route, taken before anything is built on
-it. **The route is not selected yet:** checks 1 and 6 below are not met.
+it. The route is selected on these results plus two decisions by the product
+owner on 2027-01-02, marked in checks 1 and 6.
 
 Route: `elevenlabs/realtime-v1-mini`, pinned to ElevenLabs with no fallback,
 over OpenRouter Realtime (Alpha, `wss://openrouter.ai/api/alpha/realtime`).
@@ -380,13 +381,13 @@ are in `whagent_net/llm/testdata/native/`.
 
 | # | Check | Result | Runs |
 |---|---|---|---|
-| 1 | Model and provider confirmed before audio, no alternate | **Partly.** `session.created` names the model (`eleven_realtime_v1_mini`) before any audio. Nothing names the provider until the charge record, which said ElevenLabs every time. Pinning a provider that does not serve the model was refused (HTTP 404), so a pin is not bypassed. | 3-17 |
+| 1 | Model and provider confirmed before audio, no alternate | Accepted by decision. `session.created` names the model (`eleven_realtime_v1_mini`) before any audio. Nothing names the provider until the charge record, which said ElevenLabs every time. Pinning a provider that does not serve the model was refused (HTTP 404), so a pin is not bypassed. The owner accepts the pin as confirmation. | 3-17 |
 | 2 | Audio accepted while a reply plays | Met. Speech sent during a reply was transcribed correctly in all 6 runs and answered correctly in 4; see "Asking again". | 7, 11-15 |
 | 3 | A reply can be interrupted | Met. `response.cancel` ended the reply in 64-93 ms with no audio after it, 6 of 6. | 7, 11-15 |
 | 4 | Both transcripts | Met. The speaker's words arrived 1-40 ms after the commit was acknowledged. | 4-7, 9-15 |
 | 5 | Only offered tools, complete arguments | Met in one run. The offered tool was called with complete arguments in `response.function_call_arguments.done`. Asked for a tool that was not offered, the model declined. | 9 |
-| 6 | Required privacy in force | **Not met.** The endpoint is on OpenRouter's zero-retention list, but the key did not require zero retention (`data_policy.zdr_required.other` was false in `GET /api/v1/key`). | none |
-| 7 | Account guardrails apply | Partly. A key with a USD 1 budget was refused a connection (HTTP 403). Other guardrails are not tested. | 1, 2 |
+| 6 | Required privacy in force | **Waived by decision, not proven.** Zero retention is not required for this route. It was off for the test key (`data_policy.zdr_required.other` was false in `GET /api/v1/key`), so the provider may keep audio and words. An agent that requires zero retention cannot use this route. | none |
+| 7 | Account guardrails apply | Met for the one limit on this key: with a USD 1 budget it was refused a connection (HTTP 403). Other guardrails are not tested. | 1, 2 |
 | 8 | Nothing generated until asked; refused speech kept out | Met, by clearing before commit or by using a new connection. See "Refusing speech". | 6, 10 |
 | 9 | One traceable charge per connection | Met for normal, interrupted and idle connections. See "Charges". | 3-16 |
 | 10 | Closing stops billing | Met, with a tail after some interruptions. See "Charges". | 7-16 |
