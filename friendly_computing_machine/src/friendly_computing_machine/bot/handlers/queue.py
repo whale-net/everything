@@ -29,6 +29,11 @@ from friendly_computing_machine.src.friendly_computing_machine.db.dal.ping_queue
     record_late_interest,
     withdraw_queue,
 )
+from friendly_computing_machine.src.friendly_computing_machine.ping.answer_limits import (
+    MAX_ARRIVAL_MINUTES,
+    MAX_NOTE_LENGTH,
+    MIN_ARRIVAL_MINUTES,
+)
 from friendly_computing_machine.src.friendly_computing_machine.ping.queue_message_edits import (
     redraw_queue_message,
 )
@@ -59,8 +64,8 @@ PING_QUEUE_GROUPS_BLOCK = "ping_queue_groups"
 PING_QUEUE_JOIN_OPTION_CALLBACK = "ping_queue_join_option_modal"
 PING_QUEUE_ETA_MINUTES_BLOCK = "ping_queue_eta_minutes"
 PING_QUEUE_ETA_NOTE_BLOCK = "ping_queue_eta_note"
-MIN_ETA_MINUTES = 1
-MAX_ETA_MINUTES = 180
+MIN_ETA_MINUTES = MIN_ARRIVAL_MINUTES
+MAX_ETA_MINUTES = MAX_ARRIVAL_MINUTES
 _VALUE = "value"
 
 DEFAULT_DURATION_MINUTES = 10
@@ -592,7 +597,7 @@ def build_join_option_modal(queue_id, team_id):
                 "element": {
                     "type": "plain_text_input",
                     "action_id": _VALUE,
-                    "max_length": 120,
+                    "max_length": MAX_NOTE_LENGTH,
                     "placeholder": _plain("e.g. I will join but need 20 minutes"),
                 },
             },
