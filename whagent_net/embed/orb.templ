@@ -1,0 +1,37 @@
+package embed
+
+// orbButton is the floating button and the slot its panel loads into. The
+// panel loads on the first click, so the host page makes no assistant request
+// when it renders. Styles use fixed sizes and box-sizing so host CSS is less
+// likely to push the panel past a 360px viewport.
+templ orbButton(open templ.Attributes) {
+	<style>
+		.wa-orb-button, .wa-orb-panel, .wa-orb-panel * { box-sizing: border-box; }
+		.wa-orb-button { position: fixed; right: 1rem; bottom: 1rem; z-index: 2147483000; padding: 0.5rem 0.875rem; font: 600 0.875rem/1.2 system-ui, sans-serif; color: #fff; background: #1f4d7a; border: 0; border-radius: 999px; cursor: pointer; }
+		#wa-orb-panel { position: fixed; right: 1rem; bottom: 4rem; z-index: 2147483000; width: min(22rem, calc(100vw - 2rem)); max-width: calc(100vw - 2rem); }
+		.wa-orb-panel { display: flex; flex-direction: column; gap: 0.5rem; max-height: calc(100vh - 6rem); padding: 0.75rem; min-width: 0; font: 0.875rem/1.4 system-ui, sans-serif; color: #111; background: #fff; border: 1px solid #9aa4ae; border-radius: 0.5rem; overflow: hidden; }
+		.wa-orb-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; min-width: 0; }
+		.wa-orb-close { padding: 0.25rem 0.5rem; font: inherit; color: #111; background: #eef1f4; border: 1px solid #9aa4ae; border-radius: 0.25rem; cursor: pointer; }
+		.wa-orb-notice { margin: 0; max-width: 100%; overflow-wrap: anywhere; }
+		.wa-orb-messages { flex: 1 1 auto; min-height: 0; max-width: 100%; overflow-x: hidden; overflow-y: auto; overflow-wrap: anywhere; }
+		.wa-orb-input { display: block; width: 100%; max-width: 100%; min-width: 0; font: inherit; resize: none; }
+	</style>
+	<button type="button" class="wa-orb-button" { open... }>Assistant</button>
+	<div id="wa-orb-panel"></div>
+}
+
+// orbPanel is the panel shell. Its conversation body is filled in later; the
+// standing notice stays visible whenever the panel is open.
+templ orbPanel(prefix string, notice string) {
+	<section class="wa-orb-panel" aria-label="Assistant">
+		<div class="wa-orb-head">
+			<span>Assistant</span>
+			<button type="button" class="wa-orb-close" hx-get={ prefix + "/panel/close" } hx-target="#wa-orb-panel" hx-swap="innerHTML">Close</button>
+		</div>
+		if notice != "" {
+			<p class="wa-orb-notice">{ notice }</p>
+		}
+		<div class="wa-orb-messages" id="wa-orb-messages"></div>
+		<textarea class="wa-orb-input" aria-label="Message" rows="2" disabled></textarea>
+	</section>
+}
