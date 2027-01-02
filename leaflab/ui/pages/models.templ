@@ -7,6 +7,7 @@ import "github.com/whale-net/everything/libs/go/htmxui"
 type ModelPagePart struct {
 	ID           string
 	Name         string
+	Family       string
 	Description  string
 	Quantity     string
 	QuantityNote string
@@ -21,21 +22,29 @@ type ModelPagePart struct {
 	STLFileName  string
 }
 
+// ModelPageFamily groups like models inside one enclosure.
+type ModelPageFamily struct {
+	Name   string
+	Models []ModelPagePart
+}
+
 // ModelPageEnclosure groups the catalogue models for one enclosure.
 type ModelPageEnclosure struct {
-	ID     string
-	Name   string
-	Holds  string
-	Models []ModelPagePart
+	ID       string
+	Name     string
+	Holds    string
+	Families []ModelPageFamily
+	Models   []ModelPagePart
 }
 
 // ModelsPageData is what the models list page renders.
 type ModelsPageData struct {
-	Title      string
-	Username   string
-	Theme      string
-	Themes     []htmxui.Theme
-	Enclosures []ModelPageEnclosure
+	Title            string
+	Username         string
+	Theme            string
+	Themes           []htmxui.Theme
+	Enclosures       []ModelPageEnclosure
+	GalleryScriptURL string
 }
 
 // ModelParameterView is one adjustable dimension on the model detail page.
@@ -87,12 +96,22 @@ templ ModelsPage(data ModelsPageData) {
 					<h2 class="text-xl font-semibold">{ enclosure.Name }</h2>
 					<p class="text-sm text-base-content/70">Holds: { enclosure.Holds }</p>
 				</header>
-				<div class="grid gap-4 sm:grid-cols-2">
-					for _, part := range enclosure.Models {
-						@modelPartCard(part)
-					}
-				</div>
+				for _, family := range modelPageFamilies(enclosure) {
+					<section class="space-y-3" data-family={ family.Name }>
+						if family.Name != "" {
+							<h3 class="text-lg font-semibold">{ family.Name }</h3>
+						}
+						<div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+							for _, part := range family.Models {
+								@modelPartCard(part)
+							}
+						</div>
+					</section>
+				}
 			</section>
+		}
+		if data.GalleryScriptURL != "" {
+			<script type="module" src={ templ.URL(data.GalleryScriptURL) }></script>
 		}
 	}
 }
@@ -209,11 +228,20 @@ templ ModelDetailPage(data ModelDetailPageData) {
 							<p class="text-sm text-base-content/70">Holds: { data.EnclosureHolds }</p>
 						}
 					</header>
-					<ul class="grid gap-1 sm:grid-cols-2">
-						for _, sibling := range data.Siblings {
-							<li><a class="link link-hover block rounded-box px-2 py-1 hover:bg-base-200" href={ templ.URL(sibling.Href) }>{ sibling.Name }</a></li>
+					<div class="space-y-3">
+						for _, family := range modelPageSiblingFamilies(data.Siblings) {
+							<div class="space-y-1">
+								if family.Name != "" {
+									<h3 class="text-sm font-semibold text-base-content/70">{ family.Name }</h3>
+								}
+								<ul class="grid gap-1 sm:grid-cols-2">
+									for _, sibling := range family.Models {
+										<li><a class="link link-hover block rounded-box px-2 py-1 hover:bg-base-200" href={ templ.URL(sibling.Href) }>{ sibling.Name }</a></li>
+									}
+								</ul>
+							</div>
 						}
-					</ul>
+					</div>
 				</div>
 			</section>
 		}
@@ -274,12 +302,19 @@ templ ModelNotFoundPage(data ModelsPageData) {
 }
 
 templ modelPartCard(part ModelPagePart) {
-	<article class="card h-full bg-base-100 border border-base-300 shadow-sm transition-shadow hover:shadow-md" data-model-id={ part.ID }>
+	<article class="card h-full overflow-hidden bg-base-100 border border-base-300 shadow-sm transition-shadow hover:shadow-md" data-model-id={ part.ID }>
+		<figure class="relative aspect-[4/3] w-full border-b border-base-300 bg-base-200" data-model-thumb data-model-id={ part.ID } data-stl-url={ part.STLURL }>
+			<canvas class="block h-full w-full" width="320" height="240" role="img" aria-label={ "3D preview of " + part.Name } data-model-canvas hidden></canvas>
+			<div class="flex h-full w-full flex-col items-center justify-center gap-1 p-3 text-center" data-model-fallback>
+				<span class="text-xs font-semibold uppercase tracking-wide text-base-content/50">3D preview</span>
+				<span class="text-xs text-base-content/60">Open the model to download the STL or adjust its size.</span>
+			</div>
+		</figure>
 		<div class="card-body gap-3">
 			<div class="flex flex-wrap items-start gap-2">
-				<h3 class="card-title flex-1 text-lg">
+				<h4 class="card-title flex-1 text-lg">
 					<a class="link link-hover" href={ templ.URL(part.Href) }>{ part.Name }</a>
-				</h3>
+				</h4>
 				if part.Alternative {
 					<span class="badge badge-warning badge-sm">Alternative</span>
 				}

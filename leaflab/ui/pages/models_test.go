@@ -125,6 +125,54 @@ func TestModelsPageRendersGroupingAndPartFields(t *testing.T) {
 	assert.NotContains(t, body, `id="model-viewer"`, "the list must not mount the 3D viewer")
 }
 
+func TestModelsPageRendersFamilySectionsAndGalleryScript(t *testing.T) {
+	data := ModelsPageData{
+		Title:            "3D models · LeafLab",
+		Username:         "alice",
+		Themes:           htmxui.Themes,
+		GalleryScriptURL: "/models/assets/v1/model_gallery.js",
+		Enclosures: []ModelPageEnclosure{
+			{
+				ID:    "breakout_box",
+				Name:  "Breakout boxes",
+				Holds: "Breakouts",
+				Families: []ModelPageFamily{
+					{
+						Name: "Mux",
+						Models: []ModelPagePart{
+							{ID: "mux_box", Name: "Mux box body", Href: "/models/mux_box", STLURL: "/models/assets/v1/mux_box.stl"},
+							{ID: "mux_lid", Name: "Mux lid", Href: "/models/mux_lid", STLURL: "/models/assets/v1/mux_lid.stl"},
+						},
+					},
+					{
+						Name: "Sensor",
+						Models: []ModelPagePart{
+							{ID: "sensor_box", Name: "Sensor box body", Href: "/models/sensor_box", STLURL: "/models/assets/v1/sensor_box.stl"},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	body := renderModelsCataloguePageForTest(t, data)
+
+	assert.Contains(t, body, `data-family="Mux"`)
+	assert.Contains(t, body, `data-family="Sensor"`)
+	assert.Contains(t, body, `<h3 class="text-lg font-semibold">Mux</h3>`)
+	assert.Contains(t, body, `<h3 class="text-lg font-semibold">Sensor</h3>`)
+	mux := strings.Index(body, `data-family="Mux"`)
+	sensor := strings.Index(body, `data-family="Sensor"`)
+	muxBox := strings.Index(body, `data-model-id="mux_box"`)
+	muxLid := strings.Index(body, `data-model-id="mux_lid"`)
+	sensorBox := strings.Index(body, `data-model-id="sensor_box"`)
+	require.True(t, mux < muxBox && muxBox < muxLid && muxLid < sensor && sensor < sensorBox, "models must render under their family heading in order")
+	assert.Contains(t, body, `<script type="module" src="/models/assets/v1/model_gallery.js"></script>`)
+	assert.Contains(t, body, `data-model-thumb`)
+	assert.Contains(t, body, `data-stl-url="/models/assets/v1/mux_box.stl"`)
+	assert.Contains(t, body, "3D preview", "server-rendered placeholder must exist without JS")
+}
+
 func TestModelDetailPageRendersDownloadViewerAndSiblings(t *testing.T) {
 	data := ModelDetailPageData{
 		Title:          "Mux box body · 3D models · LeafLab",
@@ -133,17 +181,17 @@ func TestModelDetailPageRendersDownloadViewerAndSiblings(t *testing.T) {
 		EnclosureName:  "Breakout boxes",
 		EnclosureHolds: "TCA9548A multiplexer and breakouts",
 		Model: ModelPagePart{
-			ID:           "mux_box",
-			Name:         "Mux box body",
-			Description:  "Mux enclosure body with four bosses.",
-			Quantity:     "1 per mux build",
-			Orientation:  "Bottom down",
-			Supports:     "None",
-			Material:     "PLA or PETG",
-			Hardware:     []string{"TCA9548A I2C mux (HW-617)"},
-			Href:         "/models/mux_box",
-			STLURL:       "/models/assets/v1/mux_box.stl",
-			STLFileName:  "leaflab-mux_box.stl",
+			ID:          "mux_box",
+			Name:        "Mux box body",
+			Description: "Mux enclosure body with four bosses.",
+			Quantity:    "1 per mux build",
+			Orientation: "Bottom down",
+			Supports:    "None",
+			Material:    "PLA or PETG",
+			Hardware:    []string{"TCA9548A I2C mux (HW-617)"},
+			Href:        "/models/mux_box",
+			STLURL:      "/models/assets/v1/mux_box.stl",
+			STLFileName: "leaflab-mux_box.stl",
 		},
 		Siblings: []ModelPagePart{
 			{ID: "mux_lid", Name: "Mux lid", Href: "/models/mux_lid"},

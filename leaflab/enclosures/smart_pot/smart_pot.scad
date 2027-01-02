@@ -35,9 +35,15 @@ board_w = 21.4;           // TCA9548A PCB width (short edge)
 board_h = 31.5;           // TCA9548A PCB length (long edge)
 board_hole_inset = 4.5;   // M3 holes, diagonal corners
 screw_d = 2.8;            // M3 self-tapping pilot
-// Derived: fixed bay height parked just under the rail stop shelf, clearing
-// the standoffs above the floor.
-bay_z = mount_z0 - mount_stop_t - (bay_inner_h/2 + bay_wall) - 0.6;
+// Derived: fixed bay height parked just under the rail stop shelf, with
+// headroom for the roof ramp above the cavity.
+bay_roof_rise = bay_inner_depth + 2 + flute_amp; // 45 deg run, crest to face
+bay_z = mount_z0 - mount_stop_t - bay_roof_rise
+    - (bay_inner_h/2 + bay_wall) - 0.6;
+bay_top_z = bay_z + bay_inner_h/2 + bay_wall;
+bay_x_back = r_crest(bay_top_z) + 2;
+// Opening lip chamfer, capped so the board still passes through the opening.
+bay_lip = bay_inner_h - board_h - 1;
 
 /* [Quality] */
 $fn = 96;
@@ -93,38 +99,50 @@ module standoffs() {
 module bay_solid() {
     // Starts deep inside the wall; the round cavity trims the inside later.
     x0 = r_in(bay_z) - 2;
-    x_back = r_crest(bay_z + bay_inner_h/2 + bay_wall) + 2;
-    x1 = x_back + bay_inner_depth;
+    x1 = bay_x_back + bay_inner_depth;
     ow = bay_inner_w + 2*bay_wall;
     oh = bay_inner_h + 2*bay_wall;
+    roof_x0 = r_mid(bay_top_z);
     translate([x0, -ow/2, bay_z - oh/2]) cube([x1 - x0, ow, oh]);
+    // 45 deg roof from the shell out to the bay face, so the bay carries
+    // itself when the pot prints rim-down.
+    translate([0, ow/2, bay_top_z])
+        rotate([90, 0, 0])
+            linear_extrude(height = ow)
+                polygon([[roof_x0, 0], [x1, 0], [x1, bay_roof_rise]]);
     // Screw bosses around the four M3 holes.
     for (sy = [-1, 1], sz = [-1, 1])
-        translate([x_back, sy * (board_w/2 - board_hole_inset),
+        translate([bay_x_back, sy * (board_w/2 - board_hole_inset),
                    bay_z + sz * (board_h/2 - board_hole_inset)])
             rotate([0, 90, 0]) cylinder(d = 6.5, h = board_standoff);
 }
 
 module bay_cavity() {
-    x_back = r_crest(bay_z + bay_inner_h/2 + bay_wall) + 2;
-    translate([x_back, -bay_inner_w/2, bay_z - bay_inner_h/2])
+    translate([bay_x_back, -bay_inner_w/2, bay_z - bay_inner_h/2])
         cube([bay_inner_depth + eps, bay_inner_w, bay_inner_h]);
+    // Chamfer the opening's lower lip: shortens the overhang the cavity floor
+    // leaves on a rim-down print.
+    translate([0, bay_inner_w/2, bay_z - bay_inner_h/2])
+        rotate([90, 0, 0])
+            linear_extrude(height = bay_inner_w)
+                polygon([[bay_x_back + bay_inner_depth - bay_lip, 0],
+                         [bay_x_back + bay_inner_depth + 1, 0],
+                         [bay_x_back + bay_inner_depth + 1, bay_lip]]);
 }
 
 module bay_holes() {
-    x_back = r_crest(bay_z + bay_inner_h/2 + bay_wall) + 2;
     for (sy = [-1, 1], sz = [-1, 1])
-        translate([x_back + board_standoff - 6,
+        translate([bay_x_back + board_standoff - 6,
                    sy * (board_w/2 - board_hole_inset),
                    bay_z + sz * (board_h/2 - board_hole_inset)])
             rotate([0, 90, 0]) cylinder(d = screw_d, h = 6 + eps);
     // Wire exits in the bay floor: two sensor leads and the soil probe.
     for (y = [-9, 0, 9])
-        translate([x_back + 8, y, bay_z - bay_inner_h/2 - bay_wall - eps])
+        translate([bay_x_back + 8, y, bay_z - bay_inner_h/2 - bay_wall - eps])
             cylinder(d = (y == 0 ? 6 : 4.2), h = bay_wall + 2*eps);
     // Bay floor vent slots.
     for (y = [-10 : 5 : 10])
-        translate([x_back + 15, y - 1.5,
+        translate([bay_x_back + 15, y - 1.5,
                    bay_z - bay_inner_h/2 - bay_wall - eps])
             cube([2, 3, bay_wall + 2*eps]);
 }

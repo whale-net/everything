@@ -99,8 +99,9 @@ module rrect_bounds(x0, x1, y0, y1, r) {
 
 module wire_tunnel(y, length = wall + 2) {
     // Open-topped slot through the divider; leads drop in from above instead
-    // of being threaded through a hole.
-    slot_h = mux_h - floor_t + 1;
+    // of being threaded through a hole. Cut to the taller wing wall so the
+    // slot stays open at the top over the pods.
+    slot_h = max(mux_h, wing_h) - floor_t + 1;
     translate([divider_x0 - 1, y, floor_t])
         rotate([0, 90, 0])
             linear_extrude(height = length)

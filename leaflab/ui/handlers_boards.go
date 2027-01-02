@@ -76,6 +76,8 @@ func (app *App) handleBoardDetail(w http.ResponseWriter, r *http.Request) {
 			tab = pages.TabEdit
 		case q.Get("firmware_error") != "":
 			tab = pages.TabHistory
+		case q.Get("share_error") != "" || q.Get("share_success") != "":
+			tab = pages.TabShare
 		}
 	}
 
@@ -158,6 +160,7 @@ func (app *App) loadBoardPage(w http.ResponseWriter, r *http.Request, boardID in
 		case page.Tab == pages.TabEdit:
 		case page.Tab == pages.TabHistory && owned:
 		case page.Tab == pages.TabSensorHistory && owned:
+		case page.Tab == pages.TabShare && owned:
 		default:
 			page.Tab = pages.TabOverview
 		}

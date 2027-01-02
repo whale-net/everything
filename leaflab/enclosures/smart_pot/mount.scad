@@ -24,7 +24,9 @@ mount_rail_t = 4.0;       // Protrusion from the shell
 mount_rail_w = 20;        // Dovetail width at the outer face
 mount_rail_neck = 14;     // Dovetail width at the shell
 mount_clearance = 0.35;
-mount_embed = 6;          // Rail embed into the shell
+// Deeper than the flute valley (2 * flute_amp) so the shank fuses to the
+// shell everywhere, without reaching through the inner wall.
+mount_embed = 2*flute_amp + wall/2;  // Rail embed into the shell
 mount_stop_t = 2;         // Bottom stop shelf thickness
 mount_stop_over = 2;      // Stop shelf overhang past the rail face
 

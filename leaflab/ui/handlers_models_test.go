@@ -160,8 +160,12 @@ func TestModelsRoute_ListShowsEveryCatalogueModelAndField(t *testing.T) {
 	for _, enclosure := range models.Enclosures() {
 		assert.Contains(t, body, enclosure.Name)
 		assert.Contains(t, body, enclosure.Holds)
+		for _, family := range enclosure.Families() {
+			assert.Contains(t, body, `data-family="`+family.Name+`"`)
+		}
 		total += len(enclosure.Models)
 	}
+	assert.Contains(t, body, `<script type="module" src="`+modelassets.URL("model_gallery.js")+`"></script>`, "list must load the gallery module")
 	require.Equal(t, 15, total, "catalogue unexpectedly changed size")
 
 	cards := modelsPageTestCards(t, body)

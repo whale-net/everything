@@ -17,10 +17,11 @@ func (app *App) handleModels(w http.ResponseWriter, r *http.Request) {
 	setModelPageHeaders(w)
 	w.Header().Set("Cache-Control", "no-store")
 	data := pages.ModelsPageData{
-		Title:      modelsPageTitle,
-		Username:   modelPageUsername(r),
-		Themes:     htmxui.Themes,
-		Enclosures: modelPageEnclosures(),
+		Title:            modelsPageTitle,
+		Username:         modelPageUsername(r),
+		Themes:           htmxui.Themes,
+		Enclosures:       modelPageEnclosures(),
+		GalleryScriptURL: modelassets.URL("model_gallery.js"),
 	}
 	if err := pages.ModelsPage(data).Render(r.Context(), w); err != nil {
 		app.log().Error("failed to render models page", "err", err)
@@ -92,6 +93,7 @@ func modelPagePartFromModel(m models.Model) pages.ModelPagePart {
 	return pages.ModelPagePart{
 		ID:           m.ID,
 		Name:         m.Name,
+		Family:       m.Family,
 		Description:  m.Description,
 		Quantity:     m.Quantity,
 		QuantityNote: m.QuantityNote,
@@ -145,14 +147,22 @@ func modelPageEnclosures() []pages.ModelPageEnclosure {
 	out := make([]pages.ModelPageEnclosure, 0, len(enclosures))
 	for _, enclosure := range enclosures {
 		parts := make([]pages.ModelPagePart, 0, len(enclosure.Models))
-		for _, m := range enclosure.Models {
-			parts = append(parts, modelPagePartFromModel(m))
+		families := make([]pages.ModelPageFamily, 0)
+		for _, family := range enclosure.Families() {
+			familyParts := make([]pages.ModelPagePart, 0, len(family.Models))
+			for _, m := range family.Models {
+				part := modelPagePartFromModel(m)
+				familyParts = append(familyParts, part)
+				parts = append(parts, part)
+			}
+			families = append(families, pages.ModelPageFamily{Name: family.Name, Models: familyParts})
 		}
 		out = append(out, pages.ModelPageEnclosure{
-			ID:     enclosure.ID,
-			Name:   enclosure.Name,
-			Holds:  enclosure.Holds,
-			Models: parts,
+			ID:       enclosure.ID,
+			Name:     enclosure.Name,
+			Holds:    enclosure.Holds,
+			Families: families,
+			Models:   parts,
 		})
 	}
 	return out
@@ -162,12 +172,14 @@ func modelPageEnclosureAndSiblings(id string) (pages.ModelPageEnclosure, []pages
 	for _, enclosure := range models.Enclosures() {
 		found := false
 		siblings := make([]pages.ModelPagePart, 0, len(enclosure.Models))
-		for _, m := range enclosure.Models {
-			if m.ID == id {
-				found = true
-				continue
+		for _, family := range enclosure.Families() {
+			for _, m := range family.Models {
+				if m.ID == id {
+					found = true
+					continue
+				}
+				siblings = append(siblings, modelPagePartFromModel(m))
 			}
-			siblings = append(siblings, modelPagePartFromModel(m))
 		}
 		if found {
 			return pages.ModelPageEnclosure{ID: enclosure.ID, Name: enclosure.Name, Holds: enclosure.Holds}, siblings

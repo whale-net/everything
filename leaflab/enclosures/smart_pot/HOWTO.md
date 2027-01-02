@@ -32,6 +32,11 @@ Print everything upright in PLA or PETG at 0.2 mm layers with three walls. No
 supports are needed: the dished underside slopes up toward the center, and the
 clip's dovetail channel is open top and bottom.
 
+Rim-down (top of the pot on the bed) is the other way to print the shell: the
+mux bay's roof and its opening lip are ramped at 45°, so the bay prints
+unsupported. Only the liner cavity's floor, a wide horizontal span, still needs
+support in that orientation.
+
 Check in the slicer that the clip's dovetail channel on the back is open and
 that the two sensor nooks face outward. The clip back is cut 0.3 mm larger than
 the pot shell so it slides onto the fluted wall without scraping.

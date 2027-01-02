@@ -58,10 +58,10 @@ module expected_bay_wall_band(bus) {
         translate([0, 0, floor_t - 0.5])
             linear_extrude(height = mux_ih + 1)
                 rrect(mux_ix, mux_iy, 1);
-        // Wire tunnels through the divider.
+        // Wire tunnels through the divider, open at the top of the wing.
         for (cy = [hum_cy, light_cy])
             translate([divider_x0 - 1.1, cy - wire_tunnel_w/2 - 0.05, floor_t - 0.1])
-                cube([wall + 2.2, wire_tunnel_w + 0.1, mux_ih + 0.2]);
+                cube([wall + 2.2, wire_tunnel_w + 0.1, wing_h - floor_t + 0.2]);
         if (bus == "terminal") {
             translate([mux_x0 - 0.1, -tb_chase_half_y - 0.05, floor_t - 0.1])
                 cube([wall + 0.3, 2*tb_chase_half_y + 0.1, tb_chase_h + 0.2]);
@@ -74,8 +74,9 @@ module expected_bay_wall_band(bus) {
 }
 
 module tunnel_gauge(y) {
+    // Full height of the taller wing wall: the slot has to stay open-topped.
     translate([divider_x0 - 0.5, y - wire_tunnel_w/2 + 0.05, floor_t + 0.05])
-        cube([wall + 1, wire_tunnel_w - 0.1, mux_ih - 0.1]);
+        cube([wall + 1, wire_tunnel_w - 0.1, wing_h - floor_t - 0.1]);
 }
 
 module chase_gauge() {

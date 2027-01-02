@@ -3,6 +3,7 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 exports_files(
     [
         "model_customize.js",
+        "model_gallery.js",
         "model_renderer.js",
         "model_viewer.js",
     ],
@@ -137,6 +138,7 @@ go_library(
         "licences/daisyui/LICENSE.txt",
         "licences/three/LICENSE.txt",
         "model_customize.js",
+        "model_gallery.js",
         "model_renderer.js",
         "model_viewer.js",
         "openscad.js",
@@ -216,6 +218,17 @@ go_test(
     embed = [":modelassets"],
     deps = [
         "@com_github_stretchr_testify//require",
+    ],
+)
+
+sh_test(
+    name = "model_gallery_node_test",
+    size = "small",
+    srcs = ["model_gallery_node_test.sh"],
+    data = [
+        "model_gallery.js",
+        "model_gallery_test.mjs",
+        "//tools/openscad:node_bin",
     ],
 )
 
