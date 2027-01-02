@@ -205,20 +205,25 @@ verbatim by `ReadTranscript`, `StreamEvents` and MCP `read_transcript`:
 
 ## Worked examples
 
-| | ASS | manmanv2 |
-|---|---|---|
-| Agent | `audience-score-system-research` | `manmanv2-ops` |
-| `required_role` | `whagent-audience-score-system-research` | `whagent-manmanv2-ops` |
-| Claim verification env | `ASS_WHAGENT_JWKS_URL` / `ASS_WHAGENT_ISSUER` | `MCP_WHAGENT_JWKS_URL` / `MCP_WHAGENT_ISSUER` |
-| `(iss, sub)` → user | Auto-provisions a `Person` on first sight; "Link ASS identity" ties it to an existing one | `whagent_identity_link` row from "Link manmanv2 identity"; required |
-| Per-user authorization | Channel roles (`channel_person`) | Persona from the user's own realm roles; calls run with the user's own token |
-| Details | `audience_score_system/architecture/02-mcp-server.md` | `manmanv2/ENV.md` (`MCP_WHAGENT_*`) |
+| | ASS | manmanv2 | FCM |
+|---|---|---|---|
+| Agent | `audience-score-system-research` | `manmanv2-ops` | `fcm-queue-helper` |
+| `required_role` | `whagent-audience-score-system-research` | `whagent-manmanv2-ops` | `whagent-fcm-queue-helper` |
+| Claim verification env | `ASS_WHAGENT_JWKS_URL` / `ASS_WHAGENT_ISSUER` | `MCP_WHAGENT_JWKS_URL` / `MCP_WHAGENT_ISSUER` | `FCM_MCP_WHAGENT_JWKS_URL` / `FCM_MCP_WHAGENT_ISSUER` |
+| `(iss, sub)` → user | Auto-provisions a `Person` on first sight; "Link ASS identity" ties it to an existing one | `whagent_identity_link` row from "Link manmanv2 identity"; required | `fcm.slackkeycloakidentity` row from the OIDC identity-link web app; required |
+| Per-user authorization | Channel roles (`channel_person`) | Persona from the user's own realm roles; calls run with the user's own token | Queue visibility in FCM's queue API: workspace member plus invited, answered, or a member of the queue's Slack channel |
+| Details | `audience_score_system/architecture/02-mcp-server.md` | `manmanv2/ENV.md` (`MCP_WHAGENT_*`) | `friendly_computing_machine/ENV.md` (`FCM_MCP_*`) |
 
-fcm is the delegating client: it calls with its own service account and
-sends the Slack user's linked identity as `on_behalf_of`
-(`friendly_computing_machine/docs/whagent_integration.md`). Its production
+fcm is both a delegating client and a domain MCP server. As a delegating
+client it calls with its own service account and sends the Slack user's
+linked identity as `on_behalf_of`
+(`friendly_computing_machine/docs/whagent_integration.md`); its production
 allowlist entry is standing only after the supervised run in
-`friendly_computing_machine/docs/oidc_link_e2e_verification.md` passes.
+`friendly_computing_machine/docs/oidc_link_e2e_verification.md` passes. As a
+domain MCP server, its `queue-mcp` tool server serves `fcm-queue-helper`: a
+signed-in person starts it directly from whagent-net's web page, so it needs
+no on-behalf-of delegation and its acting person comes from the session token
+(`friendly_computing_machine/ENV.md`).
 
 ## Troubleshooting
 
