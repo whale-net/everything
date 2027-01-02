@@ -172,6 +172,26 @@ var hostileReplyCases = []struct {
 		wantText: []string{"mail"},
 	},
 	{
+		name:     "javascript autolink is text",
+		source:   "<javascript:alert(1)>",
+		wantText: []string{"javascript:alert(1)"},
+	},
+	{
+		name:     "data autolink is text",
+		source:   "<data:text/html;base64,PHNjcmlwdD4=>",
+		wantText: []string{"data:text/html;base64,PHNjcmlwdD4="},
+	},
+	{
+		name:     "angle-bracket javascript link is text",
+		source:   "[click](<javascript:alert(1)>)",
+		wantText: []string{"click"},
+	},
+	{
+		name:     "javascript image is text",
+		source:   "![pic](javascript:alert(1))",
+		wantText: []string{"pic", "javascript:alert(1)"},
+	},
+	{
 		name:     "email autolink is text",
 		source:   "write to a@b.test please",
 		wantText: []string{"a@b.test"},
