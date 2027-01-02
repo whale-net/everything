@@ -35,7 +35,7 @@ app-registry artifacts adopt --kind K --owner O --version V --digest D --reason 
 app-registry builds record ... --idempotency-key K             # CI
 
 app-registry promote <domain-name> <version> --env prod --reason "..."
-                     [--kind image|chart] [--allow-override] [--dry-run] [--idempotency-key K]
+                     [--kind image|chart] [--dry-run] [--idempotency-key K]
 app-registry rollback <domain-name> --env prod --reason "..."
                      [--kind image|chart] [--dry-run] [--idempotency-key K]
 app-registry status <env> [--domain D] [--at <RFC3339>]
@@ -110,15 +110,10 @@ Both commands print a `dry run: no write performed` note to stderr on
 
 ### `status`
 
-Renders `GetEnvironmentState`. Because a drifted environment (a `VIA_CHART`
-image promoted directly with `--allow-override`, now diverged from its
-chart's pin — see ARCHITECTURE.md "Promotability") is the exact failure mode
-this command exists to surface, any `DriftEntry` on the response is printed as
-a prominent stderr banner *in addition to* the JSON body on stdout, which
-still carries the same data under each entry's `drift` field. The stderr
-banner never affects `--format json` piped into a script — machine parsing
-sees only stdout. `--at <RFC3339>` reads historical state via the SCD2
-window; omit it for current state.
+Renders `GetEnvironmentState` as JSON on stdout. Images that a chart deploys
+are promoted only through their chart; `promote` and `rollback` surface the
+server's refusal unchanged. `--at <RFC3339>` reads historical state via the
+SCD2 window; omit it for current state.
 
 ### `history`
 

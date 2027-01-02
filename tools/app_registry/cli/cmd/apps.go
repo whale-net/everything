@@ -220,8 +220,7 @@ func printRejectedOwnersWarning(cmd *cobra.Command, apps, charts []*pb.RejectedO
 }
 
 // printUnresolvedChartsWarning renders every UnresolvedChart in resp
-// prominently, on stderr, ahead of the JSON body on stdout -- mirroring
-// promote.go's printDriftWarning. AR-7a made an unresolved chart a per-chart
+// prominently, on stderr, ahead of the JSON body on stdout. AR-7a made an unresolved chart a per-chart
 // skip rather than a whole-reconcile failure (see
 // ReconcileAppsResponse.unresolved_charts's doc comment), so the command
 // exits 0 and the JSON response looks otherwise healthy; without this, a
