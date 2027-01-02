@@ -472,3 +472,60 @@ func TestConversationSendNotAcceptedLogsRecordWithoutText(t *testing.T) {
 		}
 	}
 }
+
+func TestConversationSendNotAcceptedRecordLevelAndCause(t *testing.T) {
+	oversized := strings.Repeat("a", MaxHostContextBytes+1)
+	cases := []struct {
+		name  string
+		prime bool
+		setup func(rig *conversationTestRig, sessionID string)
+		in    Input
+		level string
+		cause Cause
+	}{
+		{"hook refused", false, func(rig *conversationTestRig, _ string) {
+			rig.hook.reply = Reservation{Allowed: false}
+		}, Input{Text: "hi"}, "INFO", CauseHookRefused},
+		{"invalid input", false, nil, Input{Text: "hi", HostContext: oversized}, "INFO", CauseInvalidInput},
+		{"spend cap", true, func(rig *conversationTestRig, id string) {
+			rig.fake.CapSession(id, whagentpb.CapKind_CAP_KIND_COST)
+		}, Input{Text: "hi"}, "INFO", CauseSpendCap},
+		{"whagent unavailable", true, func(rig *conversationTestRig, _ string) {
+			rig.fake.FailRPC("SendTurn", status.Error(codes.Unavailable, "whagent down"))
+		}, Input{Text: "hi"}, "ERROR", CauseUnavailable},
+		{"misconfigured", false, func(rig *conversationTestRig, _ string) {
+			rig.fake.SetPrivateSessions(false)
+		}, Input{Text: "hi"}, "ERROR", CauseMisconfigured},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rig := newConversationTestRig(t)
+			sessionID := ""
+			if tc.prime {
+				rig.sendAccepted(t, "first")
+				sessionID = rig.storedSessionID(t)
+			}
+			if tc.setup != nil {
+				tc.setup(rig, sessionID)
+			}
+			rig.logs.Reset()
+
+			rig.client.Send(context.Background(), conversationTestUser, tc.in)
+
+			var line string
+			for _, l := range strings.Split(rig.logs.String(), "\n") {
+				if strings.Contains(l, "record=send_not_accepted") {
+					line = l
+				}
+			}
+			if line == "" {
+				t.Fatalf("no send_not_accepted record:\n%s", rig.logs.String())
+			}
+			for _, want := range []string{"level=" + tc.level, "cause=" + string(tc.cause)} {
+				if !strings.Contains(line, want) {
+					t.Fatalf("record %q missing %q", line, want)
+				}
+			}
+		})
+	}
+}
