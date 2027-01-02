@@ -773,3 +773,15 @@ py_test(
         "//friendly_computing_machine/src/migrations:migrations",
     ],
 )
+
+# Starter-only gate for messages in an active whagent thread.
+py_test(
+    name = "test_starter_only",
+    size = "small",
+    srcs = [
+        "conftest.py",
+        "bot/test_starter_only.py",
+    ],
+    deps = ["//friendly_computing_machine/src:fcm_lib"],
+)
+

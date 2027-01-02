@@ -13,6 +13,9 @@ from friendly_computing_machine.src.friendly_computing_machine.models.music_poll
     MusicPoll,
     MusicPollInstance,
 )
+from friendly_computing_machine.src.friendly_computing_machine.models.scheduled_poll import (
+    ScheduledPollRun,
+)
 from friendly_computing_machine.src.friendly_computing_machine.models.slack import (
     SlackChannel,
     SlackChannelAgentLink,
@@ -412,6 +415,27 @@ def get_thread_session(
             )
         )
         return session.exec(stmt).one_or_none()
+
+
+def is_music_roundup_thread(
+    channel_slack_id: str,
+    thread_ts: str,
+    session: Optional[Session] = None,
+) -> bool:
+    """True when channel_slack_id and thread_ts identify a music round-up post."""
+    with SessionManager(session) as session:
+        stmt = (
+            select(ScheduledPollRun.id)
+            .where(
+                and_(
+                    ScheduledPollRun.slack_channel_slack_id == channel_slack_id,
+                    ScheduledPollRun.slack_message_ts == thread_ts,
+                    ScheduledPollRun.poll_id.is_(None),
+                )
+            )
+            .limit(1)
+        )
+        return session.exec(stmt).first() is not None
 
 
 def insert_thread_session(

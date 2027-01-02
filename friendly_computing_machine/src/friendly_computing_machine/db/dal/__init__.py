@@ -120,6 +120,7 @@ from .slack_dal import (
     insert_message,
     insert_slack_command,
     insert_thread_session,
+    is_music_roundup_thread,
     select_distinct_slack_team_slack_id_from_slack_message,
     update_slack_command,
     update_thread_session_status,
@@ -176,6 +177,7 @@ __all__ = [
     "get_agent_link_for_channel",
     "get_thread_session",
     "insert_thread_session",
+    "is_music_roundup_thread",
     "update_thread_session_status",
     # Task functions
     "upsert_tasks",
