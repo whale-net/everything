@@ -57,6 +57,11 @@ func NewStubActivities(client pb.PromotionRegistryClient, appClient pb.AppRegist
 // directly regardless of which Writeback implementation rendered the
 // state.
 func (a *StubActivities) RenderEnvironmentState(ctx context.Context, in WritebackInput) (RenderedState, error) {
+	chartID, err := promotedChartID(ctx, a.Client, in.PromotionID)
+	if err != nil {
+		return RenderedState{}, fmt.Errorf("render environment state for %s/%s: %w", in.Domain, in.EnvironmentKey, err)
+	}
+
 	resp, err := a.Client.GetEnvironmentState(ctx, &pb.GetEnvironmentStateRequest{
 		EnvironmentKey: in.EnvironmentKey,
 		Domain:         in.Domain,
@@ -65,9 +70,8 @@ func (a *StubActivities) RenderEnvironmentState(ctx context.Context, in Writebac
 		return RenderedState{}, fmt.Errorf("render environment state for %s (promotion %s): %w", in.EnvironmentKey, in.PromotionID, err)
 	}
 
-	_, chartID, found := findChartArtifact(resp.Entries)
-	if !found {
-		return RenderedState{}, fmt.Errorf("render environment state for %s/%s: no chart artifact found in environment state", in.Domain, in.EnvironmentKey)
+	if _, found := findChartVersion(resp.Entries, chartID); !found {
+		return RenderedState{}, fmt.Errorf("render environment state for %s/%s: no chart artifact for chart %q in environment state", in.Domain, in.EnvironmentKey, chartID)
 	}
 	chart, err := resolveChart(ctx, a.AppClient, in.Domain, chartID)
 	if err != nil {

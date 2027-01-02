@@ -7,18 +7,39 @@ import (
 	pb "github.com/whale-net/everything/tools/app_registry/protos"
 )
 
-// findChartArtifact scans entries for the environment state's chart
-// artifact (ArtifactKind_ARTIFACT_KIND_CHART), returning its targetRevision
-// (Artifact.Version) and chart id. Both GitOpsActivities and StubActivities
-// need this exact lookup -- see resolveChart's doc comment for why it's
-// split out separately rather than folded into resolveChart itself.
-func findChartArtifact(entries []*pb.EnvironmentStateEntry) (targetRevision, chartID string, found bool) {
+// promotedChartID returns the chart id of promotionID's promotion, read from
+// PromotionRegistry.GetPromotionDetails (an unauthenticated read, see the
+// handler's doc comment). Both RenderEnvironmentState implementations use it
+// to pick the one chart this promotion is for, so a domain with several
+// charts writes and targets only that chart. Errors if the promotion names
+// no chart -- never a fallback to another chart.
+func promotedChartID(ctx context.Context, client pb.PromotionRegistryClient, promotionID string) (string, error) {
+	resp, err := client.GetPromotionDetails(ctx, &pb.GetPromotionDetailsRequest{PromotionId: promotionID})
+	if err != nil {
+		return "", fmt.Errorf("get promotion %s details: %w", promotionID, err)
+	}
+	chartID := resp.GetDetails().GetPromotion().GetChartId()
+	if chartID == "" {
+		return "", fmt.Errorf("promotion %s names no chart", promotionID)
+	}
+	return chartID, nil
+}
+
+// findChartVersion returns the targetRevision (Artifact.Version) of chartID's
+// own chart artifact in the environment state's entries -- its current
+// version, so a newer promotion of the same chart wins. found is false when
+// the environment has no entry for chartID; callers must error rather than
+// fall back to another chart's entry. Both GitOpsActivities and
+// StubActivities need this exact lookup -- see resolveChart's doc comment
+// for why it's split out separately rather than folded into resolveChart.
+func findChartVersion(entries []*pb.EnvironmentStateEntry, chartID string) (targetRevision string, found bool) {
 	for _, entry := range entries {
-		if entry.Artifact != nil && entry.Artifact.Kind == pb.ArtifactKind_ARTIFACT_KIND_CHART {
-			return entry.Artifact.Version, entry.Artifact.ChartId, true
+		a := entry.GetArtifact()
+		if a != nil && a.Kind == pb.ArtifactKind_ARTIFACT_KIND_CHART && a.ChartId == chartID {
+			return a.Version, true
 		}
 	}
-	return "", "", false
+	return "", false
 }
 
 // resolveChart resolves chartID to its *pb.Chart via AppClient.ListCharts,
