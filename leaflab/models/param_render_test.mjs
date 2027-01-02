@@ -16,8 +16,11 @@ if (!openscadJs || !scriptsDir || !workDir) {
 
 // Model -> offered parameters, matching leaflab/models/catalog.go.
 const models = {
-  smart_pot: { script: "smart_pot/smart_pot.scad", params: ["liner_base_d", "liner_top_d", "liner_h"] },
-  sensor_clip: { script: "smart_pot/sensor_clip.scad", params: ["liner_base_d", "liner_top_d", "liner_h"] },
+  smart_pot: { script: "smart_pot/smart_pot.scad", params: ["liner_base_d", "liner_top_d", "liner_h", "mount_count"] },
+  pot_sensor_box: { script: "smart_pot/pot_sensor_box.scad", params: ["liner_base_d", "liner_top_d", "liner_h"] },
+  pot_sensor_lid: { script: "smart_pot/pot_sensor_lid.scad", params: [] },
+  cable_blank: { script: "smart_pot/cable_blank.scad", params: [] },
+  power_blank: { script: "smart_pot/power_blank.scad", params: [] },
   mux_box: { script: "breakout_box/mux_box.scad", params: ["mux_board_l", "mux_board_w", "mux_hole_inset"] },
   mux_lid: { script: "breakout_box/mux_lid.scad", params: ["mux_board_l", "mux_board_w"] },
   hub_body: { script: "sensor_hub/hub_body.scad", params: ["mux_board_l", "mux_board_w", "mux_hole_inset"] },

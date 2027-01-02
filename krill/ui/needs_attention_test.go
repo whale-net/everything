@@ -64,6 +64,12 @@ type needsAttentionTasks struct {
 	// the list and the count (FR 6369e312).
 	listReasons  []*store.EscalationReason
 	countReasons map[string][]*store.EscalationReason
+
+	// listKinds and countKinds keep the Open notes read's own kind narrowing
+	// -- ListOpenNotesParams' field rather than the ConsoleFilter -- so a
+	// test can assert the kind filter reached both the list and the count.
+	listKinds  []store.NoteKind
+	countKinds map[string][]store.NoteKind
 }
 
 // recordList and recordCount keep what the page asked for, which is what
@@ -81,6 +87,17 @@ func (s *needsAttentionTasks) recordCount(tab string, f store.ConsoleFilter) {
 
 func (s *needsAttentionTasks) recordListReason(reason *store.EscalationReason) {
 	s.listReasons = append(s.listReasons, reason)
+}
+
+func (s *needsAttentionTasks) recordListKind(kind store.NoteKind) {
+	s.listKinds = append(s.listKinds, kind)
+}
+
+func (s *needsAttentionTasks) recordCountKind(tab string, kind store.NoteKind) {
+	if s.countKinds == nil {
+		s.countKinds = map[string][]store.NoteKind{}
+	}
+	s.countKinds[tab] = append(s.countKinds[tab], kind)
 }
 
 func (s *needsAttentionTasks) recordCountReason(tab string, reason *store.EscalationReason) {
@@ -108,6 +125,7 @@ func (s *needsAttentionTasks) ListCancelledTasks(_ context.Context, p store.List
 
 func (s *needsAttentionTasks) ListOpenNotes(_ context.Context, p store.ListOpenNotesParams) (store.Page[store.OpenNoteRow], error) {
 	s.recordList(p.ConsoleFilter)
+	s.recordListKind(p.Kind)
 	return store.Page[store.OpenNoteRow]{Items: s.notes}, nil
 }
 
@@ -129,6 +147,7 @@ func (s *needsAttentionTasks) CountCancelledTasks(_ context.Context, p store.Lis
 
 func (s *needsAttentionTasks) CountOpenNotes(_ context.Context, p store.ListOpenNotesParams) (int, error) {
 	s.recordCount(needsAttentionTabNotes, p.ConsoleFilter)
+	s.recordCountKind(needsAttentionTabNotes, p.Kind)
 	return s.count(needsAttentionTabNotes)
 }
 

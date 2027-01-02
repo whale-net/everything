@@ -1,0 +1,40 @@
+load("@rules_go//go:def.bzl", "go_test")
+load("//tools:templ.bzl", "templ_library")
+
+templ_library(
+    name = "ui",
+    srcs = glob(["*.templ"]),
+    go_srcs = glob(
+        ["*.go"],
+        exclude = ["*_test.go"],
+    ),
+    visibility = ["//calling:__subpackages__"],
+    deps = [
+        "//calling/callend",
+        "//calling/dial",
+        "//calling/store",
+        "//libs/go/htmxauth",
+        "//libs/go/htmxbase",
+        "//libs/go/htmxui",
+        "//libs/go/logging",
+        "@com_github_google_uuid//:uuid",
+    ],
+)
+
+go_test(
+    name = "ui_test",
+    srcs = glob(["*_test.go"]),
+    embed = [":ui"],
+    deps = [
+        "//calling/agentsession",
+        "//calling/callend",
+        "//calling/dial",
+        "//calling/fakes",
+        "//calling/store",
+        "//calling/twilio",
+        "//libs/go/htmxauth",
+        "@com_github_google_uuid//:uuid",
+        "@org_golang_google_grpc//:grpc",
+        "@org_golang_google_grpc//credentials/insecure",
+    ],
+)

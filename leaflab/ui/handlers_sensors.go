@@ -226,6 +226,7 @@ func (app *App) loadSensorHistoryData(
 	from, to time.Time,
 	overlaySensorIDs, overlayRegionIDs []int64,
 	regionNames map[int64]string,
+	sharedBoards map[int64]bool,
 ) (components.TimeSeriesData, *leaflabapipb.QueryReadingsResponse, error) {
 	mainResp, err := app.api.QueryReadings(ctx, buildQueryReadingsRequest(sensorID, overlaySensorIDs, from, to))
 	if err != nil {
@@ -275,7 +276,7 @@ func (app *App) loadSensorHistoryData(
 				label = fmt.Sprintf("Sensor %d", s.GetSensorId())
 			}
 		}
-		if mark := sharedOwnerMark(s); mark != "" {
+		if mark := sharedOwnerMarkIn(s, sharedBoards); mark != "" {
 			label = label + " · " + mark
 		}
 		sUnit := s.GetUnit()
@@ -383,6 +384,7 @@ func (app *App) loadOverlayPicker(
 	from, to time.Time,
 	overlaySensorIDs, overlayRegionIDs []int64,
 	allRegions []*leaflabapipb.RegionTreeNode,
+	sharedBoards map[int64]bool,
 ) pages.SensorHistoryOverlays {
 	selectedSensors := make(map[int64]struct{}, len(overlaySensorIDs))
 	for _, id := range overlaySensorIDs {
@@ -437,7 +439,7 @@ func (app *App) loadOverlayPicker(
 				if label == "" {
 					label = fmt.Sprintf("Sensor %d", id)
 				}
-				if mark := sharedOwnerMark(s); mark != "" {
+				if mark := sharedOwnerMarkIn(s, sharedBoards); mark != "" {
 					label = label + " · " + mark
 				}
 				sensorNames[id] = label
@@ -511,9 +513,10 @@ func (app *App) handleSensorHistory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	sharedBoards := app.sharedBoardIDs(r.Context())
 	var allRegions []*leaflabapipb.RegionTreeNode
 	regionNames := make(map[int64]string)
-	if forest, rErr := app.api.GetRegionTree(r.Context(), 0); rErr != nil {
+	if forest, rErr := app.api.GetRegionTree(r.Context(), 0, true); rErr != nil {
 		app.log().Warn("GetRegionTree failed for sensor history picker", "sensor_id", sensorID, "err", rErr)
 	} else {
 		allRegions = pages.FlattenRegions(forest.GetRegions())
@@ -524,7 +527,7 @@ func (app *App) handleSensorHistory(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	chartData, mainResp, err := app.loadSensorHistoryData(r.Context(), sensorID, sensorName, unit, from, to, overlaySensorIDs, overlayRegionIDs, regionNames)
+	chartData, mainResp, err := app.loadSensorHistoryData(r.Context(), sensorID, sensorName, unit, from, to, overlaySensorIDs, overlayRegionIDs, regionNames, sharedBoards)
 	if err != nil {
 		if app.redirectToLoginOnUnauthenticated(w, r, err) {
 			return
@@ -547,7 +550,7 @@ func (app *App) handleSensorHistory(w http.ResponseWriter, r *http.Request) {
 		if mainResp.GetTimeZone() == "" {
 			chartData.TimeZone = userTZ
 		}
-		overlays = app.loadOverlayPicker(r.Context(), sensorID, mainResp, from, to, overlaySensorIDs, overlayRegionIDs, allRegions)
+		overlays = app.loadOverlayPicker(r.Context(), sensorID, mainResp, from, to, overlaySensorIDs, overlayRegionIDs, allRegions, sharedBoards)
 	}
 
 	layoutData := app.supportLayout(r.Context(), components.LayoutData{
@@ -586,7 +589,7 @@ func (app *App) handleSensorHistoryData(w http.ResponseWriter, r *http.Request) 
 	overlaySensorIDs := parseIDList(query["overlay_sensor"], sensorID)
 	overlayRegionIDs := parseIDList(query["overlay_region"], 0)
 
-	data, _, err := app.loadSensorHistoryData(r.Context(), sensorID, query.Get("sensor_name"), query.Get("unit"), from, to, overlaySensorIDs, overlayRegionIDs, nil)
+	data, _, err := app.loadSensorHistoryData(r.Context(), sensorID, query.Get("sensor_name"), query.Get("unit"), from, to, overlaySensorIDs, overlayRegionIDs, nil, app.sharedBoardIDs(r.Context()))
 	if err != nil {
 		if st, ok := status.FromError(err); ok {
 			switch st.Code() {

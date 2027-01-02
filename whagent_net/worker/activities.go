@@ -1037,6 +1037,9 @@ type CommitTerminalEventInput struct {
 	// Usage, when non-nil, records the turn's usage atomically with this
 	// terminal event when a charged response could not be recorded on arrival.
 	Usage *TerminalTurnUsage
+	// Cause is the turn-end record's cause label (turn_end_record.go). Set
+	// by failTurn and cappedTurn; the activity logs it after the commit.
+	Cause events.RecordCause
 }
 
 // TerminalTurnUsage is the usage metadata CommitTerminalEvent folds into a
@@ -1108,11 +1111,13 @@ func (a *Activities) CommitTerminalEvent(ctx context.Context, in CommitTerminalE
 		if err != nil {
 			return CommitTerminalEventResult{}, fmt.Errorf("commit terminal event: %w", err)
 		}
+		a.recordTurnEnd(ctx, in)
 		return CommitTerminalEventResult{}, nil
 	}
 	if _, err := a.Store.Transcript().AppendIfAbsent(ctx, in.SessionID, in.Turn, in.EventType, in.Payload); err != nil {
 		return CommitTerminalEventResult{}, fmt.Errorf("commit terminal event: %w", err)
 	}
+	a.recordTurnEnd(ctx, in)
 	return CommitTerminalEventResult{}, nil
 }
 

@@ -169,6 +169,11 @@ func (s *LeafLabAPIServer) CheckBrowserFlashBoard(ctx context.Context, req *pb.C
 	if ans.Grant != nil && ans.Grant.Kind == GrantSupport {
 		ans = AccessAnswer{}
 	}
+	// A household member helps run the board; flashing it from the web UI
+	// stays with its owner and is refused before anything reaches the device.
+	if ans.Grant != nil && ans.Grant.Kind == GrantHouseholdBoard {
+		return nil, ownerOnlyRefusal("flash the board from the web UI")
+	}
 	resp := &pb.CheckBrowserFlashBoardResponse{Known: true}
 	switch {
 	case ans.MaySee && ans.Grant != nil && ans.Grant.Kind == GrantOwner:

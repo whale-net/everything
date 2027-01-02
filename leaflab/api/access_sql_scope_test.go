@@ -17,12 +17,14 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-var grantTableSQL = regexp.MustCompile(`(?i)\b(from|join|into|update)\s+board_(share|owner_history)\b`)
+var grantTableSQL = regexp.MustCompile(`(?i)\b(from|join|into|update)\s+(board_(share|owner_history)|household_(share|membership|invitation))\b`)
 
 // grantSQLExempt are the only API files allowed to name the grant tables in
-// SQL: the rule itself, sharing management and ownership history writes.
+// SQL: the rule itself, sharing management, ownership history writes and
+// household membership management.
 var grantSQLExempt = map[string]bool{
 	"access.go":     true,
+	"household.go":  true,
 	"sharing.go":    true,
 	"repository.go": true,
 }
@@ -61,7 +63,7 @@ func TestAccessScope_NoSurfaceFiltersForItself(t *testing.T) {
 			src, err := os.ReadFile(f)
 			require.NoError(t, err)
 			body := stripGoComments(string(src))
-			for _, table := range []string{"board_share", "board_owner_history", "sensor_retirement_history"} {
+			for _, table := range []string{"board_share", "board_owner_history", "sensor_retirement_history", "household_share", "household_membership", "household_invitation"} {
 				re := regexp.MustCompile(`(?i)\b(from|join|into|update)\s+` + table + `\b`)
 				assert.Falsef(t, re.MatchString(body),
 					"surface %s filters on %s instead of using the access rule", f, table)

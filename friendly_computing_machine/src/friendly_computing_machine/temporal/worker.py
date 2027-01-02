@@ -50,13 +50,16 @@ from friendly_computing_machine.src.friendly_computing_machine.temporal.music_ro
     WeeklyMusicRoundupWorkflow,
 )
 from friendly_computing_machine.src.friendly_computing_machine.temporal.ping_queue.activity import (
+    run_due_queue_redraws_activity,
     tick_ping_queues_activity,
 )
 from friendly_computing_machine.src.friendly_computing_machine.temporal.ping_queue.schedule import (
     register_ping_queue_tick_schedule,
+    register_queue_redraw_schedule,
 )
 from friendly_computing_machine.src.friendly_computing_machine.temporal.ping_queue.workflow import (
     PingQueueTickWorkflow,
+    QueueRedrawWorkflow,
 )
 from friendly_computing_machine.src.friendly_computing_machine.temporal.sample import (
     SayHello,
@@ -156,6 +159,7 @@ WORKFLOWS = [
     ShitposterSuggestionSweepWorkflow,
     ShitposterBrainJobWorkflow,
     PingQueueTickWorkflow,
+    QueueRedrawWorkflow,
 ]
 ACTIVITIES = [
     generate_context_prompt,
@@ -208,6 +212,7 @@ ACTIVITIES = [
     apply_brain_job_activity,
     fail_brain_job_activity,
     tick_ping_queues_activity,
+    run_due_queue_redraws_activity,
 ]
 
 
@@ -235,6 +240,10 @@ async def run_worker(app_env: str):
         await register_ping_queue_tick_schedule(client, get_temporal_queue_name("main"), app_env)
     except Exception:
         logger.exception("ping queue tick schedule registration failed")
+    try:
+        await register_queue_redraw_schedule(client, get_temporal_queue_name("main"), app_env)
+    except Exception:
+        logger.exception("queue redraw schedule registration failed")
 
     # Run the worker
     with ThreadPoolExecutor(max_workers=100) as activity_executor:

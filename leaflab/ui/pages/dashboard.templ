@@ -30,6 +30,9 @@ type SilentSensor struct {
 	CurrentLocationPath string
 	OwnerDisplayName    string
 	Shared              bool
+	// PlacedNotShared marks a sensor placed in a location the owner has not
+	// shared with the caller's household (M17-04).
+	PlacedNotShared bool
 }
 
 // InactiveSensor is an inactive sensor with readings in the selected range.
@@ -250,6 +253,8 @@ templ DashboardPage(model DashboardPageModel) {
 											}
 											if s.CurrentLocationPath != "" && !s.Shared {
 												<span class="text-base-content/60">{ s.CurrentLocationPath }</span>
+											} else if s.PlacedNotShared {
+												<span class="text-base-content/60">Placed somewhere not shared</span>
 											}
 										</div>
 										<div class="flex items-center gap-2">

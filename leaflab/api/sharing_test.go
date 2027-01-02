@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
@@ -99,6 +100,15 @@ func (r *sharingTestRepo) EndBoardShare(_ context.Context, shareID, enderUserID 
 		}
 	}
 	return ErrBoardShareNotFound
+}
+
+func (r *sharingTestRepo) BoardShareBoardID(_ context.Context, shareID int64) (int64, error) {
+	for _, s := range r.shares {
+		if s.BoardShareID == shareID && s.ValidTo == nil {
+			return s.BoardID, nil
+		}
+	}
+	return 0, pgx.ErrNoRows
 }
 
 func (r *sharingTestRepo) ListSharesWithRecipient(_ context.Context, recipientUserID int64) ([]SharedWithMeRow, error) {

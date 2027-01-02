@@ -68,7 +68,7 @@ several UIs at once, and any consuming domain gets those semantics for free.
 | Temporal | `//libs/go/temporal` | Bootstrap only (`NewClient`, `NewWorker`, `UpsertSchedule`, config, logger). Workflow precedents exist elsewhere: `tools/app_registry/worker` (release, writeback, outbox) and ASS's `ChannelSyncWorkflow`, with `testsuite` tests. New here: a long-lived signal-per-turn workflow and workflow-code versioning under open runs. |
 | S3 | `//libs/go/s3` | Exists. `manmanv2/log-processor/archiver` is a direct Postgres → S3 archiver precedent for `worker`'s archive workflow. |
 | Postgres | `//libs/go/db`, `//libs/go/migrate` | Same as `audience_score_system`. |
-| RabbitMQ | `//libs/go/rmq`, `//libs/go/htmxsse` | `htmxsse.Hub` + `DefaultAttachFunc` for SSE fan-out; reference implementation `tools/app_registry/ui/main.go` `initializeSSEHub`. |
+| RabbitMQ | `//libs/go/rmq`, `//libs/go/htmxsse` | First-party only (`api`, `ui`); hosts never bind. `htmxsse.Hub` + `DefaultAttachFunc` for SSE fan-out; reference implementation `tools/app_registry/ui/main.go` `initializeSSEHub`. |
 | Web UI | `//libs/go/htmxbase`, `//libs/go/htmxui`, `//libs/go/htmxauth` | Go + `templ` + htmx + daisyUI, CDN-pinned, no Node — the convention every UI in this repo follows. |
 | MCP | `github.com/modelcontextprotocol/go-sdk` | Precedent: `audience_score_system/mcp` (first Go MCP server in the repo, so #1552's "would be the first" note is stale). Auth via `//libs/go/auth`. |
 | gRPC auth | `//libs/go/grpcauth` | Verifies Keycloak OIDC (`coreos/go-oidc/v3`; `Claims{Subject, Roles, Audience, ClientID, IsServiceAccount}`; user-token and service-account dial options). `IsServiceAccount` (FR6/#2243) is what `api` derives a session's `subject`/`on_behalf_of` `kind` from — see [Identity](#identity-and-auth-chaining). |
@@ -106,7 +106,8 @@ count unless `include_pinned_context` is set on `GetSession`.
 | `whagent_net/api` | gRPC service, `external-api` | Session service facade: `StartSession`, `SendTurn`, `StopSession`, `GetSession`, `ListSessions`, `ReadTranscript`, `StreamEvents` (FR5/C17, issue #2239), and the read-only `GetContext` Context API — a server-streaming bridge over the exchange so programmatic clients never need RabbitMQ credentials. Writes signal the Temporal workflow; reads go to `session` directly. Mirrors `manmanv2/control-api`. |
 | `whagent_net/worker` | Temporal worker, `worker` | `SessionWorkflow` (one per session, long-lived, signal-per-turn) + activities: resolve agent definition → build context → LLM call → dispatch tool calls to domain MCP servers → commit turn → publish. Imports `session` directly. Also hosts `ArchiveWorkflow` (FR7/C18, `worker/archive.go`): a Temporal Schedule (`ArchiveScheduleID`, interval `WHAGENT_ARCHIVE_INTERVAL`) fires a `RunArchiveBatch` activity that moves a terminal session's transcript from Postgres to S3 once past TTL and trims the hot-tier rows, leaving an index row with the S3 pointer — no separate deployable, since Temporal already is this repo's scheduled-job engine (`//libs/go/temporal`'s `UpsertSchedule`, the same mechanism `audience_score_system/worker/sync` uses for `ChannelSyncWorkflow`). Selection is a poll of `sessions`/`transcript_archive` on the schedule's own cadence, not a consumer of `whagent/events` — a session's terminal transition is a row write (`sessions.updated_at`), not something archival needs a bus message to discover. Registered only when `WHAGENT_S3_BUCKET` is set; unset, `worker` runs `SessionWorkflow` with no archive schedule at all. |
 | `whagent_net/mcp` | MCP server, `external-api` | `start_session`, `send_turn`, `get_session`, `read_transcript` over `api`. Phase-1 test surface (Claude Code drives it directly) and, later, how agents spawn agents. Same `web` + `mcp` sibling shape as `audience_score_system`. |
-| `whagent_net/embed` | Go package | The shareable UI component: `templ` session components (transcript, turn composer, session list) + `embed.Mount(mux, apiClient, sseHub, opts)` registering fragment + SSE routes under a host-chosen prefix + a persona-mapping hook. Cross-app primitives only, per `libs/go/htmxui`'s rule. |
+| `whagent_net/embed` | Go package | The shareable orb: a `templ` chat surface (transcript, turn composer) + `embed.Mount(mux, apiClient, opts)` registering fragment and stream routes under a host-chosen prefix + a persona-mapping hook. Reads and streams go through `api` only; no broker connection. Replies render via `embed/render` (inert). Cross-app primitives only, per `libs/go/htmxui`'s rule. |
+| `whagent_net/conversation` | Go package | Client a host imports for one private conversation per signed-in user. The host owns conversation storage, before-send hook, usage limits and identity linkage; the client calls `api` only. See [Embeddable session UI](#embeddable-session-ui). |
 | `whagent_net/ui` | Web UI, `external-api` | Standalone agent UI: `/` is the dashboard (today's UTC sessions and turns per agent, total cost today; backed by `GetDashboardSummary`), `/cost` the usage/cost page (grouping controls, totals, estimated-cost flags; UTC-day buckets), `/sessions` the session list, session view, "run an agent" form, view any session. `htmxui.Shell` + `embed` + an `htmxsse.Hub` on `whagent/events`. First consumer of `embed`; first *clean* `htmxui` adopter. |
 | `whagent_net/migrate` | Job | Applies `session` migrations, then (up/default path only, never `-down`) registers the agents in the embedded `config/agents.yaml` via `migrate/register`: an `agent_definition` is inserted only when its `agent_id` has no row at all, so a retired agent stays retired (single `INSERT ... WHERE NOT EXISTS ... ON CONFLICT DO NOTHING` against `idx_agent_definition_current`, so concurrent runs leave one row), and `model_definition` rows only when the name is absent. Existing rows are never updated from yaml; changes go through `UpdateAgent` and `RetireAgent`. A session pins `agent_definition.id` (via `session_agent.agent_definition_id`) and is resolved by id; superseded rows stay readable by id. |
 | `whagent_net/config` | Go package | Documents the `agent_definition` row shape (`agents.yaml` + `Load`/`Validate`) — LB5/NFR6: `agent_definition` stays a real, versioned table, never a config-lookup shortcut. `whagent_net/api/main.go` is the only production caller of `Load`, for `RequiredRoles`/`DevRoles`. Also documents the `model_definitions` shape (below), decoded via the same `Load`. |
@@ -122,7 +123,7 @@ neither classic queues nor streams are queryable by session. So:
 
 | Tier | Store | Role |
 |---|---|---|
-| **Bus** | RabbitMQ exchange `whagent/events` | Every transcript event, published on commit. Consumers each bind their own TTL'd queue: UI SSE hubs, metrics, future programmatic subscribers. Never the system of record — `worker`'s archive workflow does not consume it either (see the component map above). |
+| **Bus** | RabbitMQ exchange `whagent/events` | Every transcript event, published on commit. First-party consumers only, each binding its own TTL'd queue: `ui`'s SSE hub, `api`'s shared `StreamEvents` queue, metrics. Host apps and other programmatic clients never bind to it; they read through `api`. Never the system of record — `worker`'s archive workflow does not consume it either (see the component map above). |
 | **Hot** | Postgres `transcript_event` | Append-only. Serves `ReadTranscript` and the worker's context build. Retention = TTL. |
 | **Cold** | S3 `sessions/{session_id}.jsonl.gz` | Written by `worker`'s `ArchiveWorkflow`/`RunArchiveBatch` once a session is terminal and past TTL; hot-tier bodies trimmed, index row (`transcript_archive`) keeps the pointer. `ReadTranscript` hydrates from S3 transparently. |
 
@@ -309,6 +310,12 @@ Payloads are the same event records committed to `transcript_events`
 worker publishes *after* commit, from the activity, so a retry can
 re-publish but never publish an uncommitted event; consumers must tolerate
 duplicates (event IDs are stable).
+
+Host apps never bind to `whagent/events`, never declare a queue on it and
+hold no broker credentials. A host follows a session through
+`api.StreamEvents` (live previews of an in-flight turn go through `api`'s
+preview surface), under the transcript read rules, private sessions
+included.
 
 `api`'s `StreamEvents` RPC (FR5/C17, issue #2239) is a programmatic
 consumer of this same exchange: at startup `api` declares the exchange and
@@ -838,20 +845,47 @@ category alone, without reading the transcript.
 ## Embeddable session UI
 
 Every web UI in this repo is Go + `templ` + htmx, so "a session component
-other UIs can embed" is a **Go package, not a JS bundle**. As of M2, that
-package does not exist yet: `whagent_net/ui/components` (e.g.
-`session.templ`, the session detail page's transcript/state-badge/composer
-component) renders in place, directly inside `ui`, with no `embed` package
-in between. Extraction of these components into a standalone `embed`
-package — imported by a host binary and mounted same-origin, so the host's
-existing authn (`htmxauth`, or `audience_score_system/web`'s own Google
-OAuth flow) applies unchanged — is deferred to M3/C19, when
-`audience_score_system/web` becomes the first other-domain consumer. Live
-updates already come from an `htmxsse.Hub` the host builds on
-`whagent/events` (LB7); at M3, `embed` renders fragments via `api` reads
-and swaps them on SSE the same way `ui` does today. Hosts that have no SSE
-today (ASS `web` is form-POST-only) will gain it only on the embedded
-routes.
+other UIs can embed" is a **Go package, not a JS bundle**. `ui` renders its
+session components in place today (`whagent_net/ui/components`). At M3 they
+are extracted into two packages a host binary imports:
+
+- **`whagent_net/conversation`** — the client. It gives a signed-in user one
+  private conversation. The host supplies its conversation store, a
+  before-send hook and usage limits, and it owns the identity link. A user
+  with no linked issuer and subject gets no start, read or send. A
+  conversation started for one linked identity is never read or written for
+  another; the next send starts a new one. A send to a session that is not
+  private fails closed: the text and host context are not recorded, and the
+  host is told it is misconfigured. A browser-supplied session ID has no
+  effect.
+- **`whagent_net/embed`** — the orb. `embed.Mount(mux, apiClient, opts)`
+  registers fragment and stream routes same-origin under a host-chosen
+  prefix, so the host's existing authn applies unchanged. Replies render
+  through `embed/render`: no script, no remote loads, followable links only
+  for http, https and host-relative addresses.
+
+**Security boundary.** The host calls `api` with its own service account (a
+Keycloak client credential) and acts on behalf of the signed-in user (see
+[Identity](#identity-and-auth-chaining)). The service account's
+`client_id` must be on `WHAGENT_ON_BEHALF_OF_ALLOWED_CLIENT_IDS`, and its
+role must match the agent definition. Browsers never hold `api` credentials.
+
+**Host context.** A host may attach context to a turn, up to 8 KiB; larger
+context is refused with a distinct invalid-input error and nothing is
+written. The context is recorded as its own transcript event type, and it
+reaches the model at its own turn, marked as untrusted host-supplied data,
+never in the system prompt. The user message holds only what the user sent.
+
+**Live updates.** Hosts never subscribe to RabbitMQ. The orb reads turns
+through `api`, and opens `api.StreamEvents` only while a turn is in flight,
+closing it at completion or failure. The latest turn is reported as pending
+from acceptance, then complete or failed (a turn capped or errored without a
+reply counts as failed). If whagent-net cannot be read, the host is told it
+is unavailable, never given an empty conversation. A host with no SSE of its
+own gains none beyond these embedded routes.
+
+**First consumer.** LeafLab (leaflab M19) is the first host. Embedding in
+`audience_score_system/web` follows later and is not M3's first consumer.
 
 ## Identity and auth chaining
 
@@ -1236,9 +1270,10 @@ API lacks such a field — one reason it is not a consumer of this product).
    (`worker`'s archive workflow + S3 may trail). Driven from Claude Code,
    with an agent definition targeting `audience_score_system/mcp`.
 2. **Agent UI** — `embed` + `ui`.
-3. **Embedded research agent in ASS** — `audience_score_system/web` imports
-   `embed`, agent definition targets `audience_score_system/mcp`, persona chaining
-   live.
+3. **Embedded agent in a host app** — LeafLab (leaflab M19) imports
+   `conversation` and `embed`; agent definition targets
+   `audience_score_system/mcp`, persona chaining live. ASS `web` embedding
+   follows later.
 
 Milestone cuts are owned by `PRODUCT.md` / `product/03-roadmap.md`; this
 list is the architectural dependency order, not the roadmap.

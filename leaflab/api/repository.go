@@ -2758,3 +2758,113 @@ func (r *Repository) FindSupportUsers(ctx context.Context, query string) ([]Supp
 	}
 	return users, nil
 }
+
+// -- M17-06: board change log -----------------------------------------------
+
+// boardChangeSelect reads one board_change_log row with the actor's display
+// name (never their email) and the sensor's current name. A change is not
+// about a sensor when sensor_id is NULL, and its sensor may have been renamed
+// since, so the name is read from the current name history.
+const boardChangeSelect = `
+	SELECT l.board_change_log_id, l.board_id, l.changed_at, l.actor_user_id,
+	       COALESCE(NULLIF(u.display_name, ''), NULLIF(u.preferred_username, ''), ''),
+	       l.actor_credential_id, l.change_kind, l.sensor_id,
+	       COALESCE(snh.name, ''), l.summary,
+	       l.previous_value, l.new_value
+	FROM board_change_log l
+	JOIN leaflab_user u ON u.leaflab_user_id = l.actor_user_id
+	LEFT JOIN sensor_name_history snh
+	       ON snh.sensor_id = l.sensor_id AND snh.valid_to IS NULL
+`
+
+type boardChangeScanner interface {
+	Scan(dest ...any) error
+}
+
+// scanBoardChange reads one row of boardChangeSelect.
+func scanBoardChange(scanner boardChangeScanner) (boardChangeRecord, error) {
+	var rec boardChangeRecord
+	var previous, next []byte
+	err := scanner.Scan(&rec.BoardChangeLogID, &rec.BoardID, &rec.ChangedAt, &rec.ActorUserID,
+		&rec.ActorDisplayName, &rec.CredentialID, &rec.ChangeKind, &rec.SensorID,
+		&rec.SensorName, &rec.Summary, &previous, &next)
+	if err != nil {
+		return rec, err
+	}
+	if len(previous) > 0 {
+		rec.PreviousValue = json.RawMessage(previous)
+	}
+	if len(next) > 0 {
+		rec.NewValue = json.RawMessage(next)
+	}
+	return rec, nil
+}
+
+// InsertBoardChange appends one row to board_change_log. Rows are never
+// updated or deleted; the table's trigger refuses both.
+func (r *Repository) InsertBoardChange(ctx context.Context, rec boardChangeRecord) (int64, error) {
+	var changedAt *time.Time
+	if !rec.ChangedAt.IsZero() {
+		at := rec.ChangedAt
+		changedAt = &at
+	}
+	var id int64
+	if err := r.db.QueryRow(ctx, `
+		INSERT INTO board_change_log (board_id, changed_at, actor_user_id, actor_credential_id,
+		                              change_kind, sensor_id, summary, previous_value, new_value)
+		VALUES ($1, COALESCE($2, NOW()), $3, $4, $5, $6, $7, $8::jsonb, $9::jsonb)
+		RETURNING board_change_log_id
+	`, rec.BoardID, changedAt, rec.ActorUserID, rec.CredentialID, rec.ChangeKind,
+		rec.SensorID, rec.Summary, nullableBoardChangeJSON(rec.PreviousValue),
+		nullableBoardChangeJSON(rec.NewValue)).Scan(&id); err != nil {
+		return 0, fmt.Errorf("insert board change on board %d: %w", rec.BoardID, err)
+	}
+	return id, nil
+}
+
+// ListBoardChanges returns a board's changes newest first, at most limit rows
+// (limit <= 0 means boardChangeDefaultLimit).
+func (r *Repository) ListBoardChanges(ctx context.Context, boardID int64, limit int) ([]boardChangeRecord, error) {
+	if limit <= 0 {
+		limit = boardChangeDefaultLimit
+	}
+	rows, err := r.db.Query(ctx, boardChangeSelect+`
+		WHERE l.board_id = $1
+		ORDER BY l.changed_at DESC, l.board_change_log_id DESC
+		LIMIT $2
+	`, boardID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list board changes for board %d: %w", boardID, err)
+	}
+	defer rows.Close()
+
+	var out []boardChangeRecord
+	for rows.Next() {
+		rec, err := scanBoardChange(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan board change for board %d: %w", boardID, err)
+		}
+		out = append(out, rec)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate board changes for board %d: %w", boardID, err)
+	}
+	return out, nil
+}
+
+// GetLatestBoardChange returns a board's newest change; found is false when
+// the board has none.
+func (r *Repository) GetLatestBoardChange(ctx context.Context, boardID int64) (boardChangeRecord, bool, error) {
+	rec, err := scanBoardChange(r.db.QueryRow(ctx, boardChangeSelect+`
+		WHERE l.board_id = $1
+		ORDER BY l.changed_at DESC, l.board_change_log_id DESC
+		LIMIT 1
+	`, boardID))
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return boardChangeRecord{}, false, nil
+		}
+		return boardChangeRecord{}, false, fmt.Errorf("get latest board change for board %d: %w", boardID, err)
+	}
+	return rec, true, nil
+}

@@ -194,6 +194,7 @@ go_test(
         "access_inventory_test.go",
         "caller_matrix_test.go",
         "handlers_timeline_test.go",
+        "household_ui_matrix_test.go",
         "dev_token_forwarding_test.go",
         "main_test.go",
         "recipient_shared_board_test.go",

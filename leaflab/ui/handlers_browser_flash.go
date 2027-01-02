@@ -285,6 +285,13 @@ func (app *App) writeBrowserFlashAPIError(w http.ResponseWriter, r *http.Request
 	if app.redirectToLoginOnUnauthenticated(w, r, err) {
 		return
 	}
+	if refusal, ok := ownerOnlyRefusalMessage(err); ok {
+		// A household member flashings the owner's board: say the action
+		// belongs to the owner and write nothing (FR 97f0781c).
+		app.log().Info("browser flash refused, belongs to the owner", "path", r.URL.Path)
+		http.Error(w, refusal, http.StatusForbidden)
+		return
+	}
 	app.log().Info("browser flash API call failed", "path", r.URL.Path, "err", err)
 	http.Error(w, err.Error(), http.StatusBadGateway)
 }

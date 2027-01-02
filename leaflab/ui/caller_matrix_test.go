@@ -1,11 +1,13 @@
 package main
 
-// Shared-content caller matrix for the web UI routes that read shared boards.
-// Each route is exercised as the owner, an active friend, a former grantee
-// and an unrelated user; a route whose declared rule serves shared content
-// must have a matrix case, and the build fails for a new route with none.
+// Shared-content caller matrix for the web UI routes that read shared boards
+// and locations. Each route is exercised as the owner, a household member, a
+// location viewer, an active friend, a former member, a former grantee and an
+// unrelated user; a route whose declared rule serves shared content must have
+// a matrix case, and the build fails for a new route with none.
 
 import (
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -35,8 +37,69 @@ var webSharedReadMatrixCases = map[string]func(t *testing.T, kind callermatrix.C
 	"GET /dashboards/types/{sensor_type}": webMatrixSensorTypeDashboard,
 }
 
+// webSharedLocationMatrixCases are the shared-location read routes' caller probes.
+var webSharedLocationMatrixCases = map[string]func(t *testing.T, kind callermatrix.CallerKind){
+	"/regions":                           webMatrixRegions,
+	"/regions/{region_id}":               webMatrixRegionDetail,
+	"GET /regions/{region_id}/dashboard": webMatrixRegionDashboard,
+}
+
+// webSharedMemberWriteRoutes are the help-run write routes a household member
+// may use on a shared board; the household UI matrix proves the UI reaches the
+// API for them (household_ui_matrix_test.go).
+var webSharedMemberWriteRoutes = map[string]bool{
+	"POST /boards/{board_id}/rename":   true,
+	"POST /boards/{board_id}/region":   true,
+	"POST /boards/{board_id}/chips":    true,
+	"POST /sensors/{sensor_id}/rewire": true,
+	"POST /sensors/{sensor_id}/rename": true,
+	"POST /sensors/{sensor_id}/retire": true,
+	"POST /sensors/{sensor_id}/place":  true,
+}
+
+// webSharedOwnerRefusalRoutes are the routes that stay with the owner; the
+// household UI matrix proves a member's direct POST gets the owner message
+// (household_ui_matrix_test.go).
+var webSharedOwnerRefusalRoutes = map[string]bool{
+	"POST /boards/{board_id}/share":              true,
+	"POST /boards/{board_id}/share/household":    true,
+	"POST /regions/{region_id}/share/household":  true,
+	"POST /household-shares/{share_id}/withdraw": true,
+	"POST /boards/{board_id}/repair-code":        true,
+	"POST /boards/{board_id}/release":            true,
+	"POST /boards/{board_id}/firmware/approve":   true,
+	"POST /regions/create":                       true,
+	"POST /regions/{region_id}/rename":           true,
+	"POST /regions/{region_id}/reparent":         true,
+	"GET /flash/board":                           true,
+}
+
+func webMatrixIsHouseholdKind(kind callermatrix.CallerKind) bool {
+	switch kind {
+	case callermatrix.HouseholdMember, callermatrix.LocationViewer, callermatrix.FormerMember:
+		return true
+	}
+	return false
+}
+
+func webMatrixHouseholdFake(kind callermatrix.CallerKind) *householdMatrixFake {
+	switch kind {
+	case callermatrix.HouseholdMember:
+		return newHMMemberFake()
+	case callermatrix.LocationViewer:
+		return newHMLocationViewerFake()
+	case callermatrix.FormerMember:
+		return newHMFormerMemberFake()
+	}
+	return nil
+}
+
 func webMatrixRecorder(t *testing.T, kind callermatrix.CallerKind, handler func(*App, http.ResponseWriter, *http.Request), req *http.Request) *httptest.ResponseRecorder {
 	t.Helper()
+	if f := webMatrixHouseholdFake(kind); f != nil {
+		app := hmApp(f)
+		return hmGet(t, app, func(w http.ResponseWriter, r *http.Request) { handler(app, w, r) }, req)
+	}
 	switch kind {
 	case callermatrix.Friend:
 		app := recipientSharedApp(newRecipientSharedBoardFake(true))
@@ -54,6 +117,14 @@ func webMatrixLeakFree(t *testing.T, rec *httptest.ResponseRecorder) {
 	body := rec.Body.String()
 	for _, secret := range []string{recipientSharedBoardName, recipientSharedOwnerName, "canopy-temp", "soil-temp", recipientSharedOwnerEmail} {
 		assert.NotContains(t, body, secret, "non-owner route leaks shared content")
+	}
+}
+
+func webMatrixHMLeakFree(t *testing.T, rec *httptest.ResponseRecorder) {
+	t.Helper()
+	body := rec.Body.String()
+	for _, secret := range []string{hmBoardName, hmOwnerName, hmOwnerEmail, "canopy-temp", "soil-temp", hmSharedRegion, hmNotSharedRegion} {
+		assert.NotContains(t, body, secret, "non-owner route leaks the owner's content")
 	}
 }
 
@@ -77,7 +148,11 @@ func webMatrixHome(t *testing.T, kind callermatrix.CallerKind) {
 	}
 	rec := webMatrixRecorder(t, kind, func(app *App, w http.ResponseWriter, r *http.Request) { app.handleHome(w, r) }, httptest.NewRequest(http.MethodGet, "/", nil))
 	require.Equal(t, http.StatusOK, rec.Code)
-	webMatrixLeakFree(t, rec)
+	if webMatrixIsHouseholdKind(kind) {
+		webMatrixHMLeakFree(t, rec)
+	} else {
+		webMatrixLeakFree(t, rec)
+	}
 }
 
 func webMatrixBoards(t *testing.T, kind callermatrix.CallerKind) {
@@ -92,8 +167,16 @@ func webMatrixBoards(t *testing.T, kind callermatrix.CallerKind) {
 	case callermatrix.Friend:
 		assert.Contains(t, body, recipientSharedBoardName)
 		assert.Contains(t, body, "shared by "+recipientSharedOwnerName)
+	case callermatrix.HouseholdMember:
+		assert.Contains(t, body, hmBoardName)
+		assert.Contains(t, body, "shared by "+hmOwnerName)
+		assert.NotContains(t, body, hmOwnerEmail)
 	default:
-		webMatrixLeakFree(t, rec)
+		if webMatrixIsHouseholdKind(kind) {
+			webMatrixHMLeakFree(t, rec)
+		} else {
+			webMatrixLeakFree(t, rec)
+		}
 	}
 }
 
@@ -111,9 +194,25 @@ func webMatrixBoardDetail(t *testing.T, kind callermatrix.CallerKind) {
 		assert.Contains(t, body, recipientSharedOwnerName)
 		assertRecipientSharedOwnerSecretsAbsent(t, body)
 		assertNoRecipientSharedOwnerControls(t, body)
+	case callermatrix.HouseholdMember:
+		require.Equal(t, http.StatusOK, rec.Code)
+		body := html.UnescapeString(rec.Body.String())
+		assert.Contains(t, body, hmBoardName)
+		assert.Contains(t, body, "canopy-temp")
+		assert.Contains(t, body, "shared by "+hmOwnerName)
+		assert.NotContains(t, body, hmOwnerEmail)
+		// Help-run tabs are offered; owner-only controls are hidden.
+		assert.Contains(t, body, `href="/boards/7?tab=edit"`)
+		for _, hidden := range []string{`action="/boards/7/release"`, `id="board-share-panel"`, `/boards/7/repair-code`, `/boards/7/firmware/approve`} {
+			assert.NotContains(t, body, hidden, "owner-only control leaked to a household member")
+		}
 	default:
 		assert.Equal(t, http.StatusNotFound, rec.Code)
-		webMatrixLeakFree(t, rec)
+		if webMatrixIsHouseholdKind(kind) {
+			webMatrixHMLeakFree(t, rec)
+		} else {
+			webMatrixLeakFree(t, rec)
+		}
 	}
 }
 
@@ -131,9 +230,19 @@ func webMatrixBoardDashboard(t *testing.T, kind callermatrix.CallerKind) {
 		assert.Contains(t, body, "canopy-temp")
 		assert.Contains(t, body, recipientSharedOwnerName)
 		assertRecipientSharedOwnerSecretsAbsent(t, body)
+	case callermatrix.HouseholdMember:
+		require.Equal(t, http.StatusOK, rec.Code)
+		body := html.UnescapeString(rec.Body.String())
+		assert.Contains(t, body, "canopy-temp")
+		assert.Contains(t, body, "shared by "+hmOwnerName)
+		assert.NotContains(t, body, hmOwnerEmail)
 	default:
 		assert.Equal(t, http.StatusNotFound, rec.Code)
-		webMatrixLeakFree(t, rec)
+		if webMatrixIsHouseholdKind(kind) {
+			webMatrixHMLeakFree(t, rec)
+		} else {
+			webMatrixLeakFree(t, rec)
+		}
 	}
 }
 
@@ -150,9 +259,19 @@ func webMatrixBoardTimeline(t *testing.T, kind callermatrix.CallerKind) {
 		assert.Contains(t, body, "canopy-temp")
 		assert.Contains(t, body, "Shared by "+recipientSharedOwnerName)
 		assertRecipientSharedOwnerSecretsAbsent(t, body)
+	case callermatrix.HouseholdMember:
+		require.Equal(t, http.StatusOK, rec.Code)
+		body := html.UnescapeString(rec.Body.String())
+		assert.Contains(t, body, "canopy-temp")
+		assert.Contains(t, body, "Shared by "+hmOwnerName)
+		assert.NotContains(t, body, hmOwnerEmail)
 	default:
 		assert.Equal(t, http.StatusNotFound, rec.Code)
-		webMatrixLeakFree(t, rec)
+		if webMatrixIsHouseholdKind(kind) {
+			webMatrixHMLeakFree(t, rec)
+		} else {
+			webMatrixLeakFree(t, rec)
+		}
 	}
 }
 
@@ -171,9 +290,19 @@ func webMatrixSensorHistory(t *testing.T, kind callermatrix.CallerKind) {
 		assert.Contains(t, body, "canopy-temp")
 		assert.Contains(t, body, recipientSharedOwnerName)
 		assertRecipientSharedOwnerSecretsAbsent(t, body)
+	case callermatrix.HouseholdMember, callermatrix.LocationViewer:
+		require.Equal(t, http.StatusOK, rec.Code)
+		body := html.UnescapeString(rec.Body.String())
+		assert.Contains(t, body, "canopy-temp")
+		assert.Contains(t, body, hmOwnerName)
+		assert.NotContains(t, body, hmOwnerEmail)
 	default:
 		assert.Equal(t, http.StatusNotFound, rec.Code)
-		webMatrixLeakFree(t, rec)
+		if webMatrixIsHouseholdKind(kind) {
+			webMatrixHMLeakFree(t, rec)
+		} else {
+			webMatrixLeakFree(t, rec)
+		}
 	}
 }
 
@@ -185,10 +314,15 @@ func webMatrixSensorTypePicker(t *testing.T, kind callermatrix.CallerKind) {
 	rec := webMatrixRecorder(t, kind, func(app *App, w http.ResponseWriter, r *http.Request) { app.handleSensorTypePicker(w, r) },
 		httptest.NewRequest(http.MethodGet, "/dashboards/types", nil))
 	require.Equal(t, http.StatusOK, rec.Code)
-	if kind == callermatrix.Friend {
+	switch kind {
+	case callermatrix.Friend, callermatrix.HouseholdMember, callermatrix.LocationViewer:
 		assert.Contains(t, rec.Body.String(), `href="/dashboards/types/temperature"`)
-	} else {
-		webMatrixLeakFree(t, rec)
+	default:
+		if webMatrixIsHouseholdKind(kind) {
+			webMatrixHMLeakFree(t, rec)
+		} else {
+			webMatrixLeakFree(t, rec)
+		}
 		assert.NotContains(t, rec.Body.String(), `href="/dashboards/types/temperature"`)
 	}
 }
@@ -202,16 +336,119 @@ func webMatrixSensorTypeDashboard(t *testing.T, kind callermatrix.CallerKind) {
 	req.SetPathValue("sensor_type", "temperature")
 	rec := webMatrixRecorder(t, kind, func(app *App, w http.ResponseWriter, r *http.Request) { app.handleSensorTypeDashboard(w, r) }, req)
 	require.Equal(t, http.StatusOK, rec.Code)
-	if kind == callermatrix.Friend {
+	switch kind {
+	case callermatrix.Friend:
 		assert.Contains(t, rec.Body.String(), "canopy-temp")
 		assert.Contains(t, rec.Body.String(), recipientSharedOwnerName)
-	} else {
-		webMatrixLeakFree(t, rec)
+	case callermatrix.HouseholdMember, callermatrix.LocationViewer:
+		body := html.UnescapeString(rec.Body.String())
+		assert.Contains(t, body, "canopy-temp")
+		assert.Contains(t, body, hmOwnerName)
+		assert.NotContains(t, body, hmOwnerEmail)
+	default:
+		if webMatrixIsHouseholdKind(kind) {
+			webMatrixHMLeakFree(t, rec)
+		} else {
+			webMatrixLeakFree(t, rec)
+		}
+	}
+}
+
+// webMatrixLocationRecorder serves a location route from the household
+// stand-in, whose caller standings cover a friend and a stranger as well as
+// the household callers.
+func webMatrixLocationRecorder(t *testing.T, kind callermatrix.CallerKind, handler func(*App, http.ResponseWriter, *http.Request), req *http.Request) *httptest.ResponseRecorder {
+	t.Helper()
+	var fake *householdMatrixFake
+	switch kind {
+	case callermatrix.HouseholdMember:
+		fake = newHMMemberFake()
+	case callermatrix.LocationViewer:
+		fake = newHMLocationViewerFake()
+	case callermatrix.Friend:
+		fake = newHMFriendFake()
+	case callermatrix.FormerMember, callermatrix.FormerGrantee, callermatrix.Unrelated:
+		fake = newHMFormerMemberFake()
+	default:
+		t.Fatalf("no location fake for %s", kind)
+	}
+	app := hmApp(fake)
+	return hmGet(t, app, func(w http.ResponseWriter, r *http.Request) { handler(app, w, r) }, req)
+}
+
+func webMatrixRegions(t *testing.T, kind callermatrix.CallerKind) {
+	if kind == callermatrix.Owner {
+		webMatrixOwner(t, "/regions")
+		return
+	}
+	rec := webMatrixLocationRecorder(t, kind, func(app *App, w http.ResponseWriter, r *http.Request) { app.handleRegions(w, r) },
+		httptest.NewRequest(http.MethodGet, "/regions", nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+	body := html.UnescapeString(rec.Body.String())
+	switch kind {
+	case callermatrix.HouseholdMember, callermatrix.LocationViewer:
+		assert.Contains(t, body, hmSharedRegion)
+		assert.Contains(t, body, "shared by "+hmOwnerName)
+		assert.Contains(t, body, "View only")
+		assert.NotContains(t, body, `action="/regions/42/rename"`, "a shared location offers no rename control")
+		assert.NotContains(t, body, hmOwnerEmail)
+	default:
+		assert.Contains(t, body, hmOwnRegionName)
+		assert.NotContains(t, body, hmSharedRegion)
+		assert.NotContains(t, body, hmBenchRegion)
+		assert.NotContains(t, body, hmOwnerName)
+		assert.NotContains(t, body, "shared by")
+		assert.NotContains(t, body, hmOwnerEmail)
+	}
+}
+
+func webMatrixRegionDetail(t *testing.T, kind callermatrix.CallerKind) {
+	if kind == callermatrix.Owner {
+		webMatrixOwner(t, "/regions/{region_id}")
+		return
+	}
+	req := httptest.NewRequest(http.MethodGet, "/regions/42", nil)
+	req.SetPathValue("region_id", "42")
+	rec := webMatrixLocationRecorder(t, kind, func(app *App, w http.ResponseWriter, r *http.Request) { app.handleRegionDetail(w, r) }, req)
+	body := html.UnescapeString(rec.Body.String())
+	switch kind {
+	case callermatrix.HouseholdMember, callermatrix.LocationViewer:
+		require.Equal(t, http.StatusOK, rec.Code)
+		assert.Contains(t, body, hmSharedRegion)
+		assert.Contains(t, body, "shared by "+hmOwnerName)
+		assert.Contains(t, body, "View only")
+		assert.NotContains(t, body, `action="/regions/42/rename"`)
+		assert.NotContains(t, body, `action="/regions/42/share/household"`)
+		assert.NotContains(t, body, hmOwnerEmail)
+	default:
+		assert.Equal(t, http.StatusNotFound, rec.Code)
+		webMatrixHMLeakFree(t, rec)
+	}
+}
+
+func webMatrixRegionDashboard(t *testing.T, kind callermatrix.CallerKind) {
+	if kind == callermatrix.Owner {
+		webMatrixOwner(t, "GET /regions/{region_id}/dashboard")
+		return
+	}
+	req := httptest.NewRequest(http.MethodGet, "/regions/42/dashboard", nil)
+	req.SetPathValue("region_id", "42")
+	rec := webMatrixLocationRecorder(t, kind, func(app *App, w http.ResponseWriter, r *http.Request) { app.handleLocationDashboard(w, r) }, req)
+	body := html.UnescapeString(rec.Body.String())
+	switch kind {
+	case callermatrix.HouseholdMember, callermatrix.LocationViewer:
+		require.Equal(t, http.StatusOK, rec.Code)
+		assert.Contains(t, body, "canopy-temp")
+		assert.Contains(t, body, "shared by "+hmOwnerName)
+		assert.NotContains(t, body, hmOwnerEmail)
+	default:
+		assert.Equal(t, http.StatusNotFound, rec.Code)
+		webMatrixHMLeakFree(t, rec)
 	}
 }
 
 // TestWebCallerMatrix_SharedReadRoutes runs every shared-board read route for
-// all four caller kinds and fails when a shared-read route has no case.
+// all caller kinds and fails when a shared-read route has no case.
 func TestWebCallerMatrix_SharedReadRoutes(t *testing.T) {
 	for pattern, rule := range webAccessRules {
 		if rule.Shared != webSharedBoardRead {
@@ -235,6 +472,37 @@ func TestWebCallerMatrix_SharedReadRoutes(t *testing.T) {
 				webSharedReadMatrixCases[pattern](t, kind)
 			})
 		}
+	}
+}
+
+// TestWebCallerMatrix_SharedLocationRoutes runs every shared-location read
+// route for all caller kinds and fails when one has no case.
+func TestWebCallerMatrix_SharedLocationRoutes(t *testing.T) {
+	for pattern, rule := range webAccessRules {
+		if rule.Shared != webSharedLocationRead {
+			continue
+		}
+		if _, ok := webSharedLocationMatrixCases[pattern]; !ok {
+			t.Errorf("shared-location read route %q has no caller-matrix case", pattern)
+		}
+	}
+	for pattern := range webSharedLocationMatrixCases {
+		rule, ok := webAccessRules[pattern]
+		if !ok {
+			t.Errorf("location caller-matrix case %q matches no access rule", pattern)
+			continue
+		}
+		if rule.Shared != webSharedLocationRead {
+			t.Errorf("location caller-matrix case %q declares shared rule %q, want %q", pattern, rule.Shared, webSharedLocationRead)
+		}
+		for _, kind := range callermatrix.Callers() {
+			t.Run(pattern+"/"+string(kind), func(t *testing.T) {
+				webSharedLocationMatrixCases[pattern](t, kind)
+			})
+		}
+	}
+	if len(callermatrix.Callers()) == 0 {
+		t.Fatal("caller matrix lists no caller kinds")
 	}
 }
 
@@ -362,18 +630,25 @@ func TestWebSupportAccess_OrdinaryRoutesNeverAttachMetadata(t *testing.T) {
 // must be named by a caller-matrix test, so a new shared route cannot skip it.
 func TestWebCallerMatrix_EverySharedRouteDeclaresRule(t *testing.T) {
 	cases := map[string]bool{
-		"GET /boards/{board_id}/events":    true, // recipient_shared_board_test.go live-stream cases
-		"GET /api/v1/export":               true, // export_owner / handlers_export_integration tests
-		"GET /sharing":                     true, // handlers_sharing_test.go both directions
-		"POST /boards/{board_id}/share":    true,
-		"POST /shares/{share_id}/withdraw": true,
-		"POST /shares/{share_id}/remove":   true,
+		"GET /boards/{board_id}/events":              true, // recipient_shared_board_test.go live-stream cases
+		"GET /api/v1/export":                         true, // export_owner / handlers_export_integration tests
+		"GET /sharing":                               true, // handlers_sharing_test.go both directions
+		"POST /boards/{board_id}/share":              true,
+		"POST /shares/{share_id}/withdraw":           true,
+		"POST /shares/{share_id}/remove":             true,
+		"POST /boards/{board_id}/share/household":    true, // M17-08 household share, web sign-in only owner action
+		"POST /regions/{region_id}/share/household":  true, // M17-08 household location share, web sign-in only owner action
+		"POST /household-shares/{share_id}/withdraw": true, // M17-08 household share withdraw, web sign-in only owner action
 	}
 	for pattern, rule := range webAccessRules {
 		switch rule.Shared {
 		case webSharedBoardRead:
 			if _, ok := webSharedReadMatrixCases[pattern]; !ok {
 				t.Errorf("shared-board read route %q has no caller-matrix case", pattern)
+			}
+		case webSharedLocationRead:
+			if _, ok := webSharedLocationMatrixCases[pattern]; !ok {
+				t.Errorf("shared-location read route %q has no caller-matrix case", pattern)
 			}
 		case webSharedBoardStream, webSharedExportOptIn, webSharedShares:
 			if !cases[pattern] {
@@ -383,6 +658,24 @@ func TestWebCallerMatrix_EverySharedRouteDeclaresRule(t *testing.T) {
 			if !strings.HasPrefix(pattern, "POST ") {
 				t.Errorf("shared-board write rule on non-POST route %q", pattern)
 			}
+		case webSharedMemberWrite:
+			if !webSharedMemberWriteRoutes[pattern] {
+				t.Errorf("help-run shared route %q has no household UI coverage", pattern)
+			}
+		case webSharedOwnerOnlyRefusal:
+			if !webSharedOwnerRefusalRoutes[pattern] {
+				t.Errorf("owner-only refusal route %q has no household UI coverage", pattern)
+			}
+		}
+	}
+	for pattern := range webSharedMemberWriteRoutes {
+		if webAccessRules[pattern].Shared != webSharedMemberWrite {
+			t.Errorf("help-run covered route %q is not declared %q", pattern, webSharedMemberWrite)
+		}
+	}
+	for pattern := range webSharedOwnerRefusalRoutes {
+		if webAccessRules[pattern].Shared != webSharedOwnerOnlyRefusal {
+			t.Errorf("owner-refusal covered route %q is not declared %q", pattern, webSharedOwnerOnlyRefusal)
 		}
 	}
 }

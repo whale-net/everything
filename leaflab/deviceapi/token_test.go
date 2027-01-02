@@ -226,3 +226,53 @@ func TestMQTTUsernameCarriesVhost(t *testing.T) {
 	assert.Equal(t, "dev1", TokenConfig{}.mqttUsername("dev1"))
 	assert.Equal(t, "lab:dev1", TokenConfig{LoginVhost: "lab"}.mqttUsername("dev1"))
 }
+
+// permissiveStore accepts every call and counts them, so a test can show a
+// request was turned away before reaching storage.
+type permissiveStore struct{ calls *int }
+
+func (p permissiveStore) CurrentOffer(context.Context, string) (*Offer, error) { return nil, nil }
+func (p permissiveStore) Authenticate(context.Context, string, string) error {
+	*p.calls++
+	return nil
+}
+func (p permissiveStore) RegisterReplacement(context.Context, string, string, string) error {
+	*p.calls++
+	return nil
+}
+func (p permissiveStore) Enrol(context.Context, EnrolRequest, time.Time) (int64, error) {
+	*p.calls++
+	return 1, nil
+}
+
+func TestMalformedDeviceIDRefused(t *testing.T) {
+	sg, _ := NewLocalSigner()
+	calls := 0
+	h := NewServer(permissiveStore{&calls}, sg, testCfg).Handler()
+	bad := []string{
+		"", "*", "#", "a*", "a b", "a\tb", "a\n", "a.b", "a/b", "a:b", "{client_id}", "a%2F",
+		"é", strings.Repeat("a", 32),
+	}
+	for _, id := range bad {
+		for path, body := range map[string]any{
+			"/v1/enrol":              EnrolRequest{DeviceID: id, Code: "code", Credential: "cred"},
+			"/v1/token":              TokenRequest{DeviceID: id, Credential: "cred"},
+			"/v1/credential/replace": ReplaceCredentialRequest{DeviceID: id, Credential: "cred", NewCredential: "next"},
+		} {
+			b, err := json.Marshal(body)
+			require.NoError(t, err)
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, httptest.NewRequest("POST", path, bytes.NewReader(b)))
+			assert.Equal(t, http.StatusBadRequest, w.Code, "%s %q", path, id)
+		}
+		_, _, err := mintToken(context.Background(), sg, testCfg, id, time.Unix(1_700_000_000, 0))
+		assert.ErrorIs(t, err, errInvalidDeviceID, "mint %q", id)
+	}
+	assert.Zero(t, calls, "a malformed ID reached the store")
+}
+
+func TestFirmwareDeviceIDFormatsAccepted(t *testing.T) {
+	for _, id := range []string{"leaflab-0011223344aa", "001122334455", "dev_1", strings.Repeat("a", 31)} {
+		assert.True(t, validDeviceID(id), id)
+	}
+}

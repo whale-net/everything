@@ -122,6 +122,7 @@ type publishedMessage struct {
 // rather than panicking on a nil map.
 type fakeRepository struct {
 	sensorChanges []sensorChangeWrite
+	boardChanges  []boardChangeRecord
 
 	// users maps an OIDC subject to a leaflab_user_id. A subject absent
 	// here has no leaflab_user row (LB1 -- leaflab-api never creates one).
@@ -871,6 +872,10 @@ func (f *fakeRepository) ListVisibleRegions(_ context.Context, userID int64) (ma
 }
 
 // HiddenSensorIDs returns the f.hiddenSensors fixture for any non-zero caller.
+func (f *fakeRepository) ListVisibleSensors(_ context.Context, _ int64) (map[int64]VisibleSensor, error) {
+	return map[int64]VisibleSensor{}, nil
+}
+
 func (f *fakeRepository) HiddenSensorIDs(_ context.Context, userID int64) (map[int64]bool, error) {
 	out := map[int64]bool{}
 	if userID == 0 {

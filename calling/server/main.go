@@ -1,5 +1,5 @@
-// Command server is calling's HTTP service. It serves /health only, with
-// clean shutdown on SIGTERM/SIGINT.
+// Command server is calling's HTTP service: /health and the signed-in
+// operator page, with clean shutdown on SIGTERM/SIGINT.
 package main
 
 import (
@@ -29,11 +29,42 @@ func run() error {
 	defer logging.Shutdown(ctx) //nolint:errcheck
 
 	logger := logging.Get("main")
-	addr := getEnv("CALLING_SERVER_ADDR", ":8080")
+	cfg, err := loadConfig()
+	if err != nil {
+		logger.Error("invalid configuration", "error", err)
+		return err
+	}
+	if cfg.AuthMode == "" || cfg.AuthMode == "none" {
+		logger.Warn("AUTH_MODE=none — calling-server is running without Keycloak sign-in (development only)")
+	}
+	if cfg.FakeTwilio || cfg.FakeWhagent {
+		logger.Warn("fake calling dependencies enabled (development only)",
+			"fake_twilio", cfg.FakeTwilio, "fake_whagent", cfg.FakeWhagent)
+	}
+
+	runtime, err := buildServerApp(ctx, cfg)
+	if err != nil {
+		logger.Error("failed to initialize application", "error", err)
+		return err
+	}
+	defer runtime.Close()
+
+	sweepCtx, stopSweep := context.WithCancel(context.Background())
+	sweepDone := make(chan struct{})
+	go func() {
+		defer close(sweepDone)
+		runtime.ender.RunSweep(sweepCtx)
+	}()
+	defer func() {
+		stopSweep()
+		<-sweepDone
+	}()
 
 	httpServer := &http.Server{
-		Addr:         addr,
-		Handler:      otelhttp.NewHandler(newMux(), "calling-server"),
+		Addr: cfg.Addr,
+		// newMux mounts the operator page and Twilio callbacks alongside
+		// the health endpoint, which stays exempt from the operator check.
+		Handler:      otelhttp.NewHandler(newMux(runtime.app, runtime.callbacks.Register), "calling-server"),
 		ReadTimeout:  15 * time.Second,
 		WriteTimeout: 15 * time.Second,
 		IdleTimeout:  60 * time.Second,
@@ -44,7 +75,7 @@ func run() error {
 
 	errCh := make(chan error, 1)
 	go func() {
-		logger.Info("listening", "addr", addr)
+		logger.Info("listening", "addr", cfg.Addr)
 		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed { //nolint:errorlint // net/http documents this sentinel
 			errCh <- err
 			return

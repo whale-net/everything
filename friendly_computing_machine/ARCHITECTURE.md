@@ -23,6 +23,7 @@ prompted with a one-time link (see below) instead of being given a session.
 | Workflow worker | `workflow run` | Temporal worker that runs the long-running workflows and calls whagent-net. |
 | Identity-link & OAuth web | `web run` | FastAPI app that performs browser OIDC login (Slack→Keycloak mapping) and Slack OAuth install routes (`GET /slack/install`, `GET /slack/oauth_redirect`). |
 | Migration job | `migration run` | Applies Alembic migrations. |
+| Queue MCP tool server | `queue-mcp` (Go, `friendly_computing_machine/mcp`) | Serves queue tools (`list_queues`, `join_queue`, `decline_queue`) to whagent-net over MCP. Verifies the whagent-net token and reads and answers queues only through the web app's queue API, for the verified person. No database or Slack access. |
 
 The workflow worker also hosts the Shitposter brain job runner
 (`ShitposterBrainJobWorkflow`): one job per persona at a time, enforced by a
@@ -97,6 +98,37 @@ One FCM deployment can be installed into multiple Slack workspaces using a singl
   - Inactive row (`active=False`): rejects authorization / returns `None` without env fallback.
   - Missing row: falls back to `SLACK_BOT_TOKEN` (legacy single-workspace NFR1 compatibility) with a `WARNING` log.
 - **Uninstall & revocation:** `bot/handlers/events.py` subscribes to `app_uninstalled` and `tokens_revoked`. Both deactivate the workspace's `slackinstallation` row (`active=False`) and call `evict_slack_web_client(team_id)` so background jobs stop calling revoked tokens immediately. `tokens_revoked` ignores user-only (`oauth`) revocations when no bot token is listed.
+
+## Ping queue message edits
+
+Every edit of a ping queue's Slack message goes through `ping/queue_message_edits.py`
+(`redraw_queue_message`). Queue button handlers in the bot, the Temporal worker and the queue
+API's agent answer routes all call it; nothing else calls `chat.update` for a queue. The
+`ping_queue_message_edit` table gives ordering
+across processes: at most one edit runs per queue at a time, and the edit draws the record read
+after claiming the slot. A refused edit is retried at least once a minute (never before a Slack
+`Retry-After`, kept per workspace in `slack_edit_wait`); an unknown edit is corrected 2 minutes after
+it was sent. Every record change bumps `ping_queue.redraw_version` and `redraw_requested_at` in the
+same transaction (`db/dal/ping_queue_dal.py`), so a queue closed by any path gets a final redraw
+within 2 minutes even if the closing process stops; a closed queue gives up after an hour.
+
+The 60-second `ping-queue-tick` Temporal schedule (`temporal/ping_queue/`) closes expired queues and
+refreshes open queues' minutes-left countdown. A separate 20-second `queue-redraw` schedule runs
+`run_due_queue_redraws_activity`, redrawing due queues concurrently (bounded by the workflow's 45s
+timeout) so one slow queue does not delay the rest and an unknown edit's one-minute window is not
+missed. Queues closed before the release (`redraw_requested_at IS NULL`) and never-posted queues
+are skipped by automatic redraws; pressing a button on an older queue still updates it.
+
+An agent's join and decline reach the queue API at `POST /internal/queue/v1/queues/join` and
+`/decline` behind the service credential and the verified acting person. `queue_answer_dal`
+records a successful answer with its idempotency key in `queue_tool_call` and bumps
+`redraw_version` in the same transaction; a refusal stores no key and leaves the record as it
+was. After a recorded answer the route posts the usual "queue is full" thread reply once when
+the join took the last place (`ping/queue_full_reply.py`, shared with the button handlers) and
+waits briefly on `redraw_queue_message`, so the message matches what the matching button press
+would show. If Slack does not finish in time the answer stays recorded and the tool reports
+success saying the message will catch up. A call that finds a queue past its close time closes
+it as expired and redraws it, like a button press.
 
 ## Shitposter persona memory
 

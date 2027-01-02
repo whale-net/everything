@@ -24,8 +24,10 @@ from friendly_computing_machine.src.friendly_computing_machine.models.ping impor
     PingQueueDecline,
     PingQueueLateInterest,
     PingQueueMention,
+    PingQueueMessageEdit,
     PingQueueSignup,
     PingQueueTag,
+    SlackEditWait,
 )
 from friendly_computing_machine.src.friendly_computing_machine.ping.queue_publish import (
     publish_queue,
@@ -91,6 +93,8 @@ def db(monkeypatch):
             PingQueueSignup.__table__,
             PingQueueTag.__table__,
             PingQueueMention.__table__,
+            PingQueueMessageEdit.__table__,
+            SlackEditWait.__table__,
         ],
     )
     monkeypatch.setitem(db_util.__GLOBALS, "engine", engine)

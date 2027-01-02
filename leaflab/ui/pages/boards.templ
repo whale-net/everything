@@ -74,7 +74,7 @@ templ boardsTable(boards []*leaflabapipb.BoardWithState, prefix string) {
 					<tr class="hover">
 						<td>@boardNameCell(board.GetBoardName(), board.GetDeviceId())</td>
 						<td>@boardOwnerCell(board.GetBoardId(), board.GetOwnedByCaller(), board.GetOwner(), board.GetOwnerDisplayName())</td>
-						<td>@boardRecordedRegionCell(board.RecordedRegionId, board.GetRecordedRegionName())</td>
+						<td>@boardRecordedRegionCell(board.RecordedRegionId, board.GetRecordedRegionName(), board.GetPlacedSomewhereNotShared())</td>
 						<td>@boardStateCell(board)</td>
 						<td class="text-right">
 							<div class="flex justify-end gap-2">
@@ -94,8 +94,10 @@ templ boardsTable(boards []*leaflabapipb.BoardWithState, prefix string) {
 // board has no recorded region (recorded_region_id unset: the absence of an
 // open board_region_history row, never a sentinel region id). No client-side
 // fallback names, no recomputation -- the API's own name is the display.
-templ boardRecordedRegionCell(recordedRegionID *int64, recordedRegionName string) {
-	if recordedRegionID == nil {
+templ boardRecordedRegionCell(recordedRegionID *int64, recordedRegionName string, placedNotShared bool) {
+	if recordedRegionID == nil && placedNotShared {
+		<span class="text-base-content/70">Placed somewhere not shared</span>
+	} else if recordedRegionID == nil {
 		<span class="text-base-content/40">—</span>
 	} else {
 		<span>{ recordedRegionName }</span>

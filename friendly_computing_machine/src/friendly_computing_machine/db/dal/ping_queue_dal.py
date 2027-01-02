@@ -8,6 +8,9 @@ from enum import StrEnum
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, func, select
 
+from friendly_computing_machine.src.friendly_computing_machine.db.dal.ping_queue_edit_dal import (
+    bump_redraw_version,
+)
 from friendly_computing_machine.src.friendly_computing_machine.db.util import (
     SessionManager,
 )
@@ -234,7 +237,93 @@ def set_queue_message(queue_id: int, message_ts: str, session: Session | None = 
             logger.warning("set_queue_message for unknown queue %s", queue_id)
             return
         queue.slack_message_ts = message_ts
+        bump_redraw_version(owned, queue)
         owned.commit()
+
+
+def _join_queue_locked(
+    session: Session,
+    queue: PingQueue,
+    team_id: str,
+    user_id: str,
+    now: datetime.datetime,
+    eta_at: datetime.datetime | None,
+    eta_note: str | None,
+    update_existing_eta: bool,
+    eta_note_plain: bool = False,
+) -> tuple[JoinOutcome, bool, bool]:
+    """Apply join rules under the locked queue; returns (outcome, just_filled, stamped_expired)."""
+    queue_id = queue.id
+    past_close = not (_as_aware(queue.close_at) > _as_aware(now))
+    if past_close or (queue.closed_at is not None and queue.close_reason != "full"):
+        # Stamp expired queues on attempted join so callers can refresh stale messages.
+        if past_close and queue.closed_at is None:
+            queue.closed_at = now
+            queue.close_reason = "expired"
+            bump_redraw_version(session, queue)
+            return JoinOutcome.NOT_OPEN, False, True
+        return JoinOutcome.NOT_OPEN, False, False
+    if queue.capacity is not None and user_id == queue.creator_slack_user_id:
+        return JoinOutcome.CREATOR_EXCLUDED, False, False
+    existing = session.exec(
+        select(PingQueueSignup).where(
+            PingQueueSignup.queue_id == queue_id,
+            PingQueueSignup.slack_team_id == team_id,
+            PingQueueSignup.slack_user_id == user_id,
+            PingQueueSignup.withdrawn_at.is_(None),
+        )
+    ).first()
+    if existing is not None:
+        if update_existing_eta and eta_at is not None:
+            existing.eta_at = eta_at
+            existing.eta_note = eta_note
+            existing.eta_note_plain = eta_note_plain
+            existing.eta_pinged_at = None
+            bump_redraw_version(session, queue)
+            return JoinOutcome.ETA_UPDATED, False, False
+        return JoinOutcome.ALREADY_JOINED, False, False
+    if queue.closed_at is not None:
+        return JoinOutcome.FULL, False, False
+    active_count = 0
+    if queue.capacity is not None:
+        active_count = session.exec(
+            select(func.count())
+            .select_from(PingQueueSignup)
+            .where(
+                PingQueueSignup.queue_id == queue_id,
+                PingQueueSignup.withdrawn_at.is_(None),
+            )
+        ).one()
+        if active_count >= queue.capacity:
+            return JoinOutcome.FULL, False, False
+    # Clear any prior "Can't make it" row so joining and declining stay mutually exclusive.
+    prior_decline = session.exec(
+        select(PingQueueDecline).where(
+            PingQueueDecline.queue_id == queue_id,
+            PingQueueDecline.slack_team_id == team_id,
+            PingQueueDecline.slack_user_id == user_id,
+        )
+    ).first()
+    if prior_decline is not None:
+        session.delete(prior_decline)
+    session.add(
+        PingQueueSignup(
+            queue_id=queue_id,
+            slack_team_id=team_id,
+            slack_user_id=user_id,
+            signed_up_at=now,
+            eta_at=eta_at,
+            eta_note=eta_note,
+            eta_note_plain=eta_note_plain,
+        )
+    )
+    just_filled = False
+    if queue.capacity is not None and active_count + 1 == queue.capacity:
+        queue.closed_at = now
+        queue.close_reason = "full"
+        just_filled = True
+    bump_redraw_version(session, queue)
+    return JoinOutcome.JOINED, just_filled, False
 
 
 def join_queue_atomic(
@@ -252,86 +341,33 @@ def join_queue_atomic(
         if queue is None or queue.slack_team_id != team_id:
             owned.rollback()
             return JoinOutcome.NOT_FOUND, None, False
-        past_close = not (_as_aware(queue.close_at) > _as_aware(now))
-        if past_close or (queue.closed_at is not None and queue.close_reason != "full"):
-            # Stamp expired queues on attempted join so callers can refresh stale messages.
-            if past_close and queue.closed_at is None:
-                queue.closed_at = now
-                queue.close_reason = "expired"
+        outcome, just_filled, stamped_expired = _join_queue_locked(
+            owned,
+            queue,
+            team_id,
+            user_id,
+            now,
+            eta_at,
+            eta_note,
+            update_existing_eta,
+        )
+        if outcome == JoinOutcome.NOT_OPEN:
+            if stamped_expired:
                 owned.commit()
             snap = _snapshot_for_caller(owned, queue_id, session)
             return JoinOutcome.NOT_OPEN, snap, False
-        if queue.capacity is not None and user_id == queue.creator_slack_user_id:
-            snap = _snapshot_for_caller(owned, queue_id, session)
-            return JoinOutcome.CREATOR_EXCLUDED, snap, False
-        existing = owned.exec(
-            select(PingQueueSignup).where(
-                PingQueueSignup.queue_id == queue_id,
-                PingQueueSignup.slack_team_id == team_id,
-                PingQueueSignup.slack_user_id == user_id,
-                PingQueueSignup.withdrawn_at.is_(None),
-            )
-        ).first()
-        if existing is not None:
-            if update_existing_eta and eta_at is not None:
-                existing.eta_at = eta_at
-                existing.eta_note = eta_note
-                existing.eta_pinged_at = None
+        if outcome in (JoinOutcome.JOINED, JoinOutcome.ETA_UPDATED):
+            try:
                 owned.commit()
+            except IntegrityError:
+                owned.rollback()
+                logger.info("user %s already joined queue %s", user_id, queue_id)
                 snap = _snapshot_for_caller(owned, queue_id, session)
-                return JoinOutcome.ETA_UPDATED, snap, False
+                return JoinOutcome.ALREADY_JOINED, snap, False
             snap = _snapshot_for_caller(owned, queue_id, session)
-            return JoinOutcome.ALREADY_JOINED, snap, False
-        if queue.closed_at is not None:
-            snap = _snapshot_for_caller(owned, queue_id, session)
-            return JoinOutcome.FULL, snap, False
-        active_count = 0
-        if queue.capacity is not None:
-            active_count = owned.exec(
-                select(func.count())
-                .select_from(PingQueueSignup)
-                .where(
-                    PingQueueSignup.queue_id == queue_id,
-                    PingQueueSignup.withdrawn_at.is_(None),
-                )
-            ).one()
-            if active_count >= queue.capacity:
-                snap = _snapshot_for_caller(owned, queue_id, session)
-                return JoinOutcome.FULL, snap, False
-        # Clear any prior "Can't make it" row so joining and declining stay mutually exclusive.
-        prior_decline = owned.exec(
-            select(PingQueueDecline).where(
-                PingQueueDecline.queue_id == queue_id,
-                PingQueueDecline.slack_team_id == team_id,
-                PingQueueDecline.slack_user_id == user_id,
-            )
-        ).first()
-        if prior_decline is not None:
-            owned.delete(prior_decline)
-        owned.add(
-            PingQueueSignup(
-                queue_id=queue_id,
-                slack_team_id=team_id,
-                slack_user_id=user_id,
-                signed_up_at=now,
-                eta_at=eta_at,
-                eta_note=eta_note,
-            )
-        )
-        just_filled = False
-        if queue.capacity is not None and active_count + 1 == queue.capacity:
-            queue.closed_at = now
-            queue.close_reason = "full"
-            just_filled = True
-        try:
-            owned.commit()
-        except IntegrityError:
-            owned.rollback()
-            logger.info("user %s already joined queue %s", user_id, queue_id)
-            snap = _snapshot_for_caller(owned, queue_id, session)
-            return JoinOutcome.ALREADY_JOINED, snap, False
+            return outcome, snap, just_filled
         snap = _snapshot_for_caller(owned, queue_id, session)
-        return JoinOutcome.JOINED, snap, just_filled
+        return outcome, snap, False
 
 
 def join_queue(
@@ -398,6 +434,7 @@ def withdraw_queue(
                 snap = _snapshot_for_caller(owned, queue_id, session)
                 return WithdrawOutcome.CLOSED, snap, False
             signup.withdrawn_at = now
+        bump_redraw_version(owned, queue)
         owned.commit()
         snap = _snapshot_for_caller(owned, queue_id, session)
         return WithdrawOutcome.WITHDRAWN, snap, reopened
@@ -433,6 +470,7 @@ def claim_reping(
             return RepingOutcome.TOO_LATE, snap
         queue.repinged_at = now
         queue.repinged_by_slack_user_id = actor_user_id
+        bump_redraw_version(owned, queue)
         owned.commit()
         snap = _snapshot_for_caller(owned, queue_id, session)
         return RepingOutcome.ALLOWED, snap
@@ -456,6 +494,7 @@ def record_decline(
             if past_close and queue.closed_at is None:
                 queue.closed_at = now
                 queue.close_reason = "expired"
+                bump_redraw_version(owned, queue)
                 owned.commit()
             snap = _snapshot_for_caller(owned, queue_id, session)
             return DeclineOutcome.CLOSED, snap
@@ -488,6 +527,7 @@ def record_decline(
                 created_at=now,
             )
         )
+        bump_redraw_version(owned, queue)
         try:
             owned.commit()
         except IntegrityError:
@@ -512,12 +552,14 @@ def record_late_interest(
             owned.rollback()
             return LateInterestOutcome.NOT_FOUND, None
         past_close = not (_as_aware(queue.close_at) > _as_aware(now))
+        stamped_expired = False
         if queue.closed_at is None:
             if not past_close:
                 snap = _snapshot_for_caller(owned, queue_id, session)
                 return LateInterestOutcome.NOT_CLOSED, snap
             queue.closed_at = now
             queue.close_reason = "expired"
+            stamped_expired = True
         existing = owned.exec(
             select(PingQueueLateInterest).where(
                 PingQueueLateInterest.queue_id == queue_id,
@@ -526,7 +568,8 @@ def record_late_interest(
             )
         ).first()
         if existing is not None:
-            if past_close:
+            if stamped_expired:
+                bump_redraw_version(owned, queue)
                 owned.commit()
             snap = _snapshot_for_caller(owned, queue_id, session)
             return LateInterestOutcome.ALREADY_RECORDED, snap
@@ -538,6 +581,7 @@ def record_late_interest(
                 created_at=now,
             )
         )
+        bump_redraw_version(owned, queue)
         try:
             owned.commit()
         except IntegrityError:
@@ -556,14 +600,21 @@ def close_queue(
     session: Session | None = None,
 ) -> PingQueue | None:
     with SessionManager(session) as owned:
-        queue = owned.get(PingQueue, queue_id)
+        queue = _lock_queue(owned, queue_id)
         if queue is None:
+            owned.rollback()
             return None
         if queue.closed_at is None:
-            queue.closed_at = now
-            queue.close_reason = reason
-            owned.commit()
-            owned.refresh(queue)
+            if reason == "expired" and _as_aware(queue.close_at) > _as_aware(now):
+                # Reopened or extended after the caller read it; nothing to close.
+                owned.rollback()
+                owned.refresh(queue)
+            else:
+                queue.closed_at = now
+                queue.close_reason = reason
+                bump_redraw_version(owned, queue)
+                owned.commit()
+                owned.refresh(queue)
         owned.expunge(queue)
         return queue
 

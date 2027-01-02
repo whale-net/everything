@@ -224,8 +224,15 @@ func (c *LeafLabClient) ListUsers(ctx context.Context) (*leaflabapipb.ListUsersR
 // status.FromError(err) still sees the underlying gRPC status (e.g.
 // codes.NotFound for an unknown root_region_id, codes.Unauthenticated for a
 // rejected token).
-func (c *LeafLabClient) GetRegionTree(ctx context.Context, rootRegionID int64) (*leaflabapipb.GetRegionTreeResponse, error) {
-	resp, err := c.api.GetRegionTree(ctx, &leaflabapipb.GetRegionTreeRequest{RootRegionId: rootRegionID})
+// includeShared (M17-05) also returns the locations shared with the caller's
+// household: the locations list and a household member's placement pickers use
+// it, then offer only the owner's locations shared with the household
+// (access_level "view").
+func (c *LeafLabClient) GetRegionTree(ctx context.Context, rootRegionID int64, includeShared ...bool) (*leaflabapipb.GetRegionTreeResponse, error) {
+	resp, err := c.api.GetRegionTree(ctx, &leaflabapipb.GetRegionTreeRequest{
+		RootRegionId:  rootRegionID,
+		IncludeShared: len(includeShared) > 0 && includeShared[0],
+	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to get region tree (root %d): %w", rootRegionID, err)
 	}
@@ -554,6 +561,40 @@ func (c *LeafLabClient) ListShares(ctx context.Context) (*leaflabapipb.ListShare
 	resp, err := c.api.ListShares(ctx, &leaflabapipb.ListSharesRequest{})
 	if err != nil {
 		return nil, fmt.Errorf("failed to list shares: %w", err)
+	}
+	return resp, nil
+}
+
+// ShareBoardWithHousehold shares one board the caller owns with their own
+// household (M17-04, web sign-in only).
+func (c *LeafLabClient) ShareBoardWithHousehold(ctx context.Context, boardID int64) (*leaflabapipb.ShareWithHouseholdResponse, error) {
+	resp, err := c.api.ShareWithHousehold(ctx, &leaflabapipb.ShareWithHouseholdRequest{
+		Target: &leaflabapipb.ShareWithHouseholdRequest_BoardId{BoardId: boardID},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to share board %d with household: %w", boardID, err)
+	}
+	return resp, nil
+}
+
+// ShareRegionWithHousehold shares one location the caller owns with their own
+// household (M17-04, web sign-in only); members get a view-only view of it.
+func (c *LeafLabClient) ShareRegionWithHousehold(ctx context.Context, regionID int64) (*leaflabapipb.ShareWithHouseholdResponse, error) {
+	resp, err := c.api.ShareWithHousehold(ctx, &leaflabapipb.ShareWithHouseholdRequest{
+		Target: &leaflabapipb.ShareWithHouseholdRequest_RegionId{RegionId: regionID},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to share location %d with household: %w", regionID, err)
+	}
+	return resp, nil
+}
+
+// EndHouseholdShare withdraws one open household share the caller granted
+// (M17-04, web sign-in only).
+func (c *LeafLabClient) EndHouseholdShare(ctx context.Context, householdShareID int64) (*leaflabapipb.EndHouseholdShareResponse, error) {
+	resp, err := c.api.EndHouseholdShare(ctx, &leaflabapipb.EndHouseholdShareRequest{HouseholdShareId: householdShareID})
+	if err != nil {
+		return nil, fmt.Errorf("failed to withdraw household share %d: %w", householdShareID, err)
 	}
 	return resp, nil
 }

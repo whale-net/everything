@@ -36,6 +36,15 @@ func (app *App) handleSensorTimeline(w http.ResponseWriter, r *http.Request) {
 	}
 
 	tz, loc := app.userTimeZone(r.Context())
+	// A view-only share hides location and wiring; a household board share
+	// shows them but still names the owner (M17-08).
+	sharedView := resp.GetAccessLevel() == "view" && supportViewFromContext(r.Context()) == nil
+	sharedBy := ""
+	if err == nil && supportViewFromContext(r.Context()) == nil {
+		if sharedView || app.sharedBoardIDs(r.Context())[boardID] {
+			sharedBy = resp.GetOwnerDisplayName()
+		}
+	}
 	page := pages.SensorTimelinePage{
 		BoardID:  boardID,
 		Timeline: resp,
@@ -44,7 +53,8 @@ func (app *App) handleSensorTimeline(w http.ResponseWriter, r *http.Request) {
 		Location: loc,
 		TimeZone: tz,
 		Now:      time.Now(),
-		Shared:   resp.GetAccessLevel() == "view" && supportViewFromContext(r.Context()) == nil,
+		Shared:   sharedView,
+		SharedBy: sharedBy,
 		SupportPrefix: func() string {
 			if sv := supportViewFromContext(r.Context()); sv != nil {
 				return sv.Prefix

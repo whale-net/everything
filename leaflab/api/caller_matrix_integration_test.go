@@ -37,6 +37,7 @@ import (
 var matrixOwnerMarkers = []string{
 	"two-owner-a-board", "a-probe", "two-owner-a-room", "Two Owner A",
 	"Matrix Owner A Board", "matrix-shared-type", "matrix-shared-sensor",
+	"matrix-change", "Matrix Proposal",
 }
 
 type matrixObservation struct {
@@ -82,8 +83,12 @@ func matrixCaller(f *twoOwnerFixture, kind callermatrix.CallerKind) twoOwnerCall
 	switch kind {
 	case callermatrix.Owner:
 		return f.ownerA
+	case callermatrix.HouseholdMember, callermatrix.LocationViewer:
+		return f.member
 	case callermatrix.Friend:
 		return f.friend
+	case callermatrix.FormerMember:
+		return f.formerMember
 	case callermatrix.FormerGrantee:
 		return f.former
 	case callermatrix.Unrelated:
@@ -131,6 +136,19 @@ var apiSharedMatrixProbes = map[string]apiMatrixProbe{
 		m, err := f.client.GetBoardDetail(f.as(c), &pb.GetBoardDetailRequest{BoardId: f.boardA})
 		return matrixUnary(m, err)
 	}},
+	"ListBoardChanges": {
+		setup: func(t *testing.T, f *twoOwnerFixture) {
+			twoOwnerHistoryExec(t, f, `INSERT INTO board_change_log
+				(board_id, changed_at, actor_user_id, change_kind, summary, previous_value, new_value)
+				VALUES ($1, NOW(), $2, 'board_rename', 'renamed board from "matrix-old" to "Matrix Owner A Board"',
+				        '{"name":"matrix-old"}'::jsonb, '{"name":"Matrix Owner A Board"}'::jsonb)`,
+				f.boardA, f.ownerAID)
+		},
+		call: func(t *testing.T, f *twoOwnerFixture, c twoOwnerCaller, shared bool) matrixObservation {
+			m, err := f.client.ListBoardChanges(f.as(c), &pb.ListBoardChangesRequest{BoardId: f.boardA})
+			return matrixUnary(m, err)
+		},
+	},
 	"ListSensors": {call: func(t *testing.T, f *twoOwnerFixture, c twoOwnerCaller, shared bool) matrixObservation {
 		m, err := f.client.ListSensors(f.as(c), &pb.ListSensorsRequest{IncludeShared: shared})
 		return matrixUnary(m, err)
@@ -140,7 +158,7 @@ var apiSharedMatrixProbes = map[string]apiMatrixProbe{
 		return matrixUnary(m, err)
 	}},
 	"GetRegionTree": {call: func(t *testing.T, f *twoOwnerFixture, c twoOwnerCaller, shared bool) matrixObservation {
-		m, err := f.client.GetRegionTree(f.as(c), &pb.GetRegionTreeRequest{})
+		m, err := f.client.GetRegionTree(f.as(c), &pb.GetRegionTreeRequest{IncludeShared: shared})
 		return matrixUnary(m, err)
 	}},
 	"ListOwnedBoards": {call: func(t *testing.T, f *twoOwnerFixture, c twoOwnerCaller, shared bool) matrixObservation {
@@ -733,9 +751,10 @@ func TestTwoOwner_SharedCallerMatrix(t *testing.T) {
 			sharedResults := map[callermatrix.CallerKind]matrixObservation{}
 			// Non-owners run before the owner so an owner write cannot hide
 			// what a former or unrelated caller sees on the pristine fixture.
-			for _, kind := range []callermatrix.CallerKind{
+			legacyKinds := []callermatrix.CallerKind{
 				callermatrix.Friend, callermatrix.FormerGrantee, callermatrix.Unrelated, callermatrix.Owner,
-			} {
+			}
+			for _, kind := range legacyKinds {
 				c := matrixCaller(f, kind)
 				obs := probe.call(t, f, c, false)
 				results[kind] = obs
@@ -747,12 +766,12 @@ func TestTwoOwner_SharedCallerMatrix(t *testing.T) {
 			switch rule {
 			case apiSharedPublic:
 				want := results[callermatrix.Owner].key()
-				for _, kind := range callermatrix.Callers() {
+				for _, kind := range legacyKinds {
 					assert.Equalf(t, want, results[kind].key(), "%s: every caller sees the same public shared catalog", kind)
 				}
 			case apiSharedRoleOnly:
 				want := results[callermatrix.Owner].code()
-				for _, kind := range callermatrix.Callers() {
+				for _, kind := range legacyKinds {
 					assert.Equalf(t, want, results[kind].code(), "%s: only the caller's own role decides", kind)
 				}
 			}
@@ -775,6 +794,14 @@ func matrixCredentialCallers(f *twoOwnerFixture, kind callermatrix.CallerKind) [
 			{"token-page API token", f.tokenReadA}, {"notebook", f.notebookA},
 			{"agent credential", f.agentA}, {"agent grant sign-in", f.grantA},
 		}
+	case callermatrix.HouseholdMember, callermatrix.LocationViewer:
+		return []struct {
+			name   string
+			caller twoOwnerCaller
+		}{
+			{"token-page API token", f.memberTokenRead}, {"notebook", f.memberNotebook},
+			{"agent credential", f.memberAgent}, {"agent grant sign-in", f.memberGrant},
+		}
 	case callermatrix.Friend:
 		return []struct {
 			name   string
@@ -790,6 +817,14 @@ func matrixCredentialCallers(f *twoOwnerFixture, kind callermatrix.CallerKind) [
 		}{
 			{"token-page API token", f.formerToken}, {"notebook", f.formerNotebook},
 			{"agent grant sign-in", f.formerGrant},
+		}
+	case callermatrix.FormerMember:
+		return []struct {
+			name   string
+			caller twoOwnerCaller
+		}{
+			{"token-page API token", f.formerMemberToken}, {"notebook", f.formerMemberNotebook},
+			{"agent grant sign-in", f.formerMemberGrant},
 		}
 	case callermatrix.Unrelated:
 		return []struct {
@@ -880,8 +915,15 @@ func matrixAssertCaller(t *testing.T, method string, rule apiSharedRule, kind ca
 		case apiSharedOptInRead:
 			require.NoErrorf(t, obs.err, "friend default %s failed", method)
 			matrixLeakCheck(t, "friend default", obs.text)
-			assert.Contains(t, obs.text, `"shared_left_out":true`, "friend default announces shared content left out")
 			require.NoErrorf(t, shared.err, "friend include_shared %s failed", method)
+			if method == "GetRegionTree" {
+				// A friend holds no location share, so the region tree has nothing
+				// shared to leave out or add.
+				assert.NotContains(t, obs.text, `"shared_left_out":true`, "a friend has no shared locations")
+				matrixLeakCheck(t, "friend include_shared", shared.text)
+				return
+			}
+			assert.Contains(t, obs.text, `"shared_left_out":true`, "friend default announces shared content left out")
 			matrixHasMarker(t, "friend include_shared", shared.text)
 			assert.NotContains(t, shared.text, "two-owner-a-room", "a friend never sees the owner's location")
 			if method != "ListSensorTypes" {

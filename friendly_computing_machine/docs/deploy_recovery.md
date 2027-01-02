@@ -73,6 +73,45 @@ tables only), so a Helm rollback to a pre-M6 release leaves an unused schema and
 see "Rollback" in [shitposter.md](shitposter.md#rollback). That says nothing about the M1
 one-way door above, which still applies in full.
 
+## M14 starter-only threads and queue message edits
+
+This release makes agent threads starter-only by default and routes queue message edits through
+one ordered, rate-aware place. The database changes are additive (`e7b2d4f6a8c1` and
+`d9e1f3a5c7b2`).
+
+**No database step is needed to roll back.** Put the previous FCM release back and leave the
+database as it is: the new columns are nullable or have defaults, and the new tables are unused by
+the previous release. Do not downgrade the migrations.
+
+**Warning: the previous release passes everyone's thread replies to the agent again.** It has no
+starter-only check, so anyone who replies or `@mention`s in an agent thread becomes part of that
+thread's session, which runs on behalf of the starter. Before rolling back, unlink every channel
+whose agent has tools. List linked channels:
+
+```sql
+SELECT l.id AS link_id, c.slack_id AS slack_channel, c.name, l.whagent_agent_id, l.enabled, l.starter_only
+FROM fcm.slackchannelagentlink l
+JOIN fcm.slackchannel c ON c.id = l.slack_channel_id
+WHERE l.enabled
+ORDER BY l.id;
+```
+
+Disable a link:
+
+```sql
+UPDATE fcm.slackchannelagentlink SET enabled = false WHERE id = <link_id>;
+```
+
+Check in whagent-net which of the listed agents have tools; a channel linked to an agent with no
+tools may stay linked. Disabling the link stops new mentions in that channel from starting a
+session. An agent thread that is already active continues until it goes idle, and under the
+previous release it passes everyone's replies to the agent.
+
+The previous release also has none of the new queue message ordering. Each button press and the
+every-minute refresh edits the queue message directly, so concurrent or retried edits can arrive
+out of order and older edits can win again; a closed queue gets no guaranteed final redraw beyond
+the edit that closed it.
+
 ## Recovery procedure
 
 Pick one of these. Both are forward moves; there is no downward move.

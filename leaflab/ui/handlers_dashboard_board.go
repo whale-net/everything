@@ -37,14 +37,14 @@ func boardDashboardTitle(boardID int64, series []*leaflabapipb.ReadingSeries, se
 // boardDashboardSeries drops the series of sensors that are not active. With
 // showAll, inactive sensors stay, their names marked; retired ones never do.
 // The second result is the inactive sensors that have readings in the range.
-func boardDashboardSeries(series []*leaflabapipb.ReadingSeries, sensors []*leaflabapipb.SensorSummary, showAll bool) ([]*leaflabapipb.ReadingSeries, []pages.InactiveSensor) {
+func boardDashboardSeries(series []*leaflabapipb.ReadingSeries, sensors []*leaflabapipb.SensorSummary, showAll bool, sharedBoards map[int64]bool) ([]*leaflabapipb.ReadingSeries, []pages.InactiveSensor) {
 	states := make(map[int64]leaflabapipb.SensorState, len(sensors))
 	owners := make(map[int64]string, len(sensors))
 	shared := make(map[int64]bool, len(sensors))
 	for _, s := range sensors {
 		states[s.GetSensorId()] = s.GetState()
 		owners[s.GetSensorId()] = s.GetOwnerDisplayName()
-		shared[s.GetSensorId()] = s.GetAccessLevel() == "view"
+		shared[s.GetSensorId()] = s.GetAccessLevel() == "view" || sharedBoards[s.GetBoardId()]
 	}
 
 	var (
@@ -155,6 +155,7 @@ func (app *App) handleBoardDashboard(w http.ResponseWriter, r *http.Request) {
 		backHref = sv.Prefix + backHref
 	}
 	showAll := showAllSensors(r)
+	sharedBoards := app.sharedBoardIDs(r.Context())
 
 	var (
 		sensors []*leaflabapipb.SensorSummary
@@ -178,7 +179,7 @@ func (app *App) handleBoardDashboard(w http.ResponseWriter, r *http.Request) {
 			sensors = sensorsResp.GetSensors()
 		}
 
-		series, inactive := boardDashboardSeries(readingsResp.GetSeries(), sensors, showAll)
+		series, inactive := boardDashboardSeries(readingsResp.GetSeries(), sensors, showAll, sharedBoards)
 		if len(inactive) > 0 {
 			toggle = &pages.InactiveToggle{
 				ShowAll: showAll,
@@ -186,8 +187,8 @@ func (app *App) handleBoardDashboard(w http.ResponseWriter, r *http.Request) {
 				Sensors: inactive,
 			}
 		}
-		charts = BuildDashboardCharts(series, nil, rng.From.Unix(), rng.To.Unix(), tz)
-		silent = ToSilentSensorViews(FindSilentSensors(sensors, readingsResp.GetSeries()))
+		charts = BuildDashboardChartsFor(series, nil, rng.From.Unix(), rng.To.Unix(), tz, sharedBoards)
+		silent = ToSilentSensorViewsFor(FindSilentSensors(sensors, readingsResp.GetSeries()), sharedBoards)
 		if readingsResp.GetExcludedInvalidCount() > 0 {
 			notices = append(notices, fmt.Sprintf("Excluded %d invalid readings.", readingsResp.GetExcludedInvalidCount()))
 		}

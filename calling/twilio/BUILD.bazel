@@ -1,0 +1,22 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+# Small HTTP client for Twilio: create, end and fetch a call, and check
+# Twilio's request signature. Its errors never carry Twilio's reply text,
+# because that text can quote a number.
+go_library(
+    name = "twilio",
+    srcs = ["twilio.go"],
+    importpath = "github.com/whale-net/everything/calling/twilio",
+    visibility = ["//visibility:public"],
+)
+
+# Create, end and fetch against the fake Twilio: every dial field is sent, a
+# refusal is fixed and the reply text never reaches the error.
+go_test(
+    name = "twilio_test",
+    srcs = ["twilio_test.go"],
+    deps = [
+        ":twilio",
+        "//calling/fakes",
+    ],
+)

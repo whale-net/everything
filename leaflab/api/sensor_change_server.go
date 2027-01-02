@@ -28,6 +28,7 @@ func (s *LeafLabAPIServer) AddSensorChip(ctx context.Context, req *pb.AddSensorC
 	if err := s.authorizeSensorChange(ctx, req.BoardId); err != nil {
 		return nil, err
 	}
+	defer s.lockBoardWrite(req.BoardId)()
 	// Names are stored as the UI's add form sends them.
 	for _, sensor := range req.Sensors {
 		sensor.Name = strings.TrimSpace(sensor.GetName())
@@ -62,6 +63,13 @@ func (s *LeafLabAPIServer) AddSensorChip(ctx context.Context, req *pb.AddSensorC
 	if err != nil {
 		return nil, err
 	}
+	recs, err := s.writeSensorChangeRecords(ctx, req.BoardId, in, consent)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.recordBoardChanges(ctx, recs...); err != nil {
+		return nil, err
+	}
 	return &pb.AddSensorChipResponse{ChangeId: changeID}, nil
 }
 
@@ -80,6 +88,7 @@ func (s *LeafLabAPIServer) RewireChip(ctx context.Context, req *pb.RewireChipReq
 	if err := s.authorizeSensorChange(ctx, boardID); err != nil {
 		return nil, err
 	}
+	defer s.lockBoardWrite(boardID)()
 	deviceID, in, err := s.boardComposeInput(ctx, boardID)
 	if err != nil {
 		return nil, err
@@ -118,6 +127,13 @@ func (s *LeafLabAPIServer) RewireChip(ctx context.Context, req *pb.RewireChipReq
 	changeID, err := s.submitSensorChange(ctx, deviceID, consent,
 		sensorChangeWrite{Submission: record, ChipName: chip, SupersedeChangeIDs: replaced})
 	if err != nil {
+		return nil, err
+	}
+	recs, err := s.writeSensorChangeRecords(ctx, boardID, in, consent)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.recordBoardChanges(ctx, recs...); err != nil {
 		return nil, err
 	}
 	return &pb.RewireChipResponse{ChangeId: changeID}, nil

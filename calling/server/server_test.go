@@ -8,7 +8,7 @@ import (
 
 func TestHealthAnswersOK(t *testing.T) {
 	rec := httptest.NewRecorder()
-	newMux().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/health", nil))
+	newMux(nil).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/health", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /health status = %d, want %d", rec.Code, http.StatusOK)
 	}
@@ -16,7 +16,7 @@ func TestHealthAnswersOK(t *testing.T) {
 
 func TestCallingHealthBodyIsOK(t *testing.T) {
 	rec := httptest.NewRecorder()
-	newMux().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/health", nil))
+	newMux(nil).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/health", nil))
 	if got := rec.Body.String(); got != "ok\n" {
 		t.Fatalf("GET /health body = %q, want %q", got, "ok\n")
 	}
@@ -24,7 +24,7 @@ func TestCallingHealthBodyIsOK(t *testing.T) {
 
 func TestCallingUnknownRouteIsNotFound(t *testing.T) {
 	rec := httptest.NewRecorder()
-	newMux().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/nope", nil))
+	newMux(nil).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/nope", nil))
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("GET /nope status = %d, want %d", rec.Code, http.StatusNotFound)
 	}

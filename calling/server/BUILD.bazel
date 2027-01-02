@@ -4,21 +4,47 @@ load("//tools/bazel:release.bzl", "release_app")
 go_library(
     name = "server_lib",
     srcs = [
+        "config.go",
         "main.go",
         "server.go",
+        "wiring.go",
     ],
     importpath = "github.com/whale-net/everything/calling/server",
     visibility = ["//visibility:private"],
     deps = [
+        "//calling/agentsession",
+        "//calling/callend",
+        "//calling/dial",
+        "//calling/fakes",
+        "//calling/store",
+        "//calling/twilio",
+        "//calling/ui",
+        "//libs/go/db",
+        "//libs/go/grpcauth",
+        "//libs/go/htmxauth",
         "//libs/go/logging",
         "@io_opentelemetry_go_contrib_instrumentation_net_http_otelhttp//:otelhttp",
+        "@org_golang_google_grpc//:grpc",
+        "@org_golang_google_grpc//credentials/insecure",
     ],
 )
 
 go_test(
     name = "server_test",
-    srcs = ["server_test.go"],
+    srcs = [
+        "config_test.go",
+        "operator_page_test.go",
+        "server_test.go",
+        "wiring_test.go",
+    ],
     embed = [":server_lib"],
+    deps = [
+        "//calling/callend",
+        "//calling/dial",
+        "//calling/ui",
+        "//libs/go/htmxauth",
+        "@com_github_google_uuid//:uuid",
+    ],
 )
 
 go_binary(
@@ -34,7 +60,7 @@ release_app(
     binary_name = ":server",
     language = "go",
     domain = "calling",
-    description = "calling HTTP service: health endpoint",
+    description = "calling HTTP service: health endpoint and operator page",
     app_type = "external-api",
     port = 8080,
     replicas = 2,

@@ -45,6 +45,7 @@ var methodAccess = map[string]accessKind{
 	"/leaflab.api.v1.LeafLabAPI/ListBoards":               accessRead,
 	"/leaflab.api.v1.LeafLabAPI/ListBoardsWithState":      accessRead,
 	"/leaflab.api.v1.LeafLabAPI/GetBoardDetail":           accessRead,
+	"/leaflab.api.v1.LeafLabAPI/ListBoardChanges":         accessRead,
 	"/leaflab.api.v1.LeafLabAPI/GetSensorReadingHistory":  accessRead,
 	"/leaflab.api.v1.LeafLabAPI/GetBoardFirmwareStatus":   accessRead,
 	"/leaflab.api.v1.LeafLabAPI/GetBoardFirmwareHistory":  accessRead,
@@ -224,6 +225,7 @@ func credentialMethods() map[string]bool {
 		"/leaflab.api.v1.LeafLabAPI/ListBoards":             true,
 		"/leaflab.api.v1.LeafLabAPI/ListBoardsWithState":    true,
 		"/leaflab.api.v1.LeafLabAPI/GetBoardDetail":         true,
+		"/leaflab.api.v1.LeafLabAPI/ListBoardChanges":       true,
 		"/leaflab.api.v1.LeafLabAPI/ListSensors":            true,
 		"/leaflab.api.v1.LeafLabAPI/GetRegionTree":          true,
 		"/leaflab.api.v1.LeafLabAPI/GetBoardFirmwareStatus": true,
@@ -268,6 +270,7 @@ func IsWebUISignIn(claims *grpcauth.Claims) bool {
 var authenticatedMethods = map[string]bool{
 	"/leaflab.api.v1.LeafLabAPI/ListBoardsWithState":     true,
 	"/leaflab.api.v1.LeafLabAPI/GetBoardDetail":          true,
+	"/leaflab.api.v1.LeafLabAPI/ListBoardChanges":        true,
 	"/leaflab.api.v1.LeafLabAPI/GetSensorReadingHistory": true,
 	"/leaflab.api.v1.LeafLabAPI/PushDeviceConfig":        true,
 	"/leaflab.api.v1.LeafLabAPI/GetDeviceConfig":         true,

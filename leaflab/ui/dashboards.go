@@ -224,6 +224,13 @@ func FetchAllSeries(ctx context.Context, client dashboardReadingsClient, req *le
 // FormatSeriesLabel builds a disambiguating series label from sensor_name,
 // board_name, and every distinct reading-time location path.
 func FormatSeriesLabel(s *leaflabapipb.ReadingSeries) string {
+	return FormatSeriesLabelFor(s, nil)
+}
+
+// FormatSeriesLabelFor is FormatSeriesLabel with the boards another owner has
+// shared with the caller (M17-08): a household member's shared series name
+// their owner as a friend's do.
+func FormatSeriesLabelFor(s *leaflabapipb.ReadingSeries, sharedBoards map[int64]bool) string {
 	if s == nil {
 		return ""
 	}
@@ -249,7 +256,7 @@ func FormatSeriesLabel(s *leaflabapipb.ReadingSeries) string {
 	if len(locs) > 0 {
 		parts = append(parts, strings.Join(locs, ", "))
 	}
-	if mark := sharedOwnerMark(s); mark != "" {
+	if mark := sharedOwnerMarkIn(s, sharedBoards); mark != "" {
 		parts = append(parts, mark)
 	}
 
@@ -262,13 +269,41 @@ func FormatSeriesLabel(s *leaflabapipb.ReadingSeries) string {
 // sharedOwnerMark names the owner of a view-only shared series so it stands
 // apart from the caller's own content.
 func sharedOwnerMark(s *leaflabapipb.ReadingSeries) string {
-	if s == nil || s.GetAccessLevel() != "view" {
+	return sharedOwnerMarkIn(s, nil)
+}
+
+// sharedOwnerMarkIn names the owner of a series that is another owner's: a
+// view-only share (friend or location viewer), or a board in sharedBoards (a
+// household board the caller helps run, whose access level is "change").
+func sharedOwnerMarkIn(s *leaflabapipb.ReadingSeries, sharedBoards map[int64]bool) string {
+	if s == nil {
+		return ""
+	}
+	if s.GetAccessLevel() != "view" && !sharedBoards[s.GetBoardId()] {
 		return ""
 	}
 	if owner := strings.TrimSpace(s.GetOwnerDisplayName()); owner != "" {
 		return "shared by " + owner
 	}
 	return "shared"
+}
+
+// sharedBoardIDs lists the boards another owner has shared with the caller, so
+// a household member's dashboards and history name the owner as a friend's do.
+// Empty when none (or when the read fails).
+func (app *App) sharedBoardIDs(ctx context.Context) map[int64]bool {
+	resp, err := app.api.ListBoardsWithState(ctx)
+	if err != nil {
+		app.log().Warn("ListBoardsWithState failed while naming shared boards", "err", err)
+		return nil
+	}
+	out := make(map[int64]bool)
+	for _, b := range resp.GetBoards() {
+		if !b.GetOwnedByCaller() {
+			out[b.GetBoardId()] = true
+		}
+	}
+	return out
 }
 
 func distinctNonEmpty(values []string) []string {
@@ -345,6 +380,12 @@ func convertSeriesPoints(points []*leaflabapipb.SeriesPoint) ([]components.TimeS
 // separate chart models and attaches any matching average series marked with
 // IsAverage: true.
 func BuildDashboardCharts(series []*leaflabapipb.ReadingSeries, avgSeries []*leaflabapipb.ReadingSeries, from, to int64, tz string) []pages.DashboardChart {
+	return BuildDashboardChartsFor(series, avgSeries, from, to, tz, nil)
+}
+
+// BuildDashboardChartsFor is BuildDashboardCharts with the boards another
+// owner has shared with the caller, so their series labels name the owner.
+func BuildDashboardChartsFor(series []*leaflabapipb.ReadingSeries, avgSeries []*leaflabapipb.ReadingSeries, from, to int64, tz string, sharedBoards map[int64]bool) []pages.DashboardChart {
 	if tz == "" {
 		tz = "UTC"
 	}
@@ -376,7 +417,7 @@ func BuildDashboardCharts(series []*leaflabapipb.ReadingSeries, avgSeries []*lea
 			g.bucketed = true
 		}
 		g.series = append(g.series, components.TimeSeries{
-			Label:  FormatSeriesLabel(s),
+			Label:  FormatSeriesLabelFor(s, sharedBoards),
 			Unit:   s.GetUnit(),
 			Points: pts,
 		})
@@ -476,6 +517,13 @@ func FindSilentSensors(members []*leaflabapipb.SensorSummary, series []*leaflaba
 
 // ToSilentSensorViews converts protobuf SensorSummary entries into page models.
 func ToSilentSensorViews(members []*leaflabapipb.SensorSummary) []pages.SilentSensor {
+	return ToSilentSensorViewsFor(members, nil)
+}
+
+// ToSilentSensorViewsFor is ToSilentSensorViews with the boards another owner
+// has shared with the caller, so a household member's silent sensors name the
+// owner too.
+func ToSilentSensorViewsFor(members []*leaflabapipb.SensorSummary, sharedBoards map[int64]bool) []pages.SilentSensor {
 	if len(members) == 0 {
 		return nil
 	}
@@ -493,7 +541,8 @@ func ToSilentSensorViews(members []*leaflabapipb.SensorSummary) []pages.SilentSe
 			Unit:                m.GetUnit(),
 			CurrentLocationPath: m.GetCurrentLocationPath(),
 			OwnerDisplayName:    m.GetOwnerDisplayName(),
-			Shared:              m.GetAccessLevel() == "view",
+			Shared:              m.GetAccessLevel() == "view" || sharedBoards[m.GetBoardId()],
+			PlacedNotShared:     m.GetPlacedSomewhereNotShared(),
 		})
 	}
 	return out

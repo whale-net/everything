@@ -78,12 +78,27 @@ Manual end-to-end check against a dev Keycloak: open
 `slackkeycloakidentity` row now holds your `(iss, sub)`. See
 [ARCHITECTURE.md](ARCHITECTURE.md) for the full flow.
 
+## Postgres tests
+Most FCM tests use in-memory SQLite. Tests that need a real server (row locks, triggers, migrations) are tagged `fcm-postgres` and read `FCM_TEST_POSTGRES_URL`, a superuser URL of a throwaway Postgres server. Each test creates and drops its own database there. Without the variable they skip; with `FCM_TEST_POSTGRES_REQUIRED=1` they fail instead.
+
+Run them against a local container:
+```bash
+docker run -d --rm --name fcm-pg -e POSTGRES_USER=dbtest -e POSTGRES_PASSWORD=dbtest \
+  -e POSTGRES_DB=dbtest -p 5434:5432 postgres:16-alpine
+export FCM_TEST_POSTGRES_URL='postgresql://dbtest:dbtest@localhost:5434/dbtest?sslmode=disable'
+bazel test --test_env=FCM_TEST_POSTGRES_URL --test_env=FCM_TEST_POSTGRES_REQUIRED=1 \
+  --test_tag_filters=fcm-postgres //friendly_computing_machine/tests/...
+docker rm -f fcm-pg
+```
+
 ## Slash commands
 - `/wai <prompt>` — AI answer grounded in the channel's recent `/wai` exchanges (genaitext), not in Slack channel messages.
 - `/wpoll` — opens a form to build a Simple Poll-style poll with vote buttons; `/wpoll "Question?" "Option 1" "Option 2" [anonymous] [limit N]` creates one inline. See [docs/poll.md](docs/poll.md).
 
 ## AI agent sessions
 `@mention` the bot in a channel linked to a whagent-net agent to start a threaded AI session. See [docs/whagent_integration.md](docs/whagent_integration.md).
+
+The `fcm-queue-helper` agent lets friends ask which game queues they could join from whagent-net's web page. Its setup and operation runbook is [docs/queue_agent.md](docs/queue_agent.md).
 
 ## Logging, Tracing, and Metrics
 Logging uses the standard library with optional OTLP export. Tracing is enabled with `--log-tracing` (bot, taskpool, worker, and web pass it): `libs/python/logging` installs the OTLP tracer provider and W3C propagator, Slack handlers open spans, Temporal's `TracingInterceptor` carries context into workflows and activities, and the whagent-net gRPC client injects `traceparent` so whagent-net spans join the same trace. Auto-instrumentation for logging proved unreliable, so logging remains manual. Metrics are currently out of scope. An OTEL collector should ingest signals according to the Helm values. Python keeps logging to stdout, though you can disable it if needed.

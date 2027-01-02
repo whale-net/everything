@@ -7,6 +7,7 @@ package handlers
 
 import (
 	"context"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 
@@ -24,8 +25,12 @@ import (
 // FR1/C13/FR10; there is no admin override in M1);
 // FAILED_PRECONDITION for a session that has already reached a terminal
 // status (done/stopped/failed/capped) -- there is no running workflow left
-// to signal.
+// to signal; INVALID_ARGUMENT for host_context over MaxHostContextBytes or
+// not valid UTF-8, refused before any lookup so nothing is signalled.
 func (s *SessionServer) SendTurn(ctx context.Context, req *pb.SendTurnRequest) (*pb.SendTurnResponse, error) {
+	if err := validateSendTurnHostContext(req.GetHostContext()); err != nil {
+		return nil, err
+	}
 	sess, _, err := s.authorizeTurn(ctx, req.GetSessionId())
 	if err != nil {
 		return nil, err
@@ -51,7 +56,7 @@ func (s *SessionServer) SendTurn(ctx context.Context, req *pb.SendTurnRequest) (
 	// workflow and returns as soon as Temporal has accepted it, well before
 	// the workflow actually processes it -- exactly the asynchronous
 	// contract this RPC promises.
-	if err := s.temporalClient.SignalWorkflow(ctx, id.String(), "", signalSendTurn, sendTurnSignal{Input: req.GetInput(), ResponseOverride: override}); err != nil {
+	if err := s.temporalClient.SignalWorkflow(ctx, id.String(), "", signalSendTurn, sendTurnSignal{Input: req.GetInput(), ResponseOverride: override, HostContext: req.GetHostContext()}); err != nil {
 		return nil, status.Errorf(codes.Internal, "signal session workflow: %v", err)
 	}
 
@@ -102,4 +107,20 @@ func (s *SessionServer) authorizeTurn(ctx context.Context, sessionID string) (*s
 type sendTurnSignal struct {
 	Input            string
 	ResponseOverride *pb.TurnResponseOverride
+	HostContext      string
+}
+
+// MaxHostContextBytes caps host_context on SendTurn (UTF-8 bytes).
+const MaxHostContextBytes = 8192
+
+// validateSendTurnHostContext refuses host_context over MaxHostContextBytes
+// or not valid UTF-8. The error names the limit, never the content.
+func validateSendTurnHostContext(hostContext string) error {
+	if len(hostContext) > MaxHostContextBytes {
+		return status.Errorf(codes.InvalidArgument, "host_context is %d bytes; the limit is %d", len(hostContext), MaxHostContextBytes)
+	}
+	if !utf8.ValidString(hostContext) {
+		return status.Error(codes.InvalidArgument, "host_context is not valid UTF-8")
+	}
+	return nil
 }

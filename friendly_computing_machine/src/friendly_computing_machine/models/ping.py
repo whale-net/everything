@@ -5,8 +5,21 @@ Groups are identified by surrogate `id`. A name is unique only among live
 """
 
 import datetime
+from enum import Enum
 
-from sqlalchemy import Column, DateTime, Index, func, text
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    Column,
+    DateTime,
+    Index,
+    Integer,
+    UniqueConstraint,
+    false,
+    func,
+    text,
+)
+from sqlalchemy.dialects import postgresql
 from sqlmodel import Field
 
 from friendly_computing_machine.src.friendly_computing_machine.models.base import Base
@@ -79,6 +92,67 @@ class PingQueue(Base, table=True):
         default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
     )
     repinged_by_slack_user_id: str | None = Field(default=None, nullable=True)
+    # bumped in the same transaction as every record change; decides message freshness
+    redraw_version: int = Field(
+        default=0,
+        sa_column=Column(Integer, nullable=False, server_default=text("0")),
+    )
+    # None means the row predates the release and is skipped by automatic redraws
+    redraw_requested_at: datetime.datetime | None = Field(
+        default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
+    )
+
+
+class PingQueueMessageEditOutcome(str, Enum):
+    RUNNING = "running"
+    ACCEPTED = "accepted"
+    REFUSED = "refused"
+    UNKNOWN = "unknown"
+
+
+class PingQueueMessageEdit(Base, table=True):
+    """One attempt to edit a queue message; at most one running per queue."""
+
+    __tablename__ = "ping_queue_message_edit"
+    __table_args__ = (
+        Index(
+            "uq_ping_queue_message_edit_running",
+            "queue_id",
+            unique=True,
+            postgresql_where=text("outcome = 'running'"),
+            sqlite_where=text("outcome = 'running'"),
+        ),
+    )
+
+    id: int = Field(default=None, nullable=False, primary_key=True)
+    queue_id: int = Field(foreign_key="ping_queue.id", index=True)
+    started_at: datetime.datetime = Field(
+        sa_column=Column(
+            DateTime(timezone=True),
+            nullable=False,
+            server_default=func.current_timestamp(),
+        )
+    )
+    finished_at: datetime.datetime | None = Field(
+        default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
+    )
+    # PingQueueMessageEditOutcome value
+    outcome: str = Field(
+        default=PingQueueMessageEditOutcome.RUNNING.value, nullable=False
+    )
+    # queue redraw_version the message was drawn from; None until the edit finishes
+    drawn_version: int | None = Field(default=None, nullable=True)
+
+
+class SlackEditWait(Base, table=True):
+    """Per-workspace wait from a Slack Retry-After; never shortened."""
+
+    __tablename__ = "slack_edit_wait"
+
+    slack_team_id: str = Field(primary_key=True, nullable=False)
+    wait_until: datetime.datetime = Field(
+        sa_column=Column(DateTime(timezone=True), nullable=False)
+    )
 
 
 class PingQueueSignup(Base, table=True):
@@ -116,6 +190,47 @@ class PingQueueSignup(Base, table=True):
     eta_pinged_at: datetime.datetime | None = Field(
         default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
     )
+    # agent notes show as plain text; a Slack-form answer clears it
+    eta_note_plain: bool = Field(
+        default=False,
+        sa_column=Column(Boolean, nullable=False, server_default=false()),
+    )
+
+
+class QueueToolCall(Base, table=True):
+    """One committed answer tool call per (tool, person, idempotency key)."""
+
+    __tablename__ = "queue_tool_call"
+    __table_args__ = (
+        UniqueConstraint(
+            "tool",
+            "keycloak_iss",
+            "keycloak_sub",
+            "idempotency_key",
+            name="uq_queue_tool_call_key",
+        ),
+    )
+
+    id: int = Field(default=None, nullable=False, primary_key=True)
+    tool: str
+    keycloak_iss: str
+    keycloak_sub: str
+    idempotency_key: str
+    inputs_hash: str
+    queue_id: int = Field(foreign_key="ping_queue.id", index=True)
+    result: dict = Field(
+        sa_column=Column(
+            JSON().with_variant(postgresql.JSONB(), "postgresql"), nullable=False
+        )
+    )
+    created_at: datetime.datetime = Field(
+        sa_column=Column(
+            DateTime(timezone=True),
+            nullable=False,
+            server_default=func.current_timestamp(),
+        ),
+    )
+
 
 class PingQueueDecline(Base, table=True):
     """Non-blocking 'Can't make it' response recorded while a queue is open."""

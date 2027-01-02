@@ -10,6 +10,7 @@ py_library(
         "//friendly_computing_machine/src/friendly_computing_machine/bot",
         "//friendly_computing_machine/src/friendly_computing_machine/db",
         "//friendly_computing_machine/src/friendly_computing_machine/models",
+        "//friendly_computing_machine/src/friendly_computing_machine/queue_api",
         "@pypi//:authlib",
         "@pypi//:fastapi",
         "@pypi//:httpx",

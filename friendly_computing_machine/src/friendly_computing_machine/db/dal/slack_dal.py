@@ -13,6 +13,9 @@ from friendly_computing_machine.src.friendly_computing_machine.models.music_poll
     MusicPoll,
     MusicPollInstance,
 )
+from friendly_computing_machine.src.friendly_computing_machine.models.scheduled_poll import (
+    ScheduledPollRun,
+)
 from friendly_computing_machine.src.friendly_computing_machine.models.slack import (
     SlackChannel,
     SlackChannelAgentLink,
@@ -414,11 +417,34 @@ def get_thread_session(
         return session.exec(stmt).one_or_none()
 
 
+def is_music_roundup_thread(
+    channel_slack_id: str,
+    thread_ts: str,
+    session: Optional[Session] = None,
+) -> bool:
+    """True when channel_slack_id and thread_ts identify a music round-up post."""
+    with SessionManager(session) as session:
+        stmt = (
+            select(ScheduledPollRun.id)
+            .where(
+                and_(
+                    ScheduledPollRun.slack_channel_slack_id == channel_slack_id,
+                    ScheduledPollRun.slack_message_ts == thread_ts,
+                    ScheduledPollRun.poll_id.is_(None),
+                )
+            )
+            .limit(1)
+        )
+        return session.exec(stmt).first() is not None
+
+
 def insert_thread_session(
     slack_channel_id: int,
     thread_ts: str,
     whagent_session_id: str,
     status: SlackThreadSessionStatusEnum = SlackThreadSessionStatusEnum.ACTIVE,
+    starter_slack_user_id: Optional[str] = None,
+    whagent_agent_id: Optional[str] = None,
     session: Optional[Session] = None,
 ) -> SlackThreadSession:
     """Insert a new Slack thread -> whagent-net session mapping."""
@@ -428,6 +454,8 @@ def insert_thread_session(
             thread_ts=thread_ts,
             whagent_session_id=whagent_session_id,
             status=status,
+            starter_slack_user_id=starter_slack_user_id,
+            whagent_agent_id=whagent_agent_id,
         )
         session.add(thread_session)
         session.commit()

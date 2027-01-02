@@ -139,7 +139,7 @@ func validateAdmission(in AdmitTestCallInput) error {
 	case in.RingSeconds <= 0 || in.MaxSeconds < 1 || in.MaxSeconds > maxCallSeconds:
 		return ErrInvalidTiming
 	case in.ID == uuid.Nil, in.Direction == "", in.StartKey == "", in.RoundName == "",
-		in.WhagentNetSessionID == "", in.RequestedAt.IsZero(),
+		in.RequestedAt.IsZero(),
 		in.Tester.Iss == "", in.Tester.Sub == "", in.StartedBy.Iss == "", in.StartedBy.Sub == "":
 		return ErrIncompleteRecord
 	}
@@ -156,16 +156,70 @@ func (s *Store) GetTestCall(ctx context.Context, id uuid.UUID) (TestCall, error)
 	return c, nil
 }
 
+// SetSessionID sets the call's whagent-net session id while it is empty and
+// the call has not been dialled. The same id again is a no-op.
+func (s *Store) SetSessionID(ctx context.Context, callID uuid.UUID, sessionID string) error {
+	if sessionID == "" {
+		return ErrSessionIDEmpty
+	}
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE test_call SET whagent_net_session_id = $2
+		WHERE id = $1 AND dial_claimed_at IS NULL AND whagent_net_session_id = ''`,
+		callID, sessionID)
+	if err != nil {
+		return fmt.Errorf("calling/store: set session id: %w", err)
+	}
+	if tag.RowsAffected() == 1 {
+		return nil
+	}
+
+	// No row moved: the call is missing, already dialled, or already set.
+	var current string
+	var dialled bool
+	if err := s.pool.QueryRow(ctx, `
+		SELECT whagent_net_session_id, dial_claimed_at IS NOT NULL
+		FROM test_call WHERE id = $1`, callID).Scan(&current, &dialled); err != nil {
+		return notFound(err)
+	}
+	switch {
+	case dialled:
+		return ErrSessionIDAfterDial
+	case current == sessionID:
+		return nil
+	default:
+		return ErrSessionIDAlreadySet
+	}
+}
+
 // ClaimTestCallDial marks the dial as claimed. It returns false if a dial
-// was already claimed for the call.
+// was already claimed for the call, and ErrSessionIDEmpty if the call has no
+// whagent-net session id yet, so no dial can be claimed for a record that is
+// not complete.
 func (s *Store) ClaimTestCallDial(ctx context.Context, id uuid.UUID, at time.Time) (bool, error) {
 	tag, err := s.pool.Exec(ctx, `
 		UPDATE test_call SET dial_claimed_at = $2, state = 'dialling'
-		WHERE id = $1 AND state = 'requested' AND dial_claimed_at IS NULL`, id, at)
+		WHERE id = $1 AND state = 'requested' AND dial_claimed_at IS NULL
+		  AND whagent_net_session_id <> ''`, id, at)
 	if err != nil {
 		return false, fmt.Errorf("calling/store: claim dial: %w", err)
 	}
-	return tag.RowsAffected() == 1, nil
+	if tag.RowsAffected() == 1 {
+		return true, nil
+	}
+
+	// No row moved: the call is missing or already claimed, or it has no
+	// session id yet.
+	var sessionID string
+	var claimed bool
+	if err := s.pool.QueryRow(ctx, `
+		SELECT whagent_net_session_id, dial_claimed_at IS NOT NULL
+		FROM test_call WHERE id = $1`, id).Scan(&sessionID, &claimed); err != nil {
+		return false, notFound(err)
+	}
+	if sessionID == "" && !claimed {
+		return false, ErrSessionIDEmpty
+	}
+	return false, nil
 }
 
 // SetTestCallState moves a call to state, stamping the matching time column
@@ -234,6 +288,19 @@ func (s *Store) SetTestCallSessionClosed(ctx context.Context, id uuid.UUID) erro
 		return ErrNotFound
 	}
 	return nil
+}
+
+// GetLiveState reads the live state of a call, or ErrNotFound.
+func (s *Store) GetLiveState(ctx context.Context, callID uuid.UUID) (LiveState, error) {
+	var live LiveState
+	err := s.pool.QueryRow(ctx, `
+		SELECT call_id, live_session_id, opening_done, must_end_by, updated_at
+		FROM test_call_live WHERE call_id = $1`, callID).Scan(
+		&live.CallID, &live.LiveSessionID, &live.OpeningDone, &live.MustEndBy, &live.UpdatedAt)
+	if err != nil {
+		return LiveState{}, notFound(err)
+	}
+	return live, nil
 }
 
 // SetLiveState writes the live state of a call as it changes.

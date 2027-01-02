@@ -33,6 +33,11 @@ type locationDashboardFakeAPIClient struct {
 	sensorsReqs []*leaflabapipb.ListSensorsRequest
 }
 
+// ListBoardsWithState answers no shared boards: these fakes see only own boards.
+func (f *locationDashboardFakeAPIClient) ListBoardsWithState(context.Context, *leaflabapipb.ListBoardsWithStateRequest, ...grpc.CallOption) (*leaflabapipb.ListBoardsWithStateResponse, error) {
+	return &leaflabapipb.ListBoardsWithStateResponse{}, nil
+}
+
 func (f *locationDashboardFakeAPIClient) GetRegionTree(_ context.Context, _ *leaflabapipb.GetRegionTreeRequest, _ ...grpc.CallOption) (*leaflabapipb.GetRegionTreeResponse, error) {
 	if f.regionTreeErr != nil {
 		return nil, f.regionTreeErr

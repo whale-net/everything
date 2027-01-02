@@ -7,6 +7,7 @@ package main
 // limit. Expectations follow the access inventory (NFR fc47ddb6).
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -29,6 +30,7 @@ func init() {
 	twoOwnerCases["QueryReadings"] = twoOwnerHistoryQueryReadings
 	twoOwnerCases["ExportReadings"] = twoOwnerHistoryExportReadings
 	twoOwnerCases["GetSensorWiringHistory"] = twoOwnerHistoryWiringHistory
+	twoOwnerCases["ListBoardChanges"] = twoOwnerHistoryListBoardChanges
 	twoOwnerCases["ListSensorChanges"] = twoOwnerHistoryListSensorChanges
 	twoOwnerCases["GetSensorChange"] = twoOwnerHistoryGetSensorChange
 	twoOwnerCases["GetBoardSensorTimeline"] = twoOwnerHistoryBoardSensorTimeline
@@ -799,5 +801,103 @@ func twoOwnerHistoryBrowserFlashCheckIn(t *testing.T, f *twoOwnerFixture) {
 	for _, c := range twoOwnerCurrentCredentials(f) {
 		_, err := checkIn(c.caller, "two-owner-a-board", time.Time{})
 		requireTwoOwnerCurrentRefused(t, c.name, err)
+	}
+}
+
+// twoOwnerHistorySeedBoardChange appends one change to boardID's log at changedAt and returns its id.
+func twoOwnerHistorySeedBoardChange(t *testing.T, f *twoOwnerFixture, boardID, actorID, sensorID int64,
+	changedAt time.Time, kind, summary string) int64 {
+	t.Helper()
+	rec := boardChangeRecord{BoardID: boardID, ChangedAt: changedAt, ActorUserID: actorID,
+		ChangeKind: kind, Summary: summary, NewValue: json.RawMessage(`{"name":"` + summary + `"}`)}
+	if sensorID != 0 {
+		id := sensorID
+		rec.SensorID = &id
+	}
+	id, err := f.repo.InsertBoardChange(f.ctx, rec)
+	require.NoError(t, err)
+	return id
+}
+
+// twoOwnerHistoryListBoardChanges: the owner, the owner's credentials and a household member
+// read a board's changes inside their history window, newest first. A friend grant, an ended
+// grantee, another owner, an admin and an unlinked sign-in get the unknown board's NotFound.
+func twoOwnerHistoryListBoardChanges(t *testing.T, f *twoOwnerFixture) {
+	startA := twoOwnerHistoryOpenedAt(t, f, f.boardA)
+	startH := twoOwnerHistoryOpenedAt(t, f, f.boardHanded)
+
+	// A member of ownerA's household sees boardA's changes; the friend grant and the
+	// ended share opened below do not.
+	householdID := twoOwnerHouseholdSeedHousehold(t, f, f.ownerAID)
+	memberSub := "two-owner-history-household-member"
+	memberID := seedLeafLabUser(t, f.pool, memberSub)
+	twoOwnerHouseholdSeedMember(t, f, householdID, memberID, f.ownerAID)
+	twoOwnerHouseholdShareSeedBoardShare(t, f, householdID, f.boardA, f.ownerAID)
+	member := twoOwnerCaller{sub: memberSub, azp: twoOwnerUIClient}
+	twoOwnerOpenFriendShare(t, f, f.boardA)
+	twoOwnerSeedFormerShare(t, f, f.boardA)
+
+	twoOwnerHistorySeedBoardChange(t, f, f.boardA, f.ownerAID, 0, startA.Add(-24*time.Hour),
+		boardChangeKindRename, "two-owner-history-a-old")
+	aNew := twoOwnerHistorySeedBoardChange(t, f, f.boardA, f.ownerAID, 0, startA.Add(time.Millisecond),
+		boardChangeKindRename, "two-owner-history-a-new")
+	aSensor := twoOwnerHistorySeedBoardChange(t, f, f.boardA, f.ownerAID, f.sensorA, startA.Add(2*time.Millisecond),
+		boardChangeKindSensorPoll, "two-owner-history-a-sensor")
+	twoOwnerHistorySeedBoardChange(t, f, f.boardHanded, f.ownerAID, 0, startH.Add(-24*time.Hour),
+		boardChangeKindRename, "two-owner-history-h-old")
+	hNew := twoOwnerHistorySeedBoardChange(t, f, f.boardHanded, f.ownerBID, 0, startH.Add(time.Millisecond),
+		boardChangeKindRename, "two-owner-history-h-new")
+
+	changes := func(c twoOwnerCaller, board int64, limit int32) ([]int64, *pb.ListBoardChangesResponse, error) {
+		resp, err := f.client.ListBoardChanges(f.as(c), &pb.ListBoardChangesRequest{BoardId: board, Limit: limit})
+		if err != nil {
+			return nil, nil, err
+		}
+		var ids []int64
+		for _, ch := range resp.GetChanges() {
+			ids = append(ids, ch.GetBoardChangeLogId())
+		}
+		return ids, resp, nil
+	}
+
+	for _, c := range []twoOwnerCurrentNamed{
+		{"ownerA", f.ownerA}, {"grantA", f.grantA}, {"tokenRead", f.tokenReadA},
+		{"tokenChange", f.tokenChangeA}, {"agent", f.agentA}, {"householdMember", member},
+	} {
+		got, resp, err := changes(c.caller, f.boardA, 0)
+		require.NoErrorf(t, err, "%s", c.name)
+		require.Equalf(t, []int64{aSensor, aNew}, got, "%s: window changes, newest first", c.name)
+		twoOwnerCurrentLeakFree(t, c.name, protojson.Format(resp),
+			"two-owner-history-a-old", "two-owner-history-h-old", "two-owner-history-h-new")
+	}
+
+	limited, _, err := changes(f.ownerA, f.boardA, 1)
+	require.NoError(t, err)
+	require.Equal(t, []int64{aSensor}, limited, "limit keeps the newest change only")
+	_, err = f.client.ListBoardChanges(f.as(f.ownerA), &pb.ListBoardChangesRequest{BoardId: f.boardA, Limit: -1})
+	require.Equal(t, codes.InvalidArgument, status.Code(err))
+
+	got, resp, err := changes(f.ownerB, f.boardHanded, 0)
+	require.NoError(t, err)
+	require.Equal(t, []int64{hNew}, got, "ownerB sees only the changes from its ownership")
+	twoOwnerCurrentLeakFree(t, "ownerB", protojson.Format(resp), "two-owner-history-h-old")
+
+	unknownErr := func() error { _, _, err := changes(f.ownerA, twoOwnerHistoryMissingID, 0); return err }()
+	unknown := twoOwnerHistoryShape(unknownErr, twoOwnerHistoryMissingID)
+	for _, h := range []struct {
+		name  string
+		c     twoOwnerCaller
+		board int64
+	}{
+		{"ownerA on handed board", f.ownerA, f.boardHanded},
+		{"ownerB", f.ownerB, f.boardA},
+		{"admin", f.admin, f.boardA},
+		{"noRow", f.noRow, f.boardA},
+		{"friend", f.friend, f.boardA},
+		{"former", f.former, f.boardA},
+		{"tokenRead on handed board", f.tokenReadA, f.boardHanded},
+	} {
+		_, _, err := changes(h.c, h.board, 0)
+		twoOwnerHistoryRequireNotFound(t, h.name, err, h.board, unknown)
 	}
 }

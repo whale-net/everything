@@ -40,6 +40,7 @@ from friendly_computing_machine.src.friendly_computing_machine.models.slack impo
     SlackCommand,
     SlackCommandCreate,
 )
+from friendly_computing_machine.tests import postgres_support
 
 REVISION = "d5f9a2b3c4e6"
 PARENT = "c4e8f1a2b3d5"
@@ -449,38 +450,19 @@ def test_set_channel_opt_in_scopes_by_team_and_sets_team_id(session):
 # Postgres end-to-end: orphan rows survive the upgrade to head
 # ---------------------------------------------------------------------------
 
-_PG_URL_ENV = "FCM_MIGRATION_TEST_DATABASE_URL"
 
-
-@pytest.mark.skipif(
-    not os.environ.get(_PG_URL_ENV),
-    reason=f"set {_PG_URL_ENV} to an empty throwaway Postgres database",
-)
-def test_orphan_slackchannel_with_null_team_upgrades_to_head():
+def _upgrade_engine(engine, target: str) -> None:
     from alembic import command
-    from alembic.config import Config
 
-    url = os.environ[_PG_URL_ENV]
-    engine = create_engine(url)
-    # Refuse a non-empty database: the cleanup below drops and recreates public.
+    config = postgres_support._alembic_config()
     with engine.begin() as conn:
-        if conn.exec_driver_sql(
-            "SELECT to_regnamespace('fcm') IS NOT NULL "
-            "OR EXISTS (SELECT 1 FROM pg_class WHERE relnamespace = 'public'::regnamespace) "
-            "OR EXISTS (SELECT 1 FROM pg_type WHERE typnamespace = 'public'::regnamespace)"
-        ).scalar_one():
-            raise RuntimeError(f"{_PG_URL_ENV} must point at an empty database")
-    try:
-        cfg = Config()
-        cfg.set_main_option("script_location", str(_versions_dir().parent))
-        cfg.set_main_option("sqlalchemy.url", url)
+        config.attributes["connection"] = conn
+        command.upgrade(config, target)
 
-        def _upgrade(target: str) -> None:
-            with engine.begin() as conn:
-                cfg.attributes["connection"] = conn
-                command.upgrade(cfg, target)
 
-        _upgrade(PARENT)
+def test_orphan_slackchannel_with_null_team_upgrades_to_head():
+    # Skips, or fails when FCM_TEST_POSTGRES_REQUIRED=1, without a Postgres server.
+    with postgres_support.migrated_engine(PARENT) as engine:
         with engine.begin() as conn:
             conn.exec_driver_sql(
                 "INSERT INTO fcm.slackchannel "
@@ -493,7 +475,7 @@ def test_orphan_slackchannel_with_null_team_upgrades_to_head():
                 "VALUES ('U_ORPHAN', '/wai', 'hi', now())"
             )
 
-        _upgrade("head")
+        _upgrade_engine(engine, "head")
 
         with engine.connect() as conn:
             channel_team = conn.exec_driver_sql(
@@ -504,11 +486,5 @@ def test_orphan_slackchannel_with_null_team_upgrades_to_head():
                 "SELECT slack_team_slack_id FROM fcm.slackcommand "
                 "WHERE caller_slack_user_id = 'U_ORPHAN'"
             ).scalar_one()
-        assert channel_team is None
-        assert command_team is None
-    finally:
-        with engine.begin() as conn:
-            conn.exec_driver_sql("DROP SCHEMA IF EXISTS fcm CASCADE")
-            conn.exec_driver_sql("DROP SCHEMA public CASCADE")
-            conn.exec_driver_sql("CREATE SCHEMA public")
-        engine.dispose()
+    assert channel_team is None
+    assert command_team is None

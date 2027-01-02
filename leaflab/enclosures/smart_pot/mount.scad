@@ -1,12 +1,11 @@
 // Shared smart-pot geometry and latch mount.
 //
-// Included by the pot, the sensor clip, and any future rim accessory (for
-// example the chopstick light holder) so they all mate to the same profile and
-// the same dovetail rail.
-// All dimensions are millimetres.
+// Included by the pot and any rim accessory (for example a chopstick light
+// holder) so they all mate to the same fluted profile and the same dovetail
+// rail. All dimensions are millimetres.
 
 /* [Shared pot profile] */
-// Offered on both smart_pot and sensor_clip; ranges in customizer notation.
+// Offered on both smart_pot and its accessories; ranges in customizer notation.
 liner_base_d = 90;        // [75:5:95]
 liner_top_d = 120;        // [105:5:145]
 liner_h = 100;            // [80:5:130]
@@ -27,8 +26,12 @@ mount_clearance = 0.35;
 // Deeper than the flute valley (2 * flute_amp) so the shank fuses to the
 // shell everywhere, without reaching through the inner wall.
 mount_embed = 2*flute_amp + wall/2;  // Rail embed into the shell
-mount_stop_t = 2;         // Bottom stop shelf thickness
 mount_stop_over = 2;      // Stop shelf overhang past the rail face
+// Shelf height at the shell, so its underside runs out at 45° to the tip.
+mount_stop_t = mount_rail_t + mount_stop_over;
+// Number of rim rails: 0 none, 1 on the mux side, 2 on opposite sides.
+mount_count = 2;          // [0:1:2]
+mount_angles = [for (i = [0 : mount_count - 1]) i * 180];
 
 eps = 0.05;
 
@@ -65,14 +68,27 @@ function rail_profile() = [
 
 module mount_rail() {
     // Positive rail. Local origin is on the pot crest at rail-bottom height;
-    // +X points outward from the pot, +Z is up.
+    // +X points outward from the pot, +Z is up. Both undersides are 45°
+    // chamfers so the rail prints upright (base first) without supports.
     translate([-mount_embed, -mount_rail_neck/2, 0])
         cube([mount_embed, mount_rail_neck, mount_rail_h]);
-    linear_extrude(height = mount_rail_h) polygon(rail_profile());
-    // Stop shelf the accessory sits on.
-    translate([-mount_embed, -(mount_rail_w/2 + mount_stop_over), -mount_stop_t])
-        cube([mount_embed + mount_rail_t + mount_stop_over,
-              mount_rail_w + 2*mount_stop_over, mount_stop_t]);
+    // Dovetail body: the bottom face rises at 45° from the shell out to the
+    // full-profile outer face.
+    intersection() {
+        linear_extrude(height = mount_rail_h) polygon(rail_profile());
+        rotate([90, 0, 0])
+            linear_extrude(height = mount_rail_w + 2, center = true)
+                polygon([[0, 0], [mount_rail_t, mount_rail_t],
+                         [mount_rail_t, mount_rail_h], [0, mount_rail_h]]);
+    }
+    // Stop shelf: flat seating top at z = 0, 45° underside from the shell to
+    // the outer edge.
+    rotate([90, 0, 0])
+        linear_extrude(height = mount_rail_w + 2*mount_stop_over, center = true)
+            polygon([[-mount_embed, -mount_stop_t],
+                     [0, -mount_stop_t],
+                     [mount_stop_t, 0],
+                     [-mount_embed, 0]]);
 }
 
 module mount_at(angle = 0) {

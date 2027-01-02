@@ -87,6 +87,7 @@ go_test(
         "diagnose_tool_test.go",
         "grant_test.go",
         "help_tools_test.go",
+        "household_share_tools_test.go",
         "mux_plan_tool_test.go",
         "parity_test.go",
         "reading_tools_owner_test.go",

@@ -67,11 +67,15 @@ type twoOwnerFixture struct {
 
 	ownerAID, ownerBID, adminID int64
 	friendID, formerID          int64
+	memberID, formerMemberID    int64
 
 	ownerA, ownerB, admin, noRow twoOwnerCaller
 	// friend is signed in with a verified account holding an open share on a
 	// board ownerA owns; former holds a share that has ended.
 	friend, former twoOwnerCaller
+	// member is in ownerA's household and formerMember was in it before its
+	// membership ended.
+	member, formerMember twoOwnerCaller
 	// grantA is ownerA signed in through the grant client (agent/export path).
 	grantA twoOwnerCaller
 	// tokenReadA and tokenChangeA are ownerA's tokens-page credentials.
@@ -83,6 +87,8 @@ type twoOwnerFixture struct {
 	// formerNotebook are the former grantee's still-live credentials.
 	friendTokenRead, friendTokenChange, friendNotebook, friendAgent, friendGrant twoOwnerCaller
 	formerToken, formerNotebook, formerGrant                                     twoOwnerCaller
+	memberTokenRead, memberNotebook, memberAgent, memberGrant                    twoOwnerCaller
+	formerMemberToken, formerMemberNotebook, formerMemberGrant                   twoOwnerCaller
 
 	boardA, boardB, boardHanded    int64
 	sensorA, sensorB, sensorHanded int64
@@ -155,16 +161,23 @@ func newTwoOwnerFixture(t *testing.T) *twoOwnerFixture {
 	f.adminID = seedLeafLabUser(t, pool, "two-owner-admin")
 	f.friendID = seedLeafLabUser(t, pool, "two-owner-friend")
 	f.formerID = seedLeafLabUser(t, pool, "two-owner-former")
+	f.memberID = seedLeafLabUser(t, pool, "two-owner-member")
+	f.formerMemberID = seedLeafLabUser(t, pool, "two-owner-former-member")
 	boardRegionGrantAdmin(t, pool, f.adminID)
 	for id, name := range map[int64]string{
 		f.ownerAID: "Two Owner A", f.ownerBID: "Two Owner B", f.adminID: "Two Owner Admin",
 		f.friendID: "Two Owner Friend", f.formerID: "Two Owner Former",
+		f.memberID: "Two Owner Member", f.formerMemberID: "Two Owner Former Member",
 	} {
 		_, err := pool.Exec(ctx, `UPDATE leaflab_user SET display_name = $2, preferred_username = $2 WHERE leaflab_user_id = $1`, id, name)
 		require.NoError(t, err)
 	}
 	f.friend = twoOwnerCaller{sub: "two-owner-friend", azp: twoOwnerUIClient}
 	f.former = twoOwnerCaller{sub: "two-owner-former", azp: twoOwnerUIClient}
+	f.member = twoOwnerCaller{sub: "two-owner-member", azp: twoOwnerUIClient}
+	f.formerMember = twoOwnerCaller{sub: "two-owner-former-member", azp: twoOwnerUIClient}
+	f.memberGrant = twoOwnerCaller{sub: "two-owner-member", azp: twoOwnerGrantClient}
+	f.formerMemberGrant = twoOwnerCaller{sub: "two-owner-former-member", azp: twoOwnerGrantClient}
 	f.friendGrant = twoOwnerCaller{sub: "two-owner-friend", azp: twoOwnerGrantClient}
 	f.formerGrant = twoOwnerCaller{sub: "two-owner-former", azp: twoOwnerGrantClient}
 	f.ownerA = twoOwnerCaller{sub: "two-owner-a", azp: twoOwnerUIClient}
@@ -228,6 +241,21 @@ func newTwoOwnerFixture(t *testing.T) *twoOwnerFixture {
 	rawFormerNotebook, _, err := store.MintNamed(ctx, f.former.sub, "former-notebook")
 	require.NoError(t, err)
 	f.formerNotebook = twoOwnerCaller{bearer: rawFormerNotebook}
+	rawMemberRead, _, err := store.MintTokensPage(ctx, f.member.sub, "member-read", false)
+	require.NoError(t, err)
+	f.memberTokenRead = twoOwnerCaller{bearer: rawMemberRead}
+	rawMemberNotebook, _, err := store.MintNamed(ctx, f.member.sub, "member-notebook")
+	require.NoError(t, err)
+	f.memberNotebook = twoOwnerCaller{bearer: rawMemberNotebook}
+	rawMemberAgent, _, err := store.Mint(ctx, f.member.sub)
+	require.NoError(t, err)
+	f.memberAgent = twoOwnerCaller{bearer: rawMemberAgent}
+	rawFormerMemberToken, _, err := store.MintTokensPage(ctx, f.formerMember.sub, "former-member-token", false)
+	require.NoError(t, err)
+	f.formerMemberToken = twoOwnerCaller{bearer: rawFormerMemberToken}
+	rawFormerMemberNotebook, _, err := store.MintNamed(ctx, f.formerMember.sub, "former-member-notebook")
+	require.NoError(t, err)
+	f.formerMemberNotebook = twoOwnerCaller{bearer: rawFormerMemberNotebook}
 
 	// The real interceptor chain. The unary auth stand-in turns the sub/azp
 	// headers into grpcauth claims; the production OIDC verifier is not run.

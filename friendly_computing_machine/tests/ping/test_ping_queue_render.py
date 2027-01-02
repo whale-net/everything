@@ -1,7 +1,11 @@
 """Ping queue rendering: Slack emojis, +N spots, states, actions, thread helpers."""
 
 import datetime
+import html
+import json
 import re
+
+import pytest
 
 from friendly_computing_machine.src.friendly_computing_machine.db.dal.ping_queue_dal import (
     PingQueueSnapshot,
@@ -22,6 +26,8 @@ from friendly_computing_machine.src.friendly_computing_machine.ping.queue_render
     PING_QUEUE_LATE_INTEREST_ACTION,
     PING_QUEUE_LEAVE_ACTION,
     PING_QUEUE_REPING_ACTION,
+    render_eta_ping_blocks,
+    render_eta_ping_message,
     render_full_thread_message,
     render_queue_blocks,
     render_queue_text,
@@ -56,7 +62,14 @@ def _queue(
     )
 
 
-def _signup(user_id, signup_id, withdrawn_at=None):
+def _signup(
+    user_id,
+    signup_id,
+    withdrawn_at=None,
+    eta_at=None,
+    eta_note=None,
+    eta_note_plain=False,
+):
     return PingQueueSignup(
         id=signup_id,
         queue_id=7,
@@ -64,6 +77,9 @@ def _signup(user_id, signup_id, withdrawn_at=None):
         slack_user_id=user_id,
         signed_up_at=NOW,
         withdrawn_at=withdrawn_at,
+        eta_at=eta_at,
+        eta_note=eta_note,
+        eta_note_plain=eta_note_plain,
     )
 
 
@@ -446,3 +462,221 @@ def test_declines_rendered_as_non_blocking_section():
     assert "Can't make it" in blocks_text
     assert "<@U_NO>" in blocks_text
     assert "Can't make it: <@U_NO>" in fallback_text
+
+
+# Slack syntax that notifies, links, or restyles when interpreted as mrkdwn.
+PLAIN_AWKWARD_NOTES = [
+    "<@U123>",
+    "<!channel>",
+    "<!here>",
+    "<http://x|click>",
+    "&amp;",
+    "*b*",
+    "_i_",
+    "`code`",
+    ":tada:",
+    "http://example.com/some/path",
+]
+
+
+def _saturated_120(token):
+    return ((token + " ") * 60)[:120]
+
+
+PLAIN_LONG_NOTES = [_saturated_120(t) for t in PLAIN_AWKWARD_NOTES] + ["x" * 120]
+PLAIN_ALL_NOTES = PLAIN_AWKWARD_NOTES + PLAIN_LONG_NOTES
+
+
+def _rich_text_blocks(blocks):
+    return [b for b in blocks if b.get("type") == "rich_text"]
+
+
+def _rich_text_elements(blocks):
+    return [
+        element
+        for block in _rich_text_blocks(blocks)
+        for section in block.get("elements", [])
+        for element in section.get("elements", [])
+    ]
+
+
+def _mrkdwn_section_texts(blocks):
+    return [
+        b["text"]["text"]
+        for b in blocks
+        if b.get("type") == "section" and b.get("text", {}).get("type") == "mrkdwn"
+    ]
+
+
+@pytest.mark.parametrize("note", PLAIN_ALL_NOTES)
+def test_agent_note_is_verbatim_rich_text_in_roster(note):
+    signup = _signup(
+        "U_BOB",
+        1,
+        eta_at=NOW + datetime.timedelta(minutes=10),
+        eta_note=note,
+        eta_note_plain=True,
+    )
+    snap = PingQueueSnapshot(
+        queue=_queue(NOW + datetime.timedelta(minutes=20)), signups=[signup]
+    )
+    blocks = render_queue_blocks(snap, NOW)
+    rich = _rich_text_blocks(blocks)
+    assert rich, "agent note must be rendered in rich_text blocks"
+    player_sections = [
+        section
+        for block in rich
+        for section in block["elements"]
+        if any(
+            e.get("type") == "user" and e.get("user_id") == "U_BOB"
+            for e in section["elements"]
+        )
+    ]
+    assert len(player_sections) == 1
+    elements = player_sections[0]["elements"]
+    text_elements = [e["text"] for e in elements if e.get("type") == "text"]
+    assert text_elements == ["- ", " (needs 10m — ", note, ")"]
+    assert note not in _mrkdwn_section_texts(blocks)
+    assert json.loads(json.dumps(blocks)) == blocks
+
+
+@pytest.mark.parametrize("note", PLAIN_ALL_NOTES)
+@pytest.mark.parametrize("signup_id", [0, 1, 2])
+def test_agent_note_is_verbatim_rich_text_in_eta_ping(note, signup_id):
+    signup = _signup(
+        "U_LATE",
+        signup_id,
+        eta_at=NOW,
+        eta_note=note,
+        eta_note_plain=True,
+    )
+    blocks = render_eta_ping_blocks(signup)
+    assert len(blocks) == 1 and blocks[0]["type"] == "rich_text"
+    elements = blocks[0]["elements"][0]["elements"]
+    assert {"type": "user", "user_id": "U_LATE"} in elements
+    text_elements = [e["text"] for e in elements if e.get("type") == "text"]
+    assert text_elements.count(note) == 1
+    assert ' ("' in text_elements
+    assert '")' in text_elements
+    # The template's leading shortcode is an emoji element, not literal text.
+    emoji_names = [e["name"] for e in elements if e.get("type") == "emoji"]
+    assert emoji_names in (["hourglass"], ["alarm_clock"], ["eyes"])
+    user_index = elements.index({"type": "user", "user_id": "U_LATE"})
+    before_user = elements[:user_index]
+    assert any(e.get("type") == "emoji" for e in before_user)
+    assert all(not e["text"].strip().startswith(":") for e in before_user if e.get("type") == "text")
+    assert len(json.dumps(blocks)) <= 50000
+    for text in text_elements:
+        assert len(text) <= 3000
+
+    escaped = html.escape(note, quote=False)
+    fallback = render_eta_ping_message(signup)
+    assert f'"{escaped}"' in fallback
+    if escaped != note:
+        assert f'"{note}"' not in fallback
+    assert "<@U_LATE>" in fallback
+
+
+def test_slack_form_note_renders_byte_for_byte_as_before():
+    note = "see <@U123> *b* _i_ :tada: http://x &amp; `c`"
+    eta = NOW + datetime.timedelta(minutes=10)
+    signup = _signup(
+        "U_BOB", 1, eta_at=eta, eta_note=note, eta_note_plain=False
+    )
+    snap = PingQueueSnapshot(
+        queue=_queue(NOW + datetime.timedelta(minutes=20)), signups=[signup]
+    )
+    blocks = render_queue_blocks(snap, NOW)
+    assert len(blocks) == 4
+    assert blocks[2] == {
+        "type": "section",
+        "text": {
+            "type": "mrkdwn",
+            "text": (
+                ":busts_in_silhouette: *Players*\n"
+                f"- <@U_BOB> _(needs 10m — {note})_"
+            ),
+        },
+    }
+
+    ping_signup = _signup(
+        "U_LATE", 1, eta_at=NOW, eta_note=note, eta_note_plain=False
+    )
+    assert render_eta_ping_message(ping_signup) == (
+        ":alarm_clock: <@U_LATE> said they just needed a minute. "
+        f'That minute has arrived — any day now. ("{note}")'
+    )
+
+
+def test_mixed_agent_and_slack_form_notes_keep_roster_order():
+    eta = NOW + datetime.timedelta(minutes=10)
+    agent_one = "<@U123> *bold*"
+    slack_note = "<@U456> slack *note*"
+    agent_two = ":tada: second _note_"
+    snap = PingQueueSnapshot(
+        queue=_queue(NOW + datetime.timedelta(minutes=20)),
+        signups=[
+            _signup("U_AGENT1", 1, eta_at=eta, eta_note=agent_one, eta_note_plain=True),
+            _signup("U_SLACK", 2, eta_at=eta, eta_note=slack_note),
+            _signup("U_AGENT2", 3, eta_at=eta, eta_note=agent_two, eta_note_plain=True),
+        ],
+    )
+    blocks = render_queue_blocks(snap, NOW)
+    roster = blocks[2:-1]
+    assert [b["type"] for b in roster] == ["rich_text", "section", "rich_text"]
+
+    first_rich_elements = [
+        e for sec in roster[0]["elements"] for e in sec["elements"]
+    ]
+    assert {"type": "user", "user_id": "U_AGENT1"} in first_rich_elements
+    assert agent_one in [
+        e["text"] for e in first_rich_elements if e.get("type") == "text"
+    ]
+
+    slack_text = roster[1]["text"]["text"]
+    assert slack_text == f"- <@U_SLACK> _(needs 10m — {slack_note})_"
+
+    third_rich_elements = [
+        e for sec in roster[2]["elements"] for e in sec["elements"]
+    ]
+    assert {"type": "user", "user_id": "U_AGENT2"} in third_rich_elements
+    assert agent_two in [
+        e["text"] for e in third_rich_elements if e.get("type") == "text"
+    ]
+    assert agent_one not in slack_text
+    assert agent_two not in slack_text
+
+
+def test_agent_note_roster_blocks_stay_within_slack_limits():
+    eta = NOW + datetime.timedelta(minutes=10)
+    signups = [
+        _signup(
+            f"U_{i:03d}",
+            i + 1,
+            eta_at=eta,
+            eta_note=PLAIN_LONG_NOTES[i % len(PLAIN_LONG_NOTES)],
+            eta_note_plain=True,
+        )
+        for i in range(90)
+    ]
+    snap = PingQueueSnapshot(
+        queue=_queue(NOW + datetime.timedelta(minutes=20)), signups=signups
+    )
+    blocks = render_queue_blocks(snap, NOW)
+    assert len(blocks) <= 50
+    assert len(json.dumps(blocks)) <= 50000
+    for block in blocks:
+        if block["type"] == "section":
+            assert len(block["text"]["text"]) <= 3000
+        if block["type"] == "rich_text":
+            total = 0
+            for section in block["elements"]:
+                for element in section["elements"]:
+                    if element.get("type") == "text":
+                        assert len(element["text"]) <= 3000
+                        total += len(element["text"])
+            assert total <= 10000
+    rendered = json.dumps(blocks)
+    for i in range(90):
+        note = PLAIN_LONG_NOTES[i % len(PLAIN_LONG_NOTES)]
+        assert json.dumps(note)[1:-1] in rendered

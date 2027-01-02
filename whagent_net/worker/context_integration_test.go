@@ -568,3 +568,37 @@ func TestActivities_BuildContext_ContextChain_ExposesAllArtifactReferences(t *te
 	}
 	assert.Equal(t, putIDs, seen)
 }
+
+// TestActivities_BuildContext_HostContext_CommittedOnceBeforeUserMessage
+// proves a turn's host context is committed as its own host_context event,
+// directly ahead of the user_message, and that a retried BuildContext call
+// does not commit it a second time.
+func TestActivities_BuildContext_HostContext_CommittedOnceBeforeUserMessage(t *testing.T) {
+	ctx := context.Background()
+	store, db := newTestStore(t)
+	sess := newTestSessionRow(t, ctx, store)
+
+	a := &Activities{Store: store}
+	in := BuildContextInput{SessionID: sess.SessionID, Turn: 1, Input: "hello", HostContext: "page: /orders/42"}
+
+	first, err := a.BuildContext(ctx, in)
+	require.NoError(t, err)
+	_, err = a.BuildContext(ctx, in)
+	require.NoError(t, err)
+
+	rows, err := db.Pool.Query(ctx, `
+		SELECT type FROM transcript_event WHERE session_id = $1 AND turn = $2 ORDER BY seq
+	`, sess.SessionID, 1)
+	require.NoError(t, err)
+	var types []string
+	for rows.Next() {
+		var typ string
+		require.NoError(t, rows.Scan(&typ))
+		types = append(types, typ)
+	}
+	rows.Close()
+	assert.Equal(t, []string{events.EventTypeHostContext, events.EventTypeUserMessage}, types,
+		"host_context must be committed once, directly before the user_message")
+
+	assert.Len(t, first.EventIDs, 2, "the turn's context must list both the host_context and user_message events")
+}

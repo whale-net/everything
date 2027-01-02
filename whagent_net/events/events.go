@@ -131,7 +131,20 @@ const (
 	// ParseStatusChangeEventType to recover the status from it; no call
 	// site should format or parse this string itself.
 	EventTypeStatusChange = "status_change"
+
+	// EventTypeHostContext is committed once per turn whose SendTurn carried
+	// host_context, before that turn's user_message. Its payload is
+	// HostContextEventPayload. The bare type is safe as a key: a turn carries
+	// at most one host_context. Never a message: readers must not show it as
+	// the user's text.
+	EventTypeHostContext = "host_context"
 )
+
+// HostContextEventPayload is EventTypeHostContext's transcript-event payload:
+// the host-supplied untrusted context for one turn, verbatim.
+type HostContextEventPayload struct {
+	Context string `json:"context"`
+}
 
 // StatusChangeEventType returns the committed `type` column value for a
 // transition to status: "status_change:<status>" (EventTypeStatusChange's

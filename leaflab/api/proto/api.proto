@@ -33,6 +33,11 @@ service LeafLabAPI {
   // A board the caller does not own is NOT_FOUND, as for an unknown board.
   rpc GetBoardDetail(GetBoardDetailRequest) returns (GetBoardDetailResponse);
 
+  // Board change log (M17-06): the board's recorded changes, newest first.
+  // Visible to the board's owner and household members; friends,
+  // location-only viewers and unrelated callers get NOT_FOUND.
+  rpc ListBoardChanges(ListBoardChangesRequest) returns (ListBoardChangesResponse);
+
   // Get raw, unaggregated sensor readings within an absolute time range,
   // subject to a server-side point cap (FR8, FR9, FR10). See NFR4 comments
   // on GetSensorReadingHistoryRequest/Response before changing this RPC's
@@ -453,6 +458,9 @@ message BoardWithState {
   // and recorded_region_name stay unset, distinct from having no recorded
   // region at all.
   bool placed_somewhere_not_shared = 14;
+  // M17-06 change log: the board's most recent recorded change, unset when
+  // the board has no recorded change.
+  BoardChange last_change = 15;
 }
 
 message GetBoardDetailRequest {
@@ -485,6 +493,50 @@ message GetBoardDetailResponse {
   string access_level = 11;
   // As BoardWithState.placed_somewhere_not_shared.
   bool placed_somewhere_not_shared = 12;
+  // M17-06 change log: who last changed the board and what changed. Unset
+  // when the board has no recorded change; shown only when the caller sees
+  // the board's change log (owner and household members, never friends or
+  // location-only viewers).
+  BoardChange last_change = 13;
+  // The board's recent changes, newest first (at most a small server cap).
+  repeated BoardChange recent_changes = 14;
+}
+
+// BoardChange is one appended change to a board (M17-06). The actor is shown
+// by display name only, never email.
+message BoardChange {
+  int64 board_change_log_id = 1;
+  int64 board_id = 2;
+  // The user who made the change, by display name only.
+  string actor_display_name = 3;
+  // True when an API key (a tokens-page API token or an agent credential)
+  // made the change rather than a signed-in web user.
+  bool by_api_key = 4;
+  google.protobuf.Timestamp changed_at = 5;
+  // board_rename, sensor_add, sensor_rewire, sensor_rename, sensor_retire,
+  // sensor_unretire, sensor_enable, sensor_poll_interval, config_push,
+  // board_placement or sensor_placement.
+  string change_kind = 6;
+  // The sensor the change is about, when it is about one; 0 otherwise.
+  int64 sensor_id = 7;
+  string sensor_name = 8;
+  // Human-readable summary of what changed.
+  string summary = 9;
+  // Previous and new values as JSON text, detailed enough to undo by hand.
+  // Empty when the change has no value on that side.
+  string previous_value = 10;
+  string new_value = 11;
+}
+
+message ListBoardChangesRequest {
+  int64 board_id = 1;
+  // Maximum changes to return, newest first; unset or 0 uses the server
+  // default.
+  int32 limit = 2;
+}
+
+message ListBoardChangesResponse {
+  repeated BoardChange changes = 1;
 }
 
 // SensorState tells whether a sensor is one the board has now. Listings include
@@ -1199,6 +1251,10 @@ message GetRegionTreeRequest {
   // all matching regions are returned flat (none preferred), with an empty
   // list when nothing matches.
   string name_query = 2;
+  // Also return the locations shared with the caller's household (M17-05).
+  // False covers owned locations only unless root_region_id names a shared
+  // location or one of its descendants.
+  bool include_shared = 3;
 }
 
 // RegionTreeNode is one region in the tree view. Nesting depth is unbounded
@@ -1219,6 +1275,9 @@ message RegionTreeNode {
   string owner_display_name = 6;
   // Full slash-separated location path from the tree root (v_region_path semantics).
   string full_path = 7;
+  // The caller's access level to this location: "change" for an owned one,
+  // "view" for one shared with the caller's household (M17-05).
+  string access_level = 8;
 }
 
 message GetRegionTreeResponse {
@@ -1226,6 +1285,9 @@ message GetRegionTreeResponse {
   // (alphabetically ordered) when the request drilled into nothing, or the
   // single drilled-into region when root_region_id was non-zero.
   repeated RegionTreeNode regions = 1;
+  // True when locations shared with the caller's household exist but were
+  // left out because include_shared was not set (M17-05).
+  bool shared_left_out = 2;
 }
 
 // -- M7a: firmware releases ---------------------------------------------------

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -39,6 +40,7 @@ type readingQueryStore interface {
 	BucketReadings(ctx context.Context, sensorID int64, from, to time.Time, bounds []time.Time) ([]bucketAgg, error)
 	CountValidReadingsInRegions(ctx context.Context, sensorID int64, from, to time.Time, regions []regionInterval, limit int) (int, error)
 	CountInvalidReadingsInRegions(ctx context.Context, sensorID int64, from, to time.Time, regions []regionInterval) (uint32, error)
+	LatestReadingAtInRegions(ctx context.Context, sensorID int64, from, to time.Time, regions []regionInterval) (*time.Time, error)
 	RawReadingsInRegions(ctx context.Context, sensorID int64, from, to time.Time, regions []regionInterval) ([]ReadingPoint, error)
 	BucketReadingsInRegions(ctx context.Context, sensorID int64, from, to time.Time, regions []regionInterval, bounds []time.Time) ([]bucketAgg, error)
 }
@@ -54,6 +56,7 @@ type seriesPlan struct {
 	unit        string
 	firstFrom   time.Time
 	slices      []timeRange
+	regions     []regionInterval
 	hasExcluded bool
 	excluded    uint32
 	hasValid    bool
@@ -189,7 +192,7 @@ func (s *LeafLabAPIServer) bucketSeries(ctx context.Context, plans []seriesPlan,
 		slots <- struct{}{}
 		wg.Go(func() {
 			defer func() { <-slots }()
-			buckets, err := s.bucketSlices(ctx, p.sensor.SensorID, p.slices, regions, bounds)
+			buckets, err := s.bucketSlices(ctx, p.sensor.SensorID, p.slices, p.regions, bounds)
 			if err != nil {
 				errs[i] = fmt.Errorf("bucket readings for sensor %d: %w", p.sensor.SensorID, err)
 			}
@@ -280,27 +283,80 @@ func isValidBucketWidth(d time.Duration) bool {
 
 // hasExcludedSharedQueryContent reports whether shared content matching a
 // broad filter exists but was left out by the own-only default.
-func (s *LeafLabAPIServer) hasExcludedSharedQueryContent(ctx context.Context, visibleBoards map[int64]VisibleBoard, hidden map[int64]bool, sensorTypes []string, regions []regionInterval, from, to time.Time) (bool, error) {
+func (s *LeafLabAPIServer) hasExcludedSharedQueryContent(ctx context.Context, visibleBoards map[int64]VisibleBoard, locationSensors map[int64]VisibleSensor, hidden map[int64]bool, sensorTypes []string, regions []regionInterval, from, to time.Time) (bool, error) {
 	var sharedBoardIDs []int64
 	for id, b := range visibleBoards {
 		if b.Shared {
 			sharedBoardIDs = append(sharedBoardIDs, id)
 		}
 	}
-	if len(sharedBoardIDs) == 0 {
-		return false, nil
+	if len(sharedBoardIDs) > 0 {
+		sort.Slice(sharedBoardIDs, func(i, j int) bool { return sharedBoardIDs[i] < sharedBoardIDs[j] })
+		ids, err := s.repo.QueryMatchingSensorIDs(ctx, nil, sharedBoardIDs, sensorTypes, regions, from, to)
+		if err != nil {
+			return false, err
+		}
+		for _, id := range ids {
+			if !hidden[id] {
+				return true, nil
+			}
+		}
 	}
-	sort.Slice(sharedBoardIDs, func(i, j int) bool { return sharedBoardIDs[i] < sharedBoardIDs[j] })
-	ids, err := s.repo.QueryMatchingSensorIDs(ctx, nil, sharedBoardIDs, sensorTypes, regions, from, to)
-	if err != nil {
-		return false, err
-	}
-	for _, id := range ids {
-		if !hidden[id] {
+	for id, vs := range locationSensors {
+		rf, rt, ok := windowBounds(from, to, vs.Limit)
+		if !ok {
+			continue
+		}
+		effective, _, _, denied, err := s.effectiveLocationRegions(ctx, vs, regions, from, to)
+		if err != nil {
+			return false, err
+		}
+		if denied {
+			continue
+		}
+		ids, err := s.repo.QueryMatchingSensorIDs(ctx, []int64{id}, nil, sensorTypes, effective, rf, rt)
+		if err != nil {
+			return false, err
+		}
+		if len(ids) > 0 {
 			return true, nil
 		}
 	}
 	return false, nil
+}
+
+// seriesOwnerFor names the owner and access level of a series, whether it is
+// served through a board or only through a household location share (M17-05).
+func seriesOwnerFor(sensor querySensor, boards map[int64]VisibleBoard, locations map[int64]VisibleSensor) (string, string) {
+	if vs, ok := locations[sensor.SensorID]; ok {
+		return vs.OwnerDisplayName, string(AccessView)
+	}
+	b := boards[sensor.BoardID]
+	return b.OwnerDisplayName, boardAccessLevelString(b)
+}
+
+// appendLocationOwners adds owner entries for location-shared sensors to an
+// owner list without duplicating existing entries.
+func appendLocationOwners(owners []*pb.ContentOwner, names map[string]bool) []*pb.ContentOwner {
+	seen := map[string]bool{}
+	for _, o := range owners {
+		seen[o.GetOwnerDisplayName()+"|"+o.GetAccessLevel()] = true
+	}
+	for name := range names {
+		key := name + "|" + string(AccessView)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		owners = append(owners, &pb.ContentOwner{OwnerDisplayName: name, AccessLevel: string(AccessView)})
+	}
+	sort.Slice(owners, func(i, j int) bool {
+		if owners[i].GetOwnerDisplayName() != owners[j].GetOwnerDisplayName() {
+			return owners[i].GetOwnerDisplayName() < owners[j].GetOwnerDisplayName()
+		}
+		return owners[i].GetAccessLevel() < owners[j].GetAccessLevel()
+	})
+	return owners
 }
 
 func dedupeSortedIDs(ids []int64) []int64 {
@@ -478,6 +534,106 @@ func clampMeasureIntervals(intervals []measureInterval, from time.Time) []measur
 	for _, iv := range intervals {
 		if iv.ValidFrom.Before(from) {
 			iv.ValidFrom = from
+		}
+		if iv.ValidTo.After(iv.ValidFrom) {
+			out = append(out, iv)
+		}
+	}
+	return out
+}
+
+// limitRegionIntervals narrows reading-time region intervals to a location
+// grant's window (M17-05): only intervals whose region is one of limit's
+// RegionIDs and which overlap [From, To) survive, clipped to it. Inferred
+// intervals are dropped, so readings that match only through inferred tree
+// history are withheld. A nil or unlimited limit returns intervals unchanged.
+func limitRegionIntervals(intervals []regionInterval, limit *ReadingLimit) []regionInterval {
+	if !limit.Limited() {
+		return intervals
+	}
+	var allowed map[int64]bool
+	if len(limit.RegionIDs) > 0 {
+		allowed = make(map[int64]bool, len(limit.RegionIDs))
+		for _, id := range limit.RegionIDs {
+			allowed[id] = true
+		}
+	}
+	out := make([]regionInterval, 0, len(intervals))
+	for _, iv := range intervals {
+		if iv.Inferred {
+			continue
+		}
+		if allowed != nil && !allowed[iv.RegionID] {
+			continue
+		}
+		if !limit.From.IsZero() && iv.ValidFrom.Before(limit.From) {
+			iv.ValidFrom = limit.From
+		}
+		if limit.To != nil && iv.ValidTo.After(*limit.To) {
+			iv.ValidTo = *limit.To
+		}
+		if iv.ValidTo.After(iv.ValidFrom) {
+			out = append(out, iv)
+		}
+	}
+	return out
+}
+
+// effectiveLocationRegions computes the reading-time region intervals one
+// location-shared sensor may read over [from, to), already narrowed by the
+// share's window and intersected with any requested region filter. denied is
+// true when no reading can be visible.
+func (s *LeafLabAPIServer) effectiveLocationRegions(ctx context.Context, vs VisibleSensor, requested []regionInterval, from, to time.Time) (intervals []regionInterval, clippedFrom, clippedTo time.Time, denied bool, err error) {
+	clippedFrom, clippedTo, ok := windowBounds(from, to, vs.Limit)
+	if !ok {
+		return nil, clippedFrom, clippedTo, true, nil
+	}
+	intervals, err = s.repo.QueryRegionIntervals(ctx, vs.RootRegionIDs, vs.Limit.RegionIDs, clippedFrom, clippedTo)
+	if err != nil {
+		return nil, clippedFrom, clippedTo, false, err
+	}
+	intervals = limitRegionIntervals(intervals, vs.Limit)
+	if len(requested) > 0 {
+		intervals = intersectRegionIntervals(intervals, requested)
+	}
+	return intervals, clippedFrom, clippedTo, len(intervals) == 0, nil
+}
+
+// intersectRegionIntervals keeps the overlap of two interval sets for the same
+// region ids.
+func intersectRegionIntervals(a, b []regionInterval) []regionInterval {
+	var out []regionInterval
+	for _, x := range a {
+		for _, y := range b {
+			if x.RegionID != y.RegionID {
+				continue
+			}
+			from := x.ValidFrom
+			if y.ValidFrom.After(from) {
+				from = y.ValidFrom
+			}
+			to := x.ValidTo
+			if y.ValidTo.Before(to) {
+				to = y.ValidTo
+			}
+			if to.After(from) {
+				out = append(out, regionInterval{RegionID: x.RegionID, ValidFrom: from, ValidTo: to, Inferred: x.Inferred || y.Inferred})
+			}
+		}
+	}
+	return out
+}
+
+// clampMeasureIntervalsRange clips each interval to [from, to), dropping those
+// that do not overlap it.
+func clampMeasureIntervalsRange(intervals []measureInterval, from, to time.Time) []measureInterval {
+	var out []measureInterval
+	for _, iv := range intervals {
+		if iv.ValidFrom.Before(from) {
+			iv.ValidFrom = from
+		}
+		if iv.ValidTo.After(to) {
+			iv.ValidTo = to
 		}
 		if iv.ValidTo.After(iv.ValidFrom) {
 			out = append(out, iv)
@@ -681,13 +837,18 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "list visible regions: %v", err)
 	}
+	allLocationSensors, err := s.repo.ListVisibleSensors(ctx, readerID)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "list visible sensors: %v", err)
+	}
 	hidden, err := s.repo.HiddenSensorIDs(ctx, readerID)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "list hidden sensors: %v", err)
 	}
 	canSeeAnySensor := func(sensorID, boardID int64) bool {
-		_, ok := visibleBoards[boardID]
-		return ok && !hidden[sensorID]
+		_, onBoard := visibleBoards[boardID]
+		_, onLocation := allLocationSensors[sensorID]
+		return (onBoard && !hidden[sensorID]) || onLocation
 	}
 
 	// Named ids the caller cannot see share the NotFound answer of ids that do not exist.
@@ -727,9 +888,33 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 	}
 	includeShared := req.GetIncludeShared()
 	scopedBoards := scopedVisibleBoards(visibleBoards, includeShared, namedSharedBoards, namedSharedSensorBoards)
+	namedSharedRegions := map[int64]bool{}
+	for _, id := range regionIDs {
+		if r, ok := ownedRegions[id]; ok && r.Shared {
+			namedSharedRegions[id] = true
+		}
+	}
+	scopedLocationSensors := map[int64]VisibleSensor{}
+	for id, vs := range allLocationSensors {
+		if includeShared {
+			scopedLocationSensors[id] = vs
+			continue
+		}
+		if len(sensorIDs) > 0 && slices.Contains(sensorIDs, id) {
+			scopedLocationSensors[id] = vs
+			continue
+		}
+		for rid := range namedSharedRegions {
+			if vs.Limit != nil && slices.Contains(vs.Limit.RegionIDs, rid) {
+				scopedLocationSensors[id] = vs
+				break
+			}
+		}
+	}
 	canSeeSensor := func(sensorID, boardID int64) bool {
-		_, ok := scopedBoards[boardID]
-		return ok && !hidden[sensorID]
+		_, onBoard := scopedBoards[boardID]
+		_, onLocation := scopedLocationSensors[sensorID]
+		return (onBoard && !hidden[sensorID]) || onLocation
 	}
 	// Without board_ids the board filter is every board in the caller's scope.
 	boardFilter := boardIDs
@@ -776,15 +961,15 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 		}
 	}
 	sharedLeftOut := false
-	if !includeShared && len(boardIDs) == 0 && len(sensorIDs) == 0 {
-		sharedLeftOut, err = s.hasExcludedSharedQueryContent(ctx, visibleBoards, hidden, sensorTypes, regions, from, to)
+	if !includeShared && len(boardIDs) == 0 && len(sensorIDs) == 0 && len(namedSharedRegions) == 0 {
+		sharedLeftOut, err = s.hasExcludedSharedQueryContent(ctx, visibleBoards, allLocationSensors, hidden, sensorTypes, regions, from, to)
 		if err != nil {
 			return nil, status.Errorf(codes.Internal, "check shared content: %v", err)
 		}
 	}
 
-	// A caller with no boards in scope has nothing to read.
-	if len(boardFilter) == 0 {
+	// A caller with no boards or location-shared sensors in scope has nothing to read.
+	if len(boardFilter) == 0 && len(scopedLocationSensors) == 0 {
 		return &pb.QueryReadingsResponse{
 			Series:        []*pb.ReadingSeries{},
 			From:          timestamppb.New(from),
@@ -800,12 +985,39 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 		if err != nil {
 			return nil, status.Errorf(codes.Internal, "query matching sensors: %v", err)
 		}
+		for id, vs := range scopedLocationSensors {
+			if len(sensorIDs) > 0 && !slices.Contains(sensorIDs, id) {
+				continue
+			}
+			rf, rt, ok := windowBounds(from, to, vs.Limit)
+			if !ok {
+				continue
+			}
+			effective, _, _, denied, err := s.effectiveLocationRegions(ctx, vs, regions, from, to)
+			if err != nil {
+				return nil, status.Errorf(codes.Internal, "query location region intervals: %v", err)
+			}
+			if denied {
+				continue
+			}
+			ids, err := s.repo.QueryMatchingSensorIDs(ctx, []int64{id}, nil, sensorTypes, effective, rf, rt)
+			if err != nil {
+				return nil, status.Errorf(codes.Internal, "query matching location sensors: %v", err)
+			}
+			selectedIDs = append(selectedIDs, ids...)
+		}
 	} else {
 		selectedIDs, err = s.repo.QueryCandidateSensorIDs(ctx, sensorIDs, boardFilter)
 		if err != nil {
 			return nil, status.Errorf(codes.Internal, "query candidate sensors: %v", err)
 		}
+		for id := range scopedLocationSensors {
+			if slices.Contains(sensorIDs, id) {
+				selectedIDs = append(selectedIDs, id)
+			}
+		}
 	}
+	selectedIDs = dedupeSortedIDs(selectedIDs)
 
 	var sensors []querySensor
 	if len(selectedIDs) > 0 {
@@ -839,10 +1051,29 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 
 	var planned []seriesPlan
 	for _, sensor := range sensors {
-		// Readings before the caller's ownership of the board are never read.
-		sFrom := visibleBoards[sensor.BoardID].Clamp(from)
-		windowEmpty := !sFrom.Before(to)
-		rawIntervals := clampMeasureIntervals(intervalsBySensor[sensor.SensorID], sFrom)
+		// Readings before the caller's ownership or outside a location share's
+		// window are never read.
+		locSensor, isLocation := scopedLocationSensors[sensor.SensorID]
+		sFrom := from
+		sTo := to
+		sensorRegions := regions
+		denied := false
+		if isLocation {
+			effective, rf, rt, d, err := s.effectiveLocationRegions(ctx, locSensor, regions, from, to)
+			if err != nil {
+				return nil, status.Errorf(codes.Internal, "query location region intervals: %v", err)
+			}
+			sensorRegions, sFrom, sTo, denied = effective, rf, rt, d
+		} else {
+			sFrom = visibleBoards[sensor.BoardID].Clamp(from)
+		}
+		windowEmpty := denied || !sFrom.Before(sTo)
+		var rawIntervals []measureInterval
+		if isLocation {
+			rawIntervals = clampMeasureIntervalsRange(intervalsBySensor[sensor.SensorID], sFrom, sTo)
+		} else {
+			rawIntervals = clampMeasureIntervals(intervalsBySensor[sensor.SensorID], sFrom)
+		}
 		filteredIntervals := filterMeasureIntervalsByType(rawIntervals, allowedTypes)
 		if len(allowedTypes) > 0 {
 			if len(rawIntervals) > 0 && len(filteredIntervals) == 0 {
@@ -855,23 +1086,26 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 			}
 		}
 
-		groups := groupSensorIntervals(sensor, filteredIntervals, sFrom, to)
+		groups := groupSensorIntervals(sensor, filteredIntervals, sFrom, sTo)
+		for i := range groups {
+			groups[i].regions = sensorRegions
+		}
 		if windowEmpty {
 			for i := range groups {
 				groups[i].slices = nil
 			}
 		}
-		if len(groups) == 1 && len(regionIDs) == 0 {
+		if len(groups) == 1 && len(sensorRegions) == 0 && !denied {
 			planned = append(planned, groups[0])
 			continue
 		}
 		var nonEmpty []seriesPlan
 		for _, g := range groups {
-			validCount, err := s.countValidSlices(ctx, g.sensor.SensorID, g.slices, regions, maxPoints+1)
+			validCount, err := s.countValidSlices(ctx, g.sensor.SensorID, g.slices, sensorRegions, maxPoints+1)
 			if err != nil {
 				return nil, status.Errorf(codes.Internal, "count valid readings for sensor %d: %v", g.sensor.SensorID, err)
 			}
-			excluded, err := s.countInvalidSlices(ctx, g.sensor.SensorID, g.slices, regions)
+			excluded, err := s.countInvalidSlices(ctx, g.sensor.SensorID, g.slices, sensorRegions)
 			if err != nil {
 				return nil, status.Errorf(codes.Internal, "count invalid readings for sensor %d: %v", g.sensor.SensorID, err)
 			}
@@ -884,7 +1118,7 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 			}
 		}
 		if len(nonEmpty) == 0 {
-			if len(regionIDs) > 0 {
+			if len(regionIDs) > 0 || isLocation {
 				continue
 			}
 			zeroType := sensor.SensorType
@@ -898,6 +1132,7 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 				sensorType: zeroType,
 				unit:       zeroUnit,
 				firstFrom:  sFrom,
+				regions:    sensorRegions,
 			})
 		} else {
 			planned = append(planned, nonEmpty...)
@@ -916,6 +1151,9 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 	if len(regions) > 0 && len(planned) > 0 {
 		var allSlices []sensorTimeSlice
 		for _, p := range planned {
+			if _, isLoc := scopedLocationSensors[p.sensor.SensorID]; isLoc {
+				continue
+			}
 			for _, sl := range p.slices {
 				allSlices = append(allSlices, sensorTimeSlice{
 					SensorID: p.sensor.SensorID,
@@ -953,7 +1191,7 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 				continue
 			}
 			if !p.hasValid {
-				count, err := s.countValidSlices(ctx, p.sensor.SensorID, p.slices, regions, maxPoints+1)
+				count, err := s.countValidSlices(ctx, p.sensor.SensorID, p.slices, p.regions, maxPoints+1)
 				if err != nil {
 					return nil, status.Errorf(codes.Internal, "count valid readings for sensor %d: %v", p.sensor.SensorID, err)
 				}
@@ -995,20 +1233,28 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 	}
 
 	var totalExcluded uint32
+	usedLocationOwners := map[string]bool{}
 	if isAverage {
 		groups := groupPlansForAverage(planned)
 		resp.Series = make([]*pb.ReadingSeries, 0, len(groups))
 		for _, g := range groups {
 			var groupExcluded uint32
 			groupOwners := map[int64]VisibleBoard{}
+			groupOwnerLevels := map[string]string{}
 			byBucket := make(map[int]*avgBucketAcc)
 			for _, p := range g.plans {
 				board := scopedBoards[p.sensor.BoardID]
-				groupOwners[p.sensor.BoardID] = board
+				ownerName, ownerLevel := seriesOwnerFor(p.sensor, scopedBoards, scopedLocationSensors)
+				if _, isLoc := scopedLocationSensors[p.sensor.SensorID]; isLoc {
+					usedLocationOwners[ownerName] = true
+				} else {
+					groupOwners[p.sensor.BoardID] = board
+				}
+				groupOwnerLevels[ownerName] = ownerLevel
 				excluded := p.excluded
 				if !p.hasExcluded && len(p.slices) > 0 {
 					var err error
-					excluded, err = s.countInvalidSlices(ctx, p.sensor.SensorID, p.slices, regions)
+					excluded, err = s.countInvalidSlices(ctx, p.sensor.SensorID, p.slices, p.regions)
 					if err != nil {
 						return nil, status.Errorf(codes.Internal, "count invalid readings for sensor %d: %v", p.sensor.SensorID, err)
 					}
@@ -1018,7 +1264,7 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 				if len(p.slices) == 0 {
 					continue
 				}
-				buckets, err := s.bucketSlices(ctx, p.sensor.SensorID, p.slices, regions, bounds)
+				buckets, err := s.bucketSlices(ctx, p.sensor.SensorID, p.slices, p.regions, bounds)
 				if err != nil {
 					return nil, status.Errorf(codes.Internal, "bucket readings for sensor %d: %v", p.sensor.SensorID, err)
 				}
@@ -1034,12 +1280,12 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 							minTime:             b.MinTime,
 							minSensorID:         p.sensor.SensorID,
 							minSensorLabel:      p.sensor.Name,
-							minOwnerDisplayName: board.OwnerDisplayName,
+							minOwnerDisplayName: ownerName,
 							max:                 b.Max,
 							maxTime:             b.MaxTime,
 							maxSensorID:         p.sensor.SensorID,
 							maxSensorLabel:      p.sensor.Name,
-							maxOwnerDisplayName: board.OwnerDisplayName,
+							maxOwnerDisplayName: ownerName,
 						}
 						continue
 					}
@@ -1051,14 +1297,14 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 						acc.minTime = b.MinTime
 						acc.minSensorID = p.sensor.SensorID
 						acc.minSensorLabel = p.sensor.Name
-						acc.minOwnerDisplayName = board.OwnerDisplayName
+						acc.minOwnerDisplayName = ownerName
 					}
 					if b.Max > acc.max || (b.Max == acc.max && isEarlierExtreme(b.MaxTime, acc.maxTime, p.sensor.SensorID, acc.maxSensorID)) {
 						acc.max = b.Max
 						acc.maxTime = b.MaxTime
 						acc.maxSensorID = p.sensor.SensorID
 						acc.maxSensorLabel = p.sensor.Name
-						acc.maxOwnerDisplayName = board.OwnerDisplayName
+						acc.maxOwnerDisplayName = ownerName
 					}
 				}
 			}
@@ -1087,10 +1333,10 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 				ExcludedInvalidCount: groupExcluded,
 				Points:               make([]*pb.SeriesPoint, 0, len(accs)),
 			}
-			if len(groupOwners) == 1 {
-				for _, b := range groupOwners {
-					series.OwnerDisplayName = b.OwnerDisplayName
-					series.AccessLevel = boardAccessLevelString(b)
+			if len(groupOwnerLevels) == 1 {
+				for name, level := range groupOwnerLevels {
+					series.OwnerDisplayName = name
+					series.AccessLevel = level
 				}
 			}
 			var prevTime time.Time
@@ -1162,22 +1408,56 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 		}
 
 		var locSlices []seriesLocationSlice
-		for i, p := range pagePlanned {
-			if req.OmitLocationPaths {
-				break
-			}
-			for _, sl := range p.slices {
-				locSlices = append(locSlices, seriesLocationSlice{
-					SeriesIdx: i,
-					SensorID:  p.sensor.SensorID,
-					From:      sl.From,
-					To:        sl.To,
-				})
+		if !req.OmitLocationPaths {
+			for i, p := range pagePlanned {
+				for _, sl := range p.slices {
+					locSlices = append(locSlices, seriesLocationSlice{
+						SeriesIdx: i,
+						SensorID:  p.sensor.SensorID,
+						From:      sl.From,
+						To:        sl.To,
+					})
+				}
 			}
 		}
-		locRegionsByIdx, err := s.repo.QuerySeriesLocationPaths(ctx, locSlices, regions, from, to)
-		if err != nil {
-			return nil, status.Errorf(codes.Internal, "query series location paths: %v", err)
+		locRegionsByIdx := map[int][]int64{}
+		if len(locSlices) > 0 {
+			var boardSlices []seriesLocationSlice
+			for _, sl := range locSlices {
+				if _, ok := scopedLocationSensors[sl.SensorID]; !ok {
+					boardSlices = append(boardSlices, sl)
+				}
+			}
+			if len(boardSlices) > 0 {
+				res, err := s.repo.QuerySeriesLocationPaths(ctx, boardSlices, regions, from, to)
+				if err != nil {
+					return nil, status.Errorf(codes.Internal, "query series location paths: %v", err)
+				}
+				for idx, ids := range res {
+					locRegionsByIdx[idx] = ids
+				}
+			}
+			for idx, p := range pagePlanned {
+				if _, ok := scopedLocationSensors[p.sensor.SensorID]; !ok {
+					continue
+				}
+				var sensorSlices []seriesLocationSlice
+				for _, sl := range locSlices {
+					if sl.SeriesIdx == idx {
+						sensorSlices = append(sensorSlices, sl)
+					}
+				}
+				if len(sensorSlices) == 0 {
+					continue
+				}
+				res, err := s.repo.QuerySeriesLocationPaths(ctx, sensorSlices, p.regions, from, to)
+				if err != nil {
+					return nil, status.Errorf(codes.Internal, "query location sensor location paths: %v", err)
+				}
+				for k, ids := range res {
+					locRegionsByIdx[k] = ids
+				}
+			}
 		}
 		locPathsByIdx := ownedLocationPaths(locRegionsByIdx, ownedRegions)
 
@@ -1194,15 +1474,19 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 			excluded := p.excluded
 			if !p.hasExcluded && len(p.slices) > 0 {
 				var err error
-				excluded, err = s.countInvalidSlices(ctx, p.sensor.SensorID, p.slices, regions)
+				excluded, err = s.countInvalidSlices(ctx, p.sensor.SensorID, p.slices, p.regions)
 				if err != nil {
 					return nil, status.Errorf(codes.Internal, "count invalid readings for sensor %d: %v", p.sensor.SensorID, err)
 				}
 			}
 			totalExcluded += excluded
 
-			board := scopedBoards[p.sensor.BoardID]
-			responseOwners[p.sensor.BoardID] = board
+			ownerName, ownerLevel := seriesOwnerFor(p.sensor, scopedBoards, scopedLocationSensors)
+			if _, isLoc := scopedLocationSensors[p.sensor.SensorID]; isLoc {
+				usedLocationOwners[ownerName] = true
+			} else {
+				responseOwners[p.sensor.BoardID] = scopedBoards[p.sensor.BoardID]
+			}
 			series := &pb.ReadingSeries{
 				Label:                p.sensor.Name,
 				SensorId:             p.sensor.SensorID,
@@ -1214,8 +1498,8 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 				SensorName:           p.sensor.Name,
 				BoardName:            p.sensor.BoardName,
 				LocationPaths:        locPathsByIdx[i],
-				OwnerDisplayName:     board.OwnerDisplayName,
-				AccessLevel:          boardAccessLevelString(board),
+				OwnerDisplayName:     ownerName,
+				AccessLevel:          ownerLevel,
 			}
 
 			if len(p.slices) == 0 {
@@ -1224,7 +1508,7 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 			}
 
 			if len(bounds) == 0 {
-				raw, err := s.rawSlices(ctx, p.sensor.SensorID, p.slices, regions)
+				raw, err := s.rawSlices(ctx, p.sensor.SensorID, p.slices, p.regions)
 				if err != nil {
 					return nil, status.Errorf(codes.Internal, "raw readings for sensor %d: %v", p.sensor.SensorID, err)
 				}
@@ -1241,8 +1525,8 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 						Count:               1,
 						GapBefore:           gap,
 						SensorCount:         1,
-						MinOwnerDisplayName: board.OwnerDisplayName,
-						MaxOwnerDisplayName: board.OwnerDisplayName,
+						MinOwnerDisplayName: ownerName,
+						MaxOwnerDisplayName: ownerName,
 					})
 				}
 			} else {
@@ -1269,10 +1553,10 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 						SensorCount:         1,
 						MinSensorId:         p.sensor.SensorID,
 						MinSensorLabel:      p.sensor.Name,
-						MinOwnerDisplayName: board.OwnerDisplayName,
+						MinOwnerDisplayName: ownerName,
 						MaxSensorId:         p.sensor.SensorID,
 						MaxSensorLabel:      p.sensor.Name,
-						MaxOwnerDisplayName: board.OwnerDisplayName,
+						MaxOwnerDisplayName: ownerName,
 					}
 					if !b.MinTime.IsZero() {
 						sp.MinTime = timestamppb.New(b.MinTime)
@@ -1288,7 +1572,7 @@ func (s *LeafLabAPIServer) QueryReadings(ctx context.Context, req *pb.QueryReadi
 		}
 	}
 	resp.ExcludedInvalidCount = totalExcluded
-	resp.Owners = contentOwnersForBoards(responseOwners)
+	resp.Owners = appendLocationOwners(contentOwnersForBoards(responseOwners), usedLocationOwners)
 
 	supportReq, supportActive, err := s.resolveSupportRead(ctx, readerID)
 	if err != nil {

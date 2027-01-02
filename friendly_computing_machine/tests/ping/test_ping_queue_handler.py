@@ -49,8 +49,10 @@ from friendly_computing_machine.src.friendly_computing_machine.models.ping impor
     PingQueueDecline,
     PingQueueLateInterest,
     PingQueueMention,
+    PingQueueMessageEdit,
     PingQueueSignup,
     PingQueueTag,
+    SlackEditWait,
 )
 from friendly_computing_machine.src.friendly_computing_machine.db.dal.ping_queue_dal import (  # noqa: E402
     REPING_MAX_DELAY,
@@ -97,6 +99,8 @@ def db(monkeypatch):
             PingQueueSignup.__table__,
             PingQueueTag.__table__,
             PingQueueMention.__table__,
+            PingQueueMessageEdit.__table__,
+            SlackEditWait.__table__,
         ],
     )
     monkeypatch.setitem(db_util.__GLOBALS, "engine", engine)
@@ -685,7 +689,7 @@ def test_join_with_option_button_opens_modal_and_saves_eta(db, monkeypatch):
 
     # Open queue message includes Join with option button.
     client_open = _client()
-    queue_handlers._refresh(client_open, queue_handlers.get_queue_snapshot(queue.id))
+    queue_handlers.redraw_queue_message(queue.id, client_open, now=t0)
     assert PING_QUEUE_JOIN_OPTION_ACTION in _action_ids(
         client_open.chat_update.call_args.kwargs["blocks"]
     )
@@ -1129,3 +1133,85 @@ def test_tag_submit_skips_confirmation_after_sixty_minutes(db, monkeypatch):
     ack.assert_called_once_with()
     assert len(published) == 1
 
+
+
+def test_join_redraw_failure_still_saves_and_posts_full_thread_message(
+    db, monkeypatch
+):
+    t0 = datetime.datetime(2026, 5, 1, 12, 0, tzinfo=datetime.UTC)
+    queue = _posted_queue(db, capacity=1, now=t0)
+    monkeypatch.setattr(queue_handlers, "_now", lambda: t0)
+    ack, respond, client = Mock(), Mock(), Mock()
+    client.chat_update.side_effect = RuntimeError("slack unavailable")
+
+    queue_handlers.handle_queue_join(
+        ack, _action_body(OTHER, queue.id), client, respond=respond
+    )
+
+    ack.assert_called_once()
+    respond.assert_not_called()
+    client.chat_postMessage.assert_called_once()
+    assert _signup_count(db) == 1
+    rows = _queue_rows(db)
+    assert rows[0].closed_at is not None
+    assert rows[0].close_reason == "full"
+
+
+def test_join_option_submit_acks_before_the_redraw_edit(db, monkeypatch):
+    t0 = datetime.datetime(2026, 5, 1, 12, 0, tzinfo=datetime.UTC)
+    queue = _posted_queue(db, capacity=None, now=t0)
+    monkeypatch.setattr(queue_handlers, "_now", lambda: t0)
+    order = []
+    ack = Mock()
+    ack.side_effect = lambda *a, **k: order.append("ack")
+    client = Mock()
+
+    def record_update(**kwargs):
+        order.append("edit")
+        return {"ok": True}
+
+    client.chat_update.side_effect = record_update
+    view = {
+        "private_metadata": json.dumps({"queue_id": queue.id, "team_id": TEAM}),
+        "state": {
+            "values": {
+                queue_handlers.PING_QUEUE_ETA_MINUTES_BLOCK: {
+                    "value": {"value": "20"}
+                },
+            }
+        },
+    }
+    queue_handlers.handle_queue_join_option_submit(
+        ack, {"user": {"id": OTHER}, "team": {"id": TEAM}}, view, client
+    )
+
+    assert order == ["ack", "edit"]
+    assert _signup_count(db) == 1
+
+
+def test_button_on_queue_closed_before_release_still_updates_its_message(
+    db, monkeypatch
+):
+    t0 = datetime.datetime(2026, 5, 1, 12, 0, tzinfo=datetime.UTC)
+    queue = _posted_queue(db, capacity=None, now=t0)
+    # A queue closed before this release has no redraw markers stamped.
+    with Session(db) as session:
+        row = session.get(PingQueue, queue.id)
+        assert row is not None
+        row.closed_at = t0 + datetime.timedelta(minutes=2)
+        row.close_reason = "creator"
+        row.redraw_version = 0
+        row.redraw_requested_at = None
+        session.commit()
+
+    later = t0 + datetime.timedelta(minutes=5)
+    monkeypatch.setattr(queue_handlers, "_now", lambda: later)
+    ack, respond, client = Mock(), Mock(), Mock()
+    queue_handlers.handle_queue_late_interest(
+        ack, _action_body(OTHER, queue.id), client, respond=respond
+    )
+
+    ack.assert_called_once()
+    assert respond.call_args.kwargs["response_type"] == "ephemeral"
+    client.chat_update.assert_called_once()
+    assert "<@U_BOB>" in _block_text(client.chat_update.call_args.kwargs["blocks"])

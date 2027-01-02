@@ -335,6 +335,23 @@ jobs:
     name: Test Database Integration
     runs-on: ubuntu-latest
 
+    # Real Postgres for FCM's fcm-postgres tests. Port 5434 avoids the 5432
+    # server the container-backed step starts below.
+    services:
+      fcm-postgres:
+        image: postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
+        env:
+          POSTGRES_USER: dbtest
+          POSTGRES_PASSWORD: dbtest
+          POSTGRES_DB: dbtest
+        ports:
+          - 5434:5432
+        options: >-
+          --health-cmd "pg_isready -U dbtest -d dbtest"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+
     steps:
     - name: Checkout code
       uses: actions/checkout@v7
@@ -528,6 +545,29 @@ jobs:
           --local_test_jobs=12 \
           $TARGETS
         echo "::endgroup::"
+        bazel shutdown
+
+    - name: Run FCM Postgres tests
+      env:
+        FCM_TEST_POSTGRES_URL: postgresql://dbtest:dbtest@localhost:5434/dbtest?sslmode=disable
+        FCM_TEST_POSTGRES_REQUIRED: '1'
+      run: |
+        set -euo pipefail
+
+        # Every FCM target tagged fcm-postgres runs here; adding the tag is enough.
+        TARGETS=$(bazel query --config=ci \
+          'attr(tags, "\bfcm-postgres\b", tests(//friendly_computing_machine/tests/...))' \
+          | tr '\n' ' ')
+        echo "FCM Postgres targets: ${TARGETS:-<none>}"
+        if [ -z "${TARGETS// /}" ]; then
+          echo "::error::No fcm-postgres targets found under //friendly_computing_machine/tests/..."
+          exit 1
+        fi
+
+        bazel test --config=ci \
+          --test_env=FCM_TEST_POSTGRES_URL \
+          --test_env=FCM_TEST_POSTGRES_REQUIRED=1 \
+          $TARGETS
         bazel shutdown
 
     - name: Upload test results

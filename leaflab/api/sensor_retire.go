@@ -31,6 +31,7 @@ func (s *LeafLabAPIServer) RetireSensor(ctx context.Context, req *pb.RetireSenso
 	if err := s.authorizeSensorChange(ctx, boardID); err != nil {
 		return nil, err
 	}
+	defer s.lockBoardWrite(boardID)()
 	deviceID, in, err := s.boardComposeInput(ctx, boardID)
 	if err != nil {
 		return nil, err
@@ -50,6 +51,13 @@ func (s *LeafLabAPIServer) RetireSensor(ctx context.Context, req *pb.RetireSenso
 	}
 	if version == 0 {
 		return &pb.RetireSensorResponse{}, nil
+	}
+	recs, err := s.sensorRetireRecords(ctx, boardID, []int64{req.SensorId}, in.Inventory)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.recordBoardChanges(ctx, recs...); err != nil {
+		return nil, err
 	}
 	cfg.Version = uint64(version)
 	if err := s.publishDeviceConfig(ctx, cfg); err != nil {

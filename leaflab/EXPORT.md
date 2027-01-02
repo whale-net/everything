@@ -65,7 +65,7 @@ An export accepts the same filters, time ranges, named periods, and time zones a
 - **Time range** (required): either an explicit `from` / `to` instant range (RFC 3339 timestamps) or a named `period` (e.g. `last_24h`, `last_7d`, `last_30d`, `yesterday`, `today`).
 - **`tz`** (optional): IANA time zone (e.g. `America/New_York`, `UTC`) used to resolve named periods and reported in the response.
 - **Filters** (optional): `region_id`, `board_id`, `sensor_id`, `sensor_type`.
-- **`include-shared`** (optional): `true` also covers boards shared with you view-only. Default `false` covers only what you own, unless a filter names a shared `board_id` or `sensor_id`.
+- **`include-shared`** (optional): `true` also covers what others shared with you: friend board shares (view-only), and household board shares (view-only or help-run) and household location shares (view-only). Default `false` covers only what you own, unless a filter names a shared `board_id`, `sensor_id` or `region_id`.
 
 A request with no time range, an unrecognised filter, or an unsupported format is refused and returns no file.
 
@@ -76,7 +76,9 @@ An export covers your own data by default, and shared content only when you ask 
 - **Own data only by default.** An export without `include-shared=true` covers only the boards and locations you own. Naming a shared `board_id` or `sensor_id` brings that one board (or sensor's board) in. Naming a `sensor_id`, `board_id`, `region_id`, or `sensor_type` that belongs to another user, or that you cannot see, gets the same not-found answer as an id that does not exist (`404`). Admin role does not change this.
 - **When shared content was left out, the response says so.** If you have shared content matching the filters but it was not included, the response carries the header `X-Export-Shared-Left-Out: true`. Pass `include-shared=true` to include it.
 - **Every row names its owner.** `owner_display_name` names the board's owner for every row, including rows from shared boards.
-- **Shared boards are limited as in the web UI.** A view-only friend grant gives readings only from when the share began (or the board's history start, whichever the share allows), and no location columns: `location_path` is empty for friend-shared rows.
+- **Shared boards are limited as in the web UI.** A view-only friend grant gives readings only from when the share began (or the board's history start, whichever the share allows), and no location columns: `location_path` is empty for friend-shared rows. A household board share is covered as in the web UI, and a location a board sits in is named only when that location is also shared with the household.
+- **Household location shares add only the owner's readings taken there.** An export covers the shared location, the owner's locations beneath it, and the owner's sensors currently placed in them, for readings recorded in a location while it was inside the shared one.
+- **Ended access stops an export visibly.** Once a share ends (withdrawn, left, removed, dissolved or ownership changed), the next request gets `404` as for an id that does not exist, and an export already streaming fails with `permission_denied` saying access to exported content ended. Rejoining does not revive the old grant.
 - **From the start of your ownership.** A board you took over gives you readings from the moment you became its owner. Readings from earlier owners are not included (their rows are left out, not blanked), and retired sensors that were retired before you took over are hidden.
 - **Blank location columns for others' locations.** A reading placed in a location another user owns keeps its row and every column, but `location_path` and `owner_display_name` are empty.
 - A board with no owner, or a caller with no LeafLab account, exports a header-only file.

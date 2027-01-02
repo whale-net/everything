@@ -62,7 +62,7 @@ const diagnoseUnavailable = "unavailable"
 // registerDiagnoseTools registers the board diagnosis read tool.
 func registerDiagnoseTools(srv *mcp.Server, client LeafLabMCPClient) {
 	addOwnerReadTool(srv, "diagnose_board",
-		"Gather what LeafLab knows about one of your boards: whether it is online, when it was last heard from, its running build and latest update result, each sensor's state and last reading time, and pending or refused changes with reasons. A fact LeafLab has not recorded is marked unavailable. LeafLab records no board type, so ask the user which board they have. "+ownershipScopeNote,
+		"Gather what LeafLab knows about one of your boards or a board shared with your household (naming its owner and your access): whether it is online, when it was last heard from, its running build and latest update result, each sensor's state and last reading time, and pending or refused changes with reasons. A fact LeafLab has not recorded is marked unavailable. LeafLab records no board type, so ask the user which board they have. "+ownershipScopeNote,
 		func(ctx context.Context, in DiagnoseBoardInput) (DiagnoseBoardOutput, error) {
 			detail, err := client.GetBoardDetail(ctx, &leaflabapipb.GetBoardDetailRequest{BoardId: in.BoardID})
 			if err != nil {

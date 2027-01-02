@@ -186,6 +186,9 @@ type SendTurnSignal struct {
 	// ResponseOverride is the optional one-turn response contract override;
 	// nil inherits the pinned settings.
 	ResponseOverride *whagentpb.TurnResponseOverride
+	// HostContext is the optional host-supplied untrusted context; empty when
+	// the host sent none.
+	HostContext string
 }
 
 // defaultActivityOptions applies to every activity SessionWorkflow
@@ -704,10 +707,13 @@ func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTur
 	}
 
 	var built BuildContextResult
+	// No GetVersion gate: activity inputs are not re-compared on replay, and
+	// a run from before this deploy only ever signalled an empty HostContext.
 	buildIn := BuildContextInput{
 		SessionID:           sessionID,
 		Turn:                turn,
 		Input:               in.Input,
+		HostContext:         in.HostContext,
 		DefinitionID:        resolved.DefinitionID,
 		ContextChainVersion: int(contextChainVersion),
 	}
@@ -965,6 +971,7 @@ func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTur
 				SessionID:           sessionID,
 				Turn:                turn,
 				Input:               in.Input,
+				HostContext:         in.HostContext,
 				DefinitionID:        resolved.DefinitionID,
 				ContextChainVersion: int(contextChainVersion),
 			}
@@ -1191,6 +1198,7 @@ func cappedTurnWithUsage(ctx workflow.Context, sessionID uuid.UUID, turn int, ca
 		EventType: events.EventTypeCapped,
 		Payload:   payload,
 		Usage:     usage,
+		Cause:     turnEndCauseForCap(capKind),
 	}).Get(ctx, nil); err != nil {
 		return CommitTurnResult{}, err
 	}
@@ -1258,6 +1266,7 @@ func failTurnWithUsage(ctx workflow.Context, sessionID uuid.UUID, turn int, caus
 		EventType: events.EventTypeFailure,
 		Payload:   payload,
 		Usage:     usage,
+		Cause:     turnEndCauseForError(cause),
 	}).Get(ctx, nil); err != nil {
 		return CommitTurnResult{}, err
 	}

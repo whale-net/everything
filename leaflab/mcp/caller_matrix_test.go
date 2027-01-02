@@ -44,6 +44,23 @@ func sharedMatrixCallers() map[callermatrix.CallerKind][]sharedMatrixCaller {
 			{name: "owner credential", owner: "alice", identity: "alice-sub", raw: "ll_alice", origin: apitoken.OriginSignIn, changeAccess: true},
 			{name: "owner notebook", owner: "alice", identity: "alice-sub", raw: "ll_alice_nb", origin: apitoken.OriginNamed},
 		},
+		callermatrix.HouseholdMember: {
+			{name: "member credential", owner: "member", identity: "frank-sub", raw: "ll_frank", origin: apitoken.OriginSignIn, changeAccess: true},
+			{name: "member API token", owner: "member", identity: "frank-sub", raw: "ll_frank_token", origin: apitoken.OriginTokensPage},
+			{name: "member notebook", owner: "member", identity: "frank-sub", raw: "ll_frank_nb", origin: apitoken.OriginNamed},
+			{name: "member agent grant", owner: "member", identity: "frank-sub", raw: "ll_frank_grant", origin: apitoken.OriginSignIn},
+		},
+		callermatrix.LocationViewer: {
+			{name: "location viewer credential", owner: "location-viewer", identity: "gina-sub", raw: "ll_gina", origin: apitoken.OriginSignIn, changeAccess: true},
+			{name: "location viewer API token", owner: "location-viewer", identity: "gina-sub", raw: "ll_gina_token", origin: apitoken.OriginTokensPage},
+			{name: "location viewer notebook", owner: "location-viewer", identity: "gina-sub", raw: "ll_gina_nb", origin: apitoken.OriginNamed},
+			{name: "location viewer agent grant", owner: "location-viewer", identity: "gina-sub", raw: "ll_gina_grant", origin: apitoken.OriginSignIn},
+		},
+		callermatrix.FormerMember: {
+			{name: "former member credential", owner: "former-member", identity: "hank-sub", raw: "ll_hank", origin: apitoken.OriginSignIn, changeAccess: true},
+			{name: "former member API token", owner: "former-member", identity: "hank-sub", raw: "ll_hank_token", origin: apitoken.OriginTokensPage},
+			{name: "former member notebook", owner: "former-member", identity: "hank-sub", raw: "ll_hank_nb", origin: apitoken.OriginNamed},
+		},
 		callermatrix.Friend: {
 			{name: "friend sign-in", owner: "friend", identity: "carol-sub", raw: "ll_carol", origin: apitoken.OriginSignIn, changeAccess: true},
 			{name: "friend API token", owner: "friend", identity: "carol-sub", raw: "ll_carol_token", origin: apitoken.OriginTokensPage},
@@ -69,6 +86,9 @@ func sharedMatrixOwnerByToken() map[string]string {
 		"grant-carol-sub": "friend",
 		"grant-dave-sub":  "former",
 		"grant-erin-sub":  "unrelated",
+		"grant-frank-sub": "member",
+		"grant-gina-sub":  "location-viewer",
+		"grant-hank-sub":  "former-member",
 	}
 	for _, callers := range sharedMatrixCallers() {
 		for _, c := range callers {
@@ -102,6 +122,8 @@ func sharedMatrixRequestsIncludeShared(req proto.Message) bool {
 	case *leaflabapipb.ListSensorsRequest:
 		return r.GetIncludeShared()
 	case *leaflabapipb.QueryReadingsRequest:
+		return r.GetIncludeShared()
+	case *leaflabapipb.GetRegionTreeRequest:
 		return r.GetIncludeShared()
 	}
 	return false
@@ -144,7 +166,7 @@ func (c *sharedMatrixConn) Invoke(ctx context.Context, method string, args, repl
 		return nil
 	case "friend":
 		switch c.rule {
-		case toolSharedOwnerWrite:
+		case toolSharedMemberWrite, toolSharedOwnerWrite:
 			return status.Error(codes.PermissionDenied, "caller does not own this board")
 		case toolSharedOwnerOnly:
 			if touches {
@@ -180,12 +202,129 @@ func (c *sharedMatrixConn) Invoke(ctx context.Context, method string, args, repl
 			return nil
 		}
 		return nil
-	default: // former grantee, unrelated
+	case "member":
+		return c.invokeSharedMatrixHouseholdMember(method, req, out)
+	case "location-viewer":
+		return c.invokeSharedMatrixLocationViewer(method, req, out)
+	default: // former member, former grantee, unrelated
 		if touches {
 			return status.Error(codes.NotFound, "item not found")
 		}
 		return nil
 	}
+}
+
+// sharedMatrixHouseholdShares is what ListShares answers a household member
+// (board and location) or a location viewer (location only), naming the owner.
+func sharedMatrixHouseholdShares(locationOnly bool) *leaflabapipb.ListSharesResponse {
+	resp := &leaflabapipb.ListSharesResponse{}
+	if !locationOnly {
+		resp.SharedWithMe = append(resp.SharedWithMe, &leaflabapipb.SharedWithMeShare{
+			HouseholdShareId: 31, ShareKind: leaflabapipb.ShareKind_SHARE_KIND_HOUSEHOLD,
+			TargetKind: leaflabapipb.ShareTargetKind_SHARE_TARGET_KIND_BOARD,
+			TargetId:   3, TargetName: "porch", BoardId: 3, BoardName: "porch",
+			OwnerDisplayName: "Alice", Access: leaflabapipb.SharedAccess_SHARED_ACCESS_HELP_RUN, Since: toolRPCTime,
+		})
+	}
+	resp.SharedWithMe = append(resp.SharedWithMe, &leaflabapipb.SharedWithMeShare{
+		HouseholdShareId: 32, ShareKind: leaflabapipb.ShareKind_SHARE_KIND_HOUSEHOLD,
+		TargetKind: leaflabapipb.ShareTargetKind_SHARE_TARGET_KIND_LOCATION,
+		TargetId:   9, TargetName: "Garden", OwnerDisplayName: "Alice",
+		ViewOnly: true, Access: leaflabapipb.SharedAccess_SHARED_ACCESS_VIEW, Since: toolRPCTime,
+	})
+	return resp
+}
+
+// invokeSharedMatrixHouseholdMember answers as leaflabapipb does for a current
+// household member: a shared board is read and changed as its owner does,
+// owner-only actions are refused with the owner message, and shared locations
+// come with included shared content.
+func (c *sharedMatrixConn) invokeSharedMatrixHouseholdMember(method string, req, out proto.Message) error {
+	touches := sharedMatrixTouchesAlice(req)
+	switch c.rule {
+	case toolSharedMemberWrite:
+		if touches && c.resp != nil {
+			proto.Merge(out, c.resp)
+		}
+		return nil
+	case toolSharedOwnerWrite:
+		if touches {
+			return status.Errorf(codes.PermissionDenied, "this action belongs to the owner: %s", method)
+		}
+		return nil
+	case toolSharedCallerOwn:
+		if touches {
+			return status.Error(codes.PermissionDenied, "this action belongs to the owner: create a location under the owner's location")
+		}
+		return nil
+	case toolSharedOwnerOnly:
+		if touches {
+			return status.Error(codes.NotFound, "item not found")
+		}
+		return nil
+	case toolSharedShares:
+		proto.Merge(out, sharedMatrixHouseholdShares(false))
+		return nil
+	case toolSharedNamedRead:
+		if touches && c.resp != nil {
+			proto.Merge(out, c.resp)
+		}
+		return nil
+	case toolSharedOptInRead:
+		if sharedMatrixRequestsIncludeShared(req) {
+			if c.resp != nil {
+				proto.Merge(out, c.resp)
+			}
+			return nil
+		}
+		markSharedLeftOut(out)
+		return nil
+	}
+	return nil
+}
+
+// invokeSharedMatrixLocationViewer answers as leaflabapipb does for a member
+// reached only through a shared location: the location and the owner's sensors
+// in it are view-only with opt-in, no board is visible, and writes are refused.
+func (c *sharedMatrixConn) invokeSharedMatrixLocationViewer(method string, req, out proto.Message) error {
+	touches := sharedMatrixTouchesAlice(req)
+	switch c.rule {
+	case toolSharedMemberWrite, toolSharedOwnerWrite:
+		return status.Error(codes.PermissionDenied, "caller does not own this board")
+	case toolSharedCallerOwn:
+		if touches {
+			return status.Error(codes.NotFound, "region not found")
+		}
+		return nil
+	case toolSharedOwnerOnly:
+		if touches {
+			return status.Error(codes.NotFound, "item not found")
+		}
+		return nil
+	case toolSharedShares:
+		proto.Merge(out, sharedMatrixHouseholdShares(true))
+		return nil
+	case toolSharedNamedRead:
+		if touches {
+			return status.Error(codes.NotFound, "item not found")
+		}
+		return nil
+	case toolSharedOptInRead:
+		if strings.HasSuffix(method, "/ListBoardsWithState") {
+			// A location share names no boards, so the boards list leaves
+			// nothing out and adds nothing.
+			return nil
+		}
+		if sharedMatrixRequestsIncludeShared(req) {
+			if c.resp != nil {
+				proto.Merge(out, c.resp)
+			}
+			return nil
+		}
+		markSharedLeftOut(out)
+		return nil
+	}
+	return nil
 }
 
 func newSharedMatrixSession(t *testing.T, conn *sharedMatrixConn, caller sharedMatrixCaller) *mcp.ClientSession {
@@ -264,14 +403,17 @@ func TestAccessInventory_SharedCallerMatrix(t *testing.T) {
 							session := newSharedMatrixSession(t, conn, caller)
 							res, text := toolRPCCallTool(t, session, name, withShared)
 							switch kind {
-							case callermatrix.Owner:
+							case callermatrix.Owner, callermatrix.Friend, callermatrix.HouseholdMember:
 								require.False(t, res.IsError, text)
 								if fx.resp != nil {
 									sharedMatrixHasAlice(t, text)
 								}
-							case callermatrix.Friend:
+							case callermatrix.LocationViewer:
 								require.False(t, res.IsError, text)
-								if fx.resp != nil {
+								if name == "list_boards" {
+									// A location share names no boards.
+									assert.False(t, sharedMatrixLeaksAlice(text), "location viewer sees no boards: %q", text)
+								} else if fx.resp != nil {
 									sharedMatrixHasAlice(t, text)
 								}
 							default:
@@ -315,12 +457,25 @@ func sharedMatrixAssert(t *testing.T, name string, rule toolAccessRule, kind cal
 			if fx.out != "" {
 				assert.JSONEq(t, fx.out, text, who)
 			}
-		case callermatrix.Friend:
-			assert.Contains(t, text, `"shared_left_out":true`, "friend default announces shared content left out")
+		case callermatrix.Friend, callermatrix.HouseholdMember:
+			assert.Contains(t, text, `"shared_left_out":true`, "%s default announces shared content left out", who)
 			if !strings.Contains(text, sharedLeftOutNotice) && !strings.Contains(text, sharedAvailableNotice) {
-				t.Fatalf("friend default carries neither shared-content notice: %q", text)
+				t.Fatalf("%s default carries neither shared-content notice: %q", who, text)
 			}
-			assert.False(t, sharedMatrixLeaksAlice(text), "friend default leaks shared data: %q", text)
+			assert.False(t, sharedMatrixLeaksAlice(text), "%s default leaks shared data: %q", who, text)
+		case callermatrix.LocationViewer:
+			if name == "list_boards" {
+				// A location share names no boards, so the boards list has
+				// nothing shared to leave out.
+				assert.NotContains(t, text, `"shared_left_out":true`, "location viewer boards list leaves nothing out")
+				assert.False(t, sharedMatrixLeaksAlice(text), "location viewer boards list leaks shared data: %q", text)
+				break
+			}
+			assert.Contains(t, text, `"shared_left_out":true`, "%s default announces shared content left out", who)
+			if !strings.Contains(text, sharedLeftOutNotice) && !strings.Contains(text, sharedAvailableNotice) {
+				t.Fatalf("%s default carries neither shared-content notice: %q", who, text)
+			}
+			assert.False(t, sharedMatrixLeaksAlice(text), "%s default leaks shared data: %q", who, text)
 		default:
 			assert.False(t, sharedMatrixLeaksAlice(text), "%s leaks shared data: %q", who, text)
 		}
@@ -331,6 +486,11 @@ func sharedMatrixAssert(t *testing.T, name string, rule toolAccessRule, kind cal
 			require.Falsef(t, res.IsError, "owner: %s", text)
 			if fx.out != "" {
 				assert.JSONEq(t, fx.out, text, who)
+			}
+		case callermatrix.HouseholdMember:
+			require.Falsef(t, res.IsError, "household member named shared board: %s", text)
+			if fx.resp != nil {
+				sharedMatrixHasAlice(t, text)
 			}
 		case callermatrix.Friend:
 			require.Falsef(t, res.IsError, "friend named shared board: %s", text)
@@ -348,6 +508,17 @@ func sharedMatrixAssert(t *testing.T, name string, rule toolAccessRule, kind cal
 		case callermatrix.Owner:
 			assert.Contains(t, text, `"owner_display_name":"Alice"`)
 			assert.Contains(t, text, `"recipient_display_name":"Bob"`)
+		case callermatrix.HouseholdMember:
+			assert.Contains(t, text, `"share_kind":"household"`)
+			assert.Contains(t, text, `"owner_display_name":"Alice"`)
+			assert.Contains(t, text, `"access":"help-run"`)
+			assert.NotContains(t, text, `"recipient_display_name":"Bob"`)
+		case callermatrix.LocationViewer:
+			assert.Contains(t, text, `"share_kind":"household"`)
+			assert.Contains(t, text, `"target_kind":"location"`)
+			assert.Contains(t, text, `"owner_display_name":"Alice"`)
+			assert.NotContains(t, text, `"access":"help-run"`)
+			assert.NotContains(t, text, `"recipient_display_name":"Bob"`)
 		case callermatrix.Friend:
 			assert.Contains(t, text, `"owner_display_name":"Alice"`)
 			assert.NotContains(t, text, `"recipient_display_name":"Bob"`)
@@ -381,6 +552,18 @@ func sharedMatrixAssert(t *testing.T, name string, rule toolAccessRule, kind cal
 			}
 		}
 		return
+	case toolSharedMemberWrite:
+		switch kind {
+		case callermatrix.Owner, callermatrix.HouseholdMember:
+			require.Falsef(t, res.IsError, "%s member write: %s", who, text)
+			if fx.out != "" {
+				assert.JSONEq(t, fx.out, text, who)
+			}
+		default:
+			assert.Truef(t, res.IsError, "%s write on shared/foreign item must be refused: %s", who, text)
+			assert.Falsef(t, sharedMatrixLeaksAlice(text), "%s write leaked owner data: %q", who, text)
+		}
+		return
 	case toolSharedOwnerWrite:
 		switch kind {
 		case callermatrix.Owner:
@@ -388,6 +571,10 @@ func sharedMatrixAssert(t *testing.T, name string, rule toolAccessRule, kind cal
 			if fx.out != "" {
 				assert.JSONEq(t, fx.out, text, who)
 			}
+		case callermatrix.HouseholdMember:
+			require.Truef(t, res.IsError, "%s owner-only action must be refused: %s", who, text)
+			assert.Contains(t, text, "belongs to the owner", "%s gets the belongs-to-the-owner refusal", who)
+			assert.Falsef(t, sharedMatrixLeaksAlice(text), "%s write leaked owner data: %q", who, text)
 		default:
 			assert.Truef(t, res.IsError, "%s write on shared/foreign item must be refused: %s", who, text)
 			assert.Falsef(t, sharedMatrixLeaksAlice(text), "%s write leaked owner data: %q", who, text)

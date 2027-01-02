@@ -801,17 +801,22 @@ func (s *LeafLabAPIServer) validateProposalChange(ctx context.Context, kind pb.S
 			}
 			return 0, nil, status.Errorf(codes.Internal, "get board identity: %v", err)
 		}
-		if _, err := s.authorizeBoardWrite(ctx, c.BoardId); err != nil {
+		callerUserID, err := s.authorizeBoardWrite(ctx, c.BoardId)
+		if err != nil {
 			return 0, nil, err
 		}
 		if c.RegionId != nil {
-			if _, err := s.visibleRegion(ctx, *c.RegionId); err != nil {
+			if err := s.authorizeBoardPlacementRegion(ctx, callerUserID, c.BoardId, *c.RegionId); err != nil {
 				return 0, nil, err
 			}
 		}
 		currentRegionID, _, err := s.repo.GetCurrentBoardRegion(ctx, c.BoardId)
 		if err != nil {
 			return 0, nil, status.Errorf(codes.Internal, "get current recorded region: %v", err)
+		}
+		if err := s.refuseHiddenMemberPlacement(ctx, callerUserID, c.BoardId, currentRegionID,
+			"change the board's location while it is in a location not shared with the household"); err != nil {
+			return 0, nil, err
 		}
 		if c.RegionId == nil && currentRegionID == nil {
 			return 0, nil, status.Errorf(codes.FailedPrecondition, "board %d has no recorded region", c.BoardId)
@@ -833,10 +838,19 @@ func (s *LeafLabAPIServer) validateProposalChange(ctx context.Context, kind pb.S
 		if !ok {
 			return 0, nil, status.Errorf(codes.NotFound, "sensor %d not found", c.SensorId)
 		}
-		if _, err := s.authorizeBoardWrite(ctx, boardID); err != nil {
+		callerUserID, err := s.authorizeBoardWrite(ctx, boardID)
+		if err != nil {
 			return 0, nil, err
 		}
-		if _, err := s.visibleRegion(ctx, c.RegionId); err != nil {
+		if err := s.authorizeBoardPlacementRegion(ctx, callerUserID, boardID, c.RegionId); err != nil {
+			return 0, nil, err
+		}
+		_, currentRegionID, err := s.sensorPlacement(ctx, boardID, c.SensorId)
+		if err != nil {
+			return 0, nil, err
+		}
+		if err := s.refuseHiddenMemberPlacement(ctx, callerUserID, boardID, currentRegionID,
+			"move a sensor placed in a location not shared with the household"); err != nil {
 			return 0, nil, err
 		}
 		return boardID, nil, nil

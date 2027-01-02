@@ -179,7 +179,7 @@ func addConfigTool[In, Out any](srv *mcp.Server, name, rpc, description string, 
 // configuration RPC. leaflab-api does all validation and authorization.
 func registerConfigTools(srv *mcp.Server, client LeafLabMCPClient) {
 	addConfigTool(srv, "push_device_config", "PushDeviceConfig",
-		"Push sensor overrides to a board you own. Unlisted sensors are kept."+retireHelp,
+		"Push sensor overrides to a board you own or a shared board you help run. Unlisted sensors are kept."+retireHelp,
 		func(ctx context.Context, in PushDeviceConfigInput) (PushDeviceConfigOutput, error) {
 			req := &leaflabapipb.PushDeviceConfigRequest{DeviceId: in.DeviceID, RetireSensorIds: in.RetireSensorIDs}
 			for _, s := range in.Sensors {
@@ -202,7 +202,7 @@ func registerConfigTools(srv *mcp.Server, client LeafLabMCPClient) {
 		})
 
 	addConfigTool(srv, "add_sensor_chip", "AddSensorChip",
-		"Add a sensor chip to a board you own, naming each measurement to add."+retireHelp,
+		"Add a sensor chip to a board you own or a shared board you help run, naming each measurement to add."+retireHelp,
 		func(ctx context.Context, in AddSensorChipInput) (SensorChangeSubmittedOutput, error) {
 			chip, err := parseChipType(in.ChipType)
 			if err != nil {
@@ -233,13 +233,13 @@ func registerConfigTools(srv *mcp.Server, client LeafLabMCPClient) {
 			return SensorChangeSubmittedOutput{ChangeID: resp.GetChangeId()}, err
 		})
 
-	addConfigTool(srv, "rename_board", "RenameBoard", "Rename a board you own.",
+	addConfigTool(srv, "rename_board", "RenameBoard", "Rename a board you own or a shared board you help run.",
 		func(ctx context.Context, in RenameBoardInput) (DoneOutput, error) {
 			_, err := client.RenameBoard(ctx, &leaflabapipb.RenameBoardRequest{BoardId: in.BoardID, Name: in.Name})
 			return DoneOutput{OK: err == nil}, err
 		})
 
-	addConfigTool(srv, "rename_sensor", "RenameSensor", "Rename a sensor on a board you own."+retireHelp,
+	addConfigTool(srv, "rename_sensor", "RenameSensor", "Rename a sensor on a board you own or a shared board you help run."+retireHelp,
 		func(ctx context.Context, in RenameSensorInput) (DoneOutput, error) {
 			_, err := client.RenameSensor(ctx, &leaflabapipb.RenameSensorRequest{
 				SensorId: in.SensorID, Name: in.Name, RetireSensorIds: in.RetireSensorIDs,
@@ -248,21 +248,21 @@ func registerConfigTools(srv *mcp.Server, client LeafLabMCPClient) {
 		})
 
 	addConfigTool(srv, "retire_sensor", "RetireSensor",
-		"Retire a sensor on a board you own: the board stops reading it and past readings are kept. "+
+		"Retire a sensor on a board you own or a shared board you help run: the board stops reading it and past readings are kept. "+
 			"Adding it again under its name continues its history.",
 		func(ctx context.Context, in RetireSensorInput) (DoneOutput, error) {
 			_, err := client.RetireSensor(ctx, &leaflabapipb.RetireSensorRequest{SensorId: in.SensorID})
 			return DoneOutput{OK: err == nil}, err
 		})
 
-	addConfigTool(srv, "place_sensor", "PlaceSensor", "Set the location of a sensor on a board you own.",
+	addConfigTool(srv, "place_sensor", "PlaceSensor", "Set the location of a sensor on a board you own or a shared board you help run, in a location you own or one shared with the household.",
 		func(ctx context.Context, in PlaceSensorInput) (DoneOutput, error) {
 			_, err := client.PlaceSensor(ctx, &leaflabapipb.PlaceSensorRequest{SensorId: in.SensorID, RegionId: in.RegionID})
 			return DoneOutput{OK: err == nil}, err
 		})
 
 	addConfigTool(srv, "set_board_region", "SetBoardRegion",
-		"Set or clear the location of a board you own. Sensors are not moved.",
+		"Set or clear the location of a board you own or a shared board you help run, in a location you own or one shared with the household. Sensors are not moved.",
 		func(ctx context.Context, in SetBoardRegionInput) (SetBoardRegionOutput, error) {
 			resp, err := client.SetBoardRegion(ctx, &leaflabapipb.SetBoardRegionRequest{BoardId: in.BoardID, RegionId: in.RegionID})
 			if err != nil {
@@ -310,7 +310,7 @@ func registerConfigTools(srv *mcp.Server, client LeafLabMCPClient) {
 		})
 
 	addConfigTool(srv, "create_repair_code", "CreateRepairCode",
-		"Issue a one-time code to re-pair a board you own. The code is returned only here.",
+		"Issue a one-time code to re-pair a board you own. Re-pairing a shared board stays with its owner. The code is returned only here.",
 		func(ctx context.Context, in CreateRepairCodeInput) (EnrolmentCodeOutput, error) {
 			resp, err := client.CreateRepairCode(ctx, &leaflabapipb.CreateRepairCodeRequest{BoardId: in.BoardID})
 			if err != nil {

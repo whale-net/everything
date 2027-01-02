@@ -23,15 +23,18 @@ import (
 type webSharedRule string
 
 const (
-	webSharedBoardRead   webSharedRule = "active friend sees the view-limited shared board naming its owner; former grantee and unrelated get NotFound"
-	webSharedBoardStream webSharedRule = "active friend streams the view-limited shared board; ended access closes the stream"
-	webSharedBoardWrite  webSharedRule = "shared content adds no change right; friend, former grantee and unrelated cannot change another owner's item"
-	webSharedShares      webSharedRule = "caller's own share records both directions; active friend sees shares with them"
-	webSharedExportOptIn webSharedRule = "own-only default with X-Export-Shared-Left-Out; include-shared or a named item adds view-limited shared rows naming the owner"
-	webSharedCallerOwn   webSharedRule = "caller's own account or resource only; shared grants add nothing"
-	webSharedPublic      webSharedRule = "public or shared catalog; every caller sees the same"
-	webSharedAdmin       webSharedRule = "admin only; shared grants add nothing"
-	webSharedOwnerOnly   webSharedRule = "owner only; shared grants add nothing"
+	webSharedBoardRead        webSharedRule = "current household member sees a shared board as its owner does (name, sensors, readings, wiring, configuration and history) naming its owner and never their email; active friend sees the view-limited shared board naming its owner; location viewer sees a sensor in a shared location; former member, former grantee and unrelated get NotFound"
+	webSharedBoardStream      webSharedRule = "current household member streams a shared board as its owner does; active friend streams the view-limited shared board; ended access closes the stream"
+	webSharedLocationRead     webSharedRule = "current household member sees a shared location and the owner's locations beneath it view-only, naming the owner; friend, former member, former grantee and unrelated get NotFound"
+	webSharedBoardWrite       webSharedRule = "shared content adds no change right; friend, location viewer, former member, former grantee and unrelated cannot change another owner's board"
+	webSharedMemberWrite      webSharedRule = "current household member may change a shared board (rename board and sensors, add and rewire chips, retire sensors, place the board or its sensors in the owner's shared locations); location viewer, friend, former member, former grantee and unrelated refused"
+	webSharedOwnerOnlyRefusal webSharedRule = "owner only: a current household member is told the action belongs to the owner and nothing changes; location viewer, friend, former member, former grantee and unrelated refused"
+	webSharedShares           webSharedRule = "caller's own friend and household board and location shares and share actions; a member sees the household shares with them and by them, an active friend sees shares with them, former member, former grantee and unrelated see none"
+	webSharedExportOptIn      webSharedRule = "own-only default with X-Export-Shared-Left-Out; include-shared or a named item adds view-limited shared rows naming the owner: household member gets shared board and location rows, active friend friend rows, location viewer location rows; former member, former grantee and unrelated get no shared rows and no stale notice"
+	webSharedCallerOwn        webSharedRule = "caller's own account, household or resource only; shared grants add nothing"
+	webSharedPublic           webSharedRule = "public or shared catalog; every caller sees the same"
+	webSharedAdmin            webSharedRule = "admin only; shared grants add nothing"
+	webSharedOwnerOnly        webSharedRule = "owner only; household member, location viewer, friend, former member, former grantee and unrelated get nothing"
 )
 
 // webAccessRule declares who a web UI route serves, from the access inventory
@@ -45,18 +48,21 @@ type webAccessRule struct {
 
 // webAccessRules is keyed by the exact pattern passed to HandleFunc.
 var webAccessRules = map[string]webAccessRule{
-	"/health":                                                   {"unchanged", "health status, public", webSharedPublic},
-	"GET /api/v1/export":                                        {"account", "named, tokens-page or notebook credential (agent refused); readings as CSV/Parquet => OWN", webSharedExportOptIn},
-	"/auth/login":                                               {"account", "public sign-in => unchanged", webSharedPublic},
-	"/auth/callback":                                            {"account", "public sign-in callback => unchanged", webSharedPublic},
-	"/auth/logout":                                              {"account", "public sign-out => unchanged", webSharedPublic},
-	"/":                                                         {"unchanged", "user, own name and links => unchanged", webSharedBoardRead},
-	"/boards":                                                   {"own", "user, every board with owner => OWN", webSharedBoardRead},
-	"/boards/{board_id}":                                        {"own", "user, any board => OWN", webSharedBoardRead},
-	"GET /sharing":                                              {"account", "ListShares: user, own board shares both directions => unchanged", webSharedShares},
-	"POST /boards/{board_id}/share":                             {"account", "ShareBoard: board owner, web sign-in only (no CRED) => unchanged", webSharedShares},
-	"POST /shares/{share_id}/withdraw":                          {"account", "EndBoardShare: share's board owner, web sign-in only (no CRED) => unchanged", webSharedShares},
-	"POST /shares/{share_id}/remove":                            {"account", "EndBoardShare: share recipient, web sign-in only (no CRED) => unchanged", webSharedShares},
+	"/health":                          {"unchanged", "health status, public", webSharedPublic},
+	"GET /api/v1/export":               {"account", "named, tokens-page or notebook credential (agent refused); readings as CSV/Parquet => OWN", webSharedExportOptIn},
+	"/auth/login":                      {"account", "public sign-in => unchanged", webSharedPublic},
+	"/auth/callback":                   {"account", "public sign-in callback => unchanged", webSharedPublic},
+	"/auth/logout":                     {"account", "public sign-out => unchanged", webSharedPublic},
+	"/":                                {"unchanged", "user, own name and links => unchanged", webSharedBoardRead},
+	"/boards":                          {"own", "user, every board with owner => OWN", webSharedBoardRead},
+	"/boards/{board_id}":               {"own", "user, any board => OWN", webSharedBoardRead},
+	"GET /sharing":                     {"account", "ListShares: user, own board shares both directions => unchanged", webSharedShares},
+	"POST /boards/{board_id}/share":    {"account", "ShareBoard: board owner, web sign-in only (no CRED) => unchanged", webSharedOwnerOnlyRefusal},
+	"POST /shares/{share_id}/withdraw": {"account", "EndBoardShare: share's board owner, web sign-in only (no CRED) => unchanged", webSharedShares},
+	"POST /shares/{share_id}/remove":   {"account", "EndBoardShare: share recipient, web sign-in only (no CRED) => unchanged", webSharedShares},
+	"POST /boards/{board_id}/share/household":    {"account", "ShareWithHousehold: board owner shares with their own household, web sign-in only (no CRED) => unchanged", webSharedOwnerOnlyRefusal},
+	"POST /regions/{region_id}/share/household":  {"account", "ShareWithHousehold: location owner shares with their own household, web sign-in only (no CRED) => unchanged", webSharedOwnerOnlyRefusal},
+	"POST /household-shares/{share_id}/withdraw": {"account", "EndHouseholdShare: owner withdraws one household share, web sign-in only (no CRED) => unchanged", webSharedOwnerOnlyRefusal},
 	"GET /household":                                            {"account", "GetHousehold: caller's own household or own invitation, web sign-in only => unchanged", webSharedCallerOwn},
 	"POST /household/create":                                    {"account", "CreateHousehold: caller's own household, web sign-in only (no CRED) => unchanged", webSharedCallerOwn},
 	"POST /household/invitations":                               {"account", "InviteToHousehold: caller's own managed household, web sign-in only (no CRED) => unchanged", webSharedCallerOwn},
@@ -69,16 +75,16 @@ var webAccessRules = map[string]webAccessRule{
 	"GET /boards/{board_id}/dashboard":                          {"own", "user, any board => OWN", webSharedBoardRead},
 	"GET /boards/{board_id}/timeline":                           {"own", "user, any board => OWN", webSharedBoardRead},
 	"POST /enrolment-codes":                                     {"unchanged", "CreateEnrolmentCode: any user, incl. CRED => unchanged", webSharedCallerOwn},
-	"POST /boards/{board_id}/repair-code":                       {"own", "CreateRepairCode: board owner, incl. CRED => unchanged", webSharedBoardWrite},
-	"POST /boards/{board_id}/rename":                            {"own", "RenameBoard: board owner, incl. CRED => unchanged", webSharedBoardWrite},
-	"POST /boards/{board_id}/release":                           {"own", "ReleaseBoard: board owner; no CRED => unchanged", webSharedBoardWrite},
-	"POST /boards/{board_id}/firmware/approve":                  {"own", "ApproveRelease: board owner; no CRED => needs a firmware report from the current ownership", webSharedBoardWrite},
-	"POST /boards/{board_id}/region":                            {"own", "SetBoardRegion: owner or admin, any location => owner only, own location", webSharedBoardWrite},
-	"POST /boards/{board_id}/chips":                             {"own", "AddSensorChip: board owner, incl. CRED => unchanged", webSharedBoardWrite},
-	"POST /sensors/{sensor_id}/rewire":                          {"own", "RewireChip: board owner, incl. CRED => unchanged", webSharedBoardWrite},
-	"POST /sensors/{sensor_id}/rename":                          {"own", "RenameSensor: board owner, incl. CRED => unchanged", webSharedBoardWrite},
-	"POST /sensors/{sensor_id}/retire":                          {"own", "RetireSensor: board owner, incl. CRED => unchanged", webSharedBoardWrite},
-	"POST /sensors/{sensor_id}/place":                           {"own", "PlaceSensor: board owner, incl. CRED => own location only", webSharedBoardWrite},
+	"POST /boards/{board_id}/repair-code":                       {"own", "CreateRepairCode: board owner, incl. CRED => unchanged", webSharedOwnerOnlyRefusal},
+	"POST /boards/{board_id}/rename":                            {"own", "RenameBoard: board owner, incl. CRED => unchanged", webSharedMemberWrite},
+	"POST /boards/{board_id}/release":                           {"own", "ReleaseBoard: board owner; no CRED => unchanged", webSharedOwnerOnlyRefusal},
+	"POST /boards/{board_id}/firmware/approve":                  {"own", "ApproveRelease: board owner; no CRED => needs a firmware report from the current ownership", webSharedOwnerOnlyRefusal},
+	"POST /boards/{board_id}/region":                            {"own", "SetBoardRegion: owner or admin, any location => owner only, own location", webSharedMemberWrite},
+	"POST /boards/{board_id}/chips":                             {"own", "AddSensorChip: board owner, incl. CRED => unchanged", webSharedMemberWrite},
+	"POST /sensors/{sensor_id}/rewire":                          {"own", "RewireChip: board owner, incl. CRED => unchanged", webSharedMemberWrite},
+	"POST /sensors/{sensor_id}/rename":                          {"own", "RenameSensor: board owner, incl. CRED => unchanged", webSharedMemberWrite},
+	"POST /sensors/{sensor_id}/retire":                          {"own", "RetireSensor: board owner, incl. CRED => unchanged", webSharedMemberWrite},
+	"POST /sensors/{sensor_id}/place":                           {"own", "PlaceSensor: board owner, incl. CRED => own location only", webSharedMemberWrite},
 	"/sensors/{sensor_id}/history":                              {"own", "GetSensorReadingHistory: any sensor => OWN", webSharedBoardRead},
 	"/sensors/{sensor_id}/history/data":                         {"own", "GetSensorReadingHistory: any sensor => OWN", webSharedBoardRead},
 	"/admin/boards":                                             {"unchanged", "admin, owned boards and users with emails; others 403 => unchanged", webSharedAdmin},
@@ -116,12 +122,12 @@ var webAccessRules = map[string]webAccessRule{
 	"/settings":                                {"account", "user, own zone => unchanged", webSharedCallerOwn},
 	"POST /settings/time-zone":                 {"account", "SetUserTimeZone: self; no CRED => unchanged", webSharedCallerOwn},
 	"POST /settings/setup-agent-changes":       {"account", "SetSetupAgentChanges: self; no CRED => unchanged", webSharedCallerOwn},
-	"/regions":                                 {"own", "user, every location and its sensors => OWN", webSharedOwnerOnly},
-	"/regions/{region_id}":                     {"own", "user, every location and its sensors => OWN", webSharedOwnerOnly},
-	"GET /regions/{region_id}/dashboard":       {"own", "user, every location and its sensors => OWN", webSharedOwnerOnly},
-	"POST /regions/create":                     {"own", "CreateRegion: any user, incl. CRED => under own only", webSharedCallerOwn},
-	"POST /regions/{region_id}/rename":         {"own", "RenameRegion: owner or admin, incl. CRED => owner only, own parent", webSharedOwnerOnly},
-	"POST /regions/{region_id}/reparent":       {"own", "ReparentRegion: owner or admin, incl. CRED => owner only, own parent", webSharedOwnerOnly},
+	"/regions":                                 {"own", "user, every location and its sensors => OWN", webSharedLocationRead},
+	"/regions/{region_id}":                     {"own", "user, every location and its sensors => OWN", webSharedLocationRead},
+	"GET /regions/{region_id}/dashboard":       {"own", "user, every location and its sensors => OWN", webSharedLocationRead},
+	"POST /regions/create":                     {"own", "CreateRegion: any user, incl. CRED => under own only", webSharedOwnerOnlyRefusal},
+	"POST /regions/{region_id}/rename":         {"own", "RenameRegion: owner or admin, incl. CRED => owner only, own parent", webSharedOwnerOnlyRefusal},
+	"POST /regions/{region_id}/reparent":       {"own", "ReparentRegion: owner or admin, incl. CRED => owner only, own parent", webSharedOwnerOnlyRefusal},
 	"GET /dashboards/types":                    {"own", "user, everyone's sensors => OWN", webSharedBoardRead},
 	"GET /dashboards/types/{sensor_type}":      {"own", "user, everyone's sensors => OWN", webSharedBoardRead},
 	"GET /flash":                               {"unchanged", "user, shared firmware => unchanged", webSharedPublic},
@@ -132,7 +138,7 @@ var webAccessRules = map[string]webAccessRule{
 	"GET /models/licences":                     {"unchanged", "user, shared third-party licence texts => unchanged", webSharedPublic},
 	"GET /flash/release":                       {"unchanged", "GetBrowserFlashRelease: ANY, shared => unchanged", webSharedPublic},
 	"GET /flash/part":                          {"unchanged", "GetBrowserFlashPart: ANY, shared => unchanged", webSharedPublic},
-	"GET /flash/board":                         {"own", "CheckBrowserFlashBoard: name only if own => minimal disclosure", webSharedOwnerOnly},
+	"GET /flash/board":                         {"own", "CheckBrowserFlashBoard: name only if own => minimal disclosure", webSharedOwnerOnlyRefusal},
 	"GET /flash/checkin":                       {"own", "GetBrowserFlashCheckIn: own only => minimal disclosure", webSharedOwnerOnly},
 	"POST /flash/enrolment-code":               {"unchanged", "CreateEnrolmentCode: any user, incl. CRED => unchanged", webSharedCallerOwn},
 	"GET /help/setup":                          {"account", "user, own setup help conversation => unchanged", webSharedCallerOwn},
@@ -169,18 +175,21 @@ const (
 // A route with no entry fails TestAccessInventory_EveryRouteDeclared, so a new
 // route cannot be added without a declared support-access rule.
 var webSupportRules = map[string]webSupportRule{
-	"/health":                                                   webSupportUnchanged,
-	"GET /api/v1/export":                                        webSupportUnchanged,
-	"/auth/login":                                               webSupportUnchanged,
-	"/auth/callback":                                            webSupportUnchanged,
-	"/auth/logout":                                              webSupportUnchanged,
-	"/":                                                         webSupportUnchanged,
-	"/boards":                                                   webSupportUnchanged,
-	"/boards/{board_id}":                                        webSupportUnchanged,
-	"GET /sharing":                                              webSupportUnchanged,
-	"POST /boards/{board_id}/share":                             webSupportUnchanged,
-	"POST /shares/{share_id}/withdraw":                          webSupportUnchanged,
-	"POST /shares/{share_id}/remove":                            webSupportUnchanged,
+	"/health":                          webSupportUnchanged,
+	"GET /api/v1/export":               webSupportUnchanged,
+	"/auth/login":                      webSupportUnchanged,
+	"/auth/callback":                   webSupportUnchanged,
+	"/auth/logout":                     webSupportUnchanged,
+	"/":                                webSupportUnchanged,
+	"/boards":                          webSupportUnchanged,
+	"/boards/{board_id}":               webSupportUnchanged,
+	"GET /sharing":                     webSupportUnchanged,
+	"POST /boards/{board_id}/share":    webSupportUnchanged,
+	"POST /shares/{share_id}/withdraw": webSupportUnchanged,
+	"POST /shares/{share_id}/remove":   webSupportUnchanged,
+	"POST /boards/{board_id}/share/household":    webSupportUnchanged,
+	"POST /regions/{region_id}/share/household":  webSupportUnchanged,
+	"POST /household-shares/{share_id}/withdraw": webSupportUnchanged,
 	"GET /household":                                            webSupportUnchanged,
 	"POST /household/create":                                    webSupportUnchanged,
 	"POST /household/invitations":                               webSupportUnchanged,
@@ -391,7 +400,8 @@ func TestAccessInventory_EveryRouteDeclared(t *testing.T) {
 		}
 	}
 	sharedRules := map[webSharedRule]bool{
-		webSharedBoardRead: true, webSharedBoardStream: true, webSharedBoardWrite: true,
+		webSharedBoardRead: true, webSharedBoardStream: true, webSharedLocationRead: true,
+		webSharedBoardWrite: true, webSharedMemberWrite: true, webSharedOwnerOnlyRefusal: true,
 		webSharedShares: true, webSharedExportOptIn: true, webSharedCallerOwn: true,
 		webSharedPublic: true, webSharedAdmin: true, webSharedOwnerOnly: true,
 	}

@@ -47,6 +47,10 @@ def run(
     from libs.python.alembic import should_run_migration
     from libs.python.cli.providers.postgres import create_postgres_context
     from friendly_computing_machine.src.friendly_computing_machine.db.util import init_engine
+    from friendly_computing_machine.src.friendly_computing_machine.queue_api.config import (
+        QueueApiConfig,
+        queue_api_enabled,
+    )
     from friendly_computing_machine.src.friendly_computing_machine.web.app import create_app
     from friendly_computing_machine.src.friendly_computing_machine.web.config import WebConfig
 
@@ -79,5 +83,7 @@ def run(
             "FCM_SLACK_TOKEN_ENCRYPTION_KEY", ""
         ),
     )
+    # refuses to start here, naming the missing setting, when the queue API is enabled without its token
+    queue_api = QueueApiConfig.from_env() if queue_api_enabled() else None
     logger.info("starting fcm web identity-link app on port %d", port)
-    uvicorn.run(create_app(config), host="0.0.0.0", port=port)
+    uvicorn.run(create_app(config, queue_api_config=queue_api), host="0.0.0.0", port=port)

@@ -2,6 +2,15 @@ load("//tools/bazel:pytest.bzl", "py_test")
 
 package(default_visibility = ["//friendly_computing_machine:__pkg__"])
 
+# Fake Slack client and real-Postgres helpers shared with the queue API tests.
+exports_files(
+    [
+        "ping/fake_slack_edits.py",
+        "postgres_support.py",
+    ],
+    visibility = ["//friendly_computing_machine/tests/queue_api:__pkg__"],
+)
+
 # Bot tests
 py_test(
     name = "test_bot",
@@ -511,6 +520,18 @@ py_test(
     deps = ["//friendly_computing_machine/src:fcm_lib"],
 )
 
+# Queue references and queue visibility/resolution: row answers, Slack membership fallback (SQLite-backed, fake Slack client).
+py_test(
+    name = "test_queue_access",
+    size = "small",
+    srcs = [
+        "conftest.py",
+        "ping/test_queue_access.py",
+        "ping/test_queue_reference.py",
+    ],
+    deps = ["//friendly_computing_machine/src:fcm_lib"],
+)
+
 # Slack reaction migration: chains after the control-plane head, round-trips.
 py_test(
     name = "test_slack_reaction_migration",
@@ -687,13 +708,38 @@ py_test(
 # and DAL scoping on SlackChannel, SlackCommand, and MusicPoll queries.
 py_test(
     name = "test_slack_team_scoping",
-    size = "small",
+    # The orphan test migrates a fresh Postgres database to head (about 9s).
+    size = "medium",
     srcs = [
         "conftest.py",
+        "postgres_support.py",
         "db/test_slack_team_scoping.py",
     ],
     data = ["//friendly_computing_machine/src/migrations:migration_versions"],
-    deps = ["//friendly_computing_machine/src:fcm_lib"],
+    tags = ["fcm-postgres"],
+    deps = [
+        "//friendly_computing_machine/src:fcm_lib",
+        "//friendly_computing_machine/src/migrations:migrations",
+    ],
+)
+
+# Real-Postgres helpers (pg_engine, migrated_engine, run_concurrently). Skips
+# without FCM_TEST_POSTGRES_URL; the fcm-postgres tag lets CI find it.
+py_test(
+    name = "test_postgres_support",
+    # Each database test migrates a fresh database to head (about 9s here).
+    size = "medium",
+    srcs = [
+        "conftest.py",
+        "postgres_support.py",
+        "db/test_postgres_support.py",
+    ],
+    data = ["//friendly_computing_machine/src/migrations:migration_versions"],
+    tags = ["fcm-postgres"],
+    deps = [
+        "//friendly_computing_machine/src:fcm_lib",
+        "//friendly_computing_machine/src/migrations:migrations",
+    ],
 )
 
 # Background workers and utilities resolving Slack client by team_id and
@@ -717,4 +763,89 @@ py_test(
         "conftest.py",
     ],
     deps = ["//friendly_computing_machine/src:fcm_lib"],
+)
+
+# Starter/agent columns on thread sessions, starter_only on channel agent
+# links, and the trigger that forces starter_only back on when the agent changes.
+py_test(
+    name = "test_starter_only_migration",
+    size = "medium",
+    srcs = [
+        "conftest.py",
+        "postgres_support.py",
+        "db/test_starter_only_migration.py",
+    ],
+    data = ["//friendly_computing_machine/src/migrations:migration_versions"],
+    tags = ["fcm-postgres"],
+    deps = [
+        "//friendly_computing_machine/src:fcm_lib",
+        "//friendly_computing_machine/src/migrations:migrations",
+    ],
+)
+
+# Starter-only gate for messages in an active whagent thread.
+py_test(
+    name = "test_starter_only",
+    size = "small",
+    srcs = [
+        "conftest.py",
+        "bot/test_starter_only.py",
+    ],
+    deps = ["//friendly_computing_machine/src:fcm_lib"],
+)
+
+# Ordered, rate-aware queue message edits: one edit at a time, unknown edit
+# corrected, final redraw after closing (real Postgres).
+py_test(
+    name = "test_queue_message_edits",
+    size = "medium",
+    srcs = [
+        "conftest.py",
+        "postgres_support.py",
+        "ping/fake_slack_edits.py",
+        "ping/test_queue_message_edits.py",
+    ],
+    data = ["//friendly_computing_machine/src/migrations:migration_versions"],
+    tags = ["fcm-postgres"],
+    deps = [
+        "//friendly_computing_machine/src:fcm_lib",
+        "//friendly_computing_machine/src/migrations:migrations",
+    ],
+)
+
+# Every queue message edit goes through the shared module: ordering across
+# processes, final redraw after closing, 20s due-redraw schedule (real Postgres).
+py_test(
+    name = "test_queue_message_order",
+    size = "medium",
+    srcs = [
+        "conftest.py",
+        "postgres_support.py",
+        "ping/fake_slack_edits.py",
+        "ping/test_queue_message_order.py",
+    ],
+    data = ["//friendly_computing_machine/src/migrations:migration_versions"],
+    tags = ["fcm-postgres"],
+    deps = [
+        "//friendly_computing_machine/src:fcm_lib",
+        "//friendly_computing_machine/src/migrations:migrations",
+    ],
+)
+
+# Agent join/decline: one transaction per call, repeats keyed by
+# (tool, person, key), and the deadline's unconfirmed outcome (real Postgres).
+py_test(
+    name = "test_queue_answer_dal",
+    size = "medium",
+    srcs = [
+        "conftest.py",
+        "postgres_support.py",
+        "db/test_queue_answer_dal.py",
+    ],
+    data = ["//friendly_computing_machine/src/migrations:migration_versions"],
+    tags = ["fcm-postgres"],
+    deps = [
+        "//friendly_computing_machine/src:fcm_lib",
+        "//friendly_computing_machine/src/migrations:migrations",
+    ],
 )

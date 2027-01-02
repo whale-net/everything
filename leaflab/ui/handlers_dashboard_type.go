@@ -144,8 +144,9 @@ func (app *App) handleSensorTypeDashboard(w http.ResponseWriter, r *http.Request
 			members = sensorsResp.GetSensors()
 		}
 
-		model.Charts = BuildDashboardCharts(readingsResp.GetSeries(), nil, dr.From.Unix(), dr.To.Unix(), dr.TimeZone)
-		model.SilentSensors = ToSilentSensorViews(FindSilentSensors(members, readingsResp.GetSeries()))
+		sharedBoards := app.sharedBoardIDs(r.Context())
+		model.Charts = BuildDashboardChartsFor(readingsResp.GetSeries(), nil, dr.From.Unix(), dr.To.Unix(), dr.TimeZone, sharedBoards)
+		model.SilentSensors = ToSilentSensorViewsFor(FindSilentSensors(members, readingsResp.GetSeries()), sharedBoards)
 	}
 
 	if renderErr := RenderTempl(w, r, "SensorTypeDashboard", pages.DashboardPage(model)); renderErr != nil {
