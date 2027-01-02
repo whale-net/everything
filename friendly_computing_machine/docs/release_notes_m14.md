@@ -71,3 +71,61 @@ posted.
 Expected: the bot either continues in the same thread or replies saying the thread has ended and
 to mention the bot outside the thread to start a new one.
 ```
+
+## Part 2: the queue agent on whagent-net's web page
+
+### What changes
+
+- FCM gains a `queue-mcp` release app: a Go tool server (internal-api, port 8000, health at
+  `/health`) that verifies whagent-net tokens and reads queue data only through FCM's queue
+  API, for the verified person. It has no database or Slack access. FCM's `web` app serves
+  that queue API under `/internal/queue/v1/` when `FCM_QUEUE_API_ENABLED=true`, behind the
+  shared `FCM_QUEUE_API_TOKEN`; the public ingress keeps `/internal/` out.
+- whagent-net registers a new agent definition, `fcm-queue-helper`, from `config/agents.yaml`
+  when that `agent_id` has never existed. It requires the realm role
+  `whagent-fcm-queue-helper`, has private sessions, explicit limits (`max_turns: 40`,
+  `max_cost_usd: 0.5`, `max_tool_iterations: 6`), no web search, and only `list_queues` from
+  FCM's tool server. A signed-in person starts it directly from whagent-net's web page; a
+  signed-in person without the role cannot start it. Anyone in the realm can see it in the
+  agent list.
+- The yaml entry carries the local development `server_url`. The migrate job never updates an
+  existing agent, so every other environment sets its own `server_url` (equal to its
+  `FCM_MCP_AUDIENCE`, trailing slash included) with `GetAgent` and `UpdateAgent`, or the
+  Agents page.
+- The Slack app needs `channels:read` and `groups:read`; reinstall the app when scopes change,
+  and invite the bot to private channels so it can check their members.
+
+### Release order
+
+1. Deploy FCM with the new `queue-mcp` app and the `web` queue API settings
+   (`FCM_QUEUE_API_ENABLED=true`, the shared `FCM_QUEUE_API_TOKEN`, `FCM_MCP_LINK_HELP`), plus
+   the `queue-mcp` settings (`FCM_MCP_AUDIENCE`, `FCM_MCP_WHAGENT_JWKS_URL`,
+   `FCM_MCP_WHAGENT_ISSUER`, `FCM_MCP_LINK_HELP`, `FCM_QUEUE_API_URL`,
+   `FCM_QUEUE_API_TOKEN`). See [queue_agent.md](queue_agent.md) steps 1-5 and
+   [ENV.md](../ENV.md).
+2. Deploy whagent-net so its migrate job registers `fcm-queue-helper` with the local
+   development address. Straight afterwards, read it with `GetAgent` and send it back whole
+   with `UpdateAgent` (or edit it on the Agents page) so this environment's `server_url`
+   equals `FCM_MCP_AUDIENCE` character for character, trailing slash included. Later
+   `agents.yaml` edits change nothing for an existing agent.
+3. Keycloak: create the realm role `whagent-fcm-queue-helper` and grant it to friends,
+   preferably through a group. Using the agent from Slack later also needs the role on FCM's
+   service account; see the delegation-permission runbook
+   ([oidc_link_e2e_verification.md](oidc_link_e2e_verification.md)). The web page does not
+   need that permission.
+4. Slack: add the `channels:read` and `groups:read` scopes, reinstall the app, and invite the
+   bot to private channels where queues are posted.
+5. Friends link their Slack account once from Slack before using the page. Set
+   `FCM_MCP_LINK_HELP` to the way that works in this workspace, and run the proof checklist in
+   [queue_agent.md](queue_agent.md) step 7.
+
+### Rollback
+
+No database step is needed for this part. Scaling `queue-mcp` to zero or removing the app
+leaves Slack commands, buttons, threads, scheduled jobs and account linking working. Removing
+`whagent-fcm-queue-helper` from a friend stops them starting new sessions once their browser
+token refreshes; a session already running keeps its pinned definition and can still be
+answered by its owner until it ends.
+Retiring the agent (`retire_agent`) stops new sessions permanently — the `agent_id` cannot be
+reused — while existing sessions keep running. If rolling back past part 1, part 1's warning
+about unlinking channels linked to agents with tools applies.

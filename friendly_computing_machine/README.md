@@ -98,6 +98,8 @@ docker rm -f fcm-pg
 ## AI agent sessions
 `@mention` the bot in a channel linked to a whagent-net agent to start a threaded AI session. See [docs/whagent_integration.md](docs/whagent_integration.md).
 
+The `fcm-queue-helper` agent lets friends ask which game queues they could join from whagent-net's web page. Its setup and operation runbook is [docs/queue_agent.md](docs/queue_agent.md).
+
 ## Logging, Tracing, and Metrics
 Logging uses the standard library with optional OTLP export. Tracing is enabled with `--log-tracing` (bot, taskpool, worker, and web pass it): `libs/python/logging` installs the OTLP tracer provider and W3C propagator, Slack handlers open spans, Temporal's `TracingInterceptor` carries context into workflows and activities, and the whagent-net gRPC client injects `traceparent` so whagent-net spans join the same trace. Auto-instrumentation for logging proved unreliable, so logging remains manual. Metrics are currently out of scope. An OTEL collector should ingest signals according to the Helm values. Python keeps logging to stdout, though you can disable it if needed.
 
