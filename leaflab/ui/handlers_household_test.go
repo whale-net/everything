@@ -1000,3 +1000,104 @@ func TestHomePage_InvitationBannerOnlyToInvitee(t *testing.T) {
 		}
 	}
 }
+
+// TestHomeBanner_DeclineRefusalKeepsBannerWithError covers a refused decline
+// from the home page: the still-pending invitation stays with the error
+// inline so the invitee can answer again.
+func TestHomeBanner_DeclineRefusalKeepsBannerWithError(t *testing.T) {
+	fake := &householdHandlerFake{
+		household:  householdPendingInviteState(),
+		respondErr: status.Error(codes.NotFound, "household invitation not found"),
+	}
+	app := newHouseholdApp(fake)
+
+	rec := httptest.NewRecorder()
+	app.handleRespondToInvitation(rec, newHouseholdRespondRequest("decline", "41", true, "household-invitation-banner"))
+
+	body := rec.Body.String()
+	assertHouseholdBodyContains(t, body, []string{
+		"Alice invited you to their household", "alert-error", "That invitation is no longer open.",
+		`action="/household/invitations/41/accept"`, "Accept invitation", "Decline",
+	})
+	if strings.Contains(body, "alert-success") {
+		t.Errorf("refused decline must not show a success notice")
+	}
+}
+
+// TestHomeBanner_AcceptRefusalWhenInvitationGoneShowsNotAccepted covers a
+// refused accept where the fresh read no longer offers the invitation: the
+// banner is replaced by the not-accepted outcome carrying the error.
+func TestHomeBanner_AcceptRefusalWhenInvitationGoneShowsNotAccepted(t *testing.T) {
+	fake := &householdHandlerFake{
+		household:  &leaflabapipb.GetHouseholdResponse{},
+		respondErr: status.Error(codes.NotFound, "household invitation not found"),
+	}
+	app := newHouseholdApp(fake)
+
+	rec := httptest.NewRecorder()
+	app.handleRespondToInvitation(rec, newHouseholdRespondRequest("accept", "41", true, "household-invitation-banner"))
+
+	body := rec.Body.String()
+	assertHouseholdBodyContains(t, body, []string{
+		`id="household-invitation-banner"`, "Invitation not accepted",
+		"That invitation is no longer open.",
+	})
+	if strings.Contains(body, "Accept invitation") {
+		t.Errorf("gone invitation must not be offered again")
+	}
+}
+
+// TestHomeBanner_DeclineRefusalWhenInvitationGoneShowsNotDeclined covers the
+// same fallback for a refused decline.
+func TestHomeBanner_DeclineRefusalWhenInvitationGoneShowsNotDeclined(t *testing.T) {
+	fake := &householdHandlerFake{
+		household:  &leaflabapipb.GetHouseholdResponse{},
+		respondErr: status.Error(codes.NotFound, "household invitation not found"),
+	}
+	app := newHouseholdApp(fake)
+
+	rec := httptest.NewRecorder()
+	app.handleRespondToInvitation(rec, newHouseholdRespondRequest("decline", "41", true, "household-invitation-banner"))
+
+	body := rec.Body.String()
+	assertHouseholdBodyContains(t, body, []string{
+		`id="household-invitation-banner"`, "Invitation not declined",
+		"That invitation is no longer open.",
+	})
+	if strings.Contains(body, "Decline") && strings.Contains(body, `action="/household/invitations/41/decline"`) {
+		t.Errorf("gone invitation must not be offered again")
+	}
+}
+
+// TestHouseholdCancelInvitation_NotManagerShowsError covers a non-manager
+// cancel attempt: clear message, pending invitation stays listed.
+func TestHouseholdCancelInvitation_NotManagerShowsError(t *testing.T) {
+	fake := &householdHandlerFake{
+		household: householdManagerState(),
+		cancelErr: status.Error(codes.PermissionDenied, "only the household manager can cancel an invitation"),
+	}
+	app := newHouseholdApp(fake)
+
+	rec := httptest.NewRecorder()
+	app.handleCancelHouseholdInvitation(rec, newHouseholdCancelRequest("31", true))
+
+	assertHouseholdBodyContains(t, rec.Body.String(), []string{
+		"alert-error", "Only the household manager can cancel an invitation.", "Carol",
+	})
+}
+
+// TestHouseholdCreate_UnavailableShowsError covers CreateHousehold's
+// FailedPrecondition answer: households are not available right now.
+func TestHouseholdCreate_UnavailableShowsError(t *testing.T) {
+	fake := &householdHandlerFake{
+		createErr: status.Error(codes.FailedPrecondition, "households are not available"),
+	}
+	app := newHouseholdApp(fake)
+
+	rec := httptest.NewRecorder()
+	app.handleCreateHousehold(rec, newHouseholdPostRequest("/household/create", true))
+
+	assertHouseholdBodyContains(t, rec.Body.String(), []string{
+		"alert-error", "Households are not available right now.",
+	})
+}
