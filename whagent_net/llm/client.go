@@ -284,7 +284,9 @@ func (c *Client) Complete(ctx context.Context, req Request) (Response, error) {
 		return Response{}, fmt.Errorf("llm: chat completion: %w", err)
 	}
 	if len(resp.Choices) == 0 {
-		return Response{}, fmt.Errorf("llm: chat completion: response had no choices")
+		// The provider still charged for this response, so its usage goes back
+		// with the error for the caller to record.
+		return Response{Usage: fromWireUsage(resp.ID, resp.Usage)}, fmt.Errorf("llm: chat completion: response had no choices")
 	}
 
 	choice := resp.Choices[0]

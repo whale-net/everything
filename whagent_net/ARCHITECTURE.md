@@ -342,9 +342,10 @@ never returns between turns. Per turn:
    `capped` instead of looping without bound. A caller of `SendTurn` never
    drives this inner loop itself — one signalled turn can make several
    model calls before it returns.
-5. Activity: commit the turn's final response to `session` (folding in
-   every loop iteration's usage into one `turn_usage` row), publish to the
-   bus.
+5. Activity: commit the turn's final response to `session`. Every response's
+   usage is already in the turn's one `turn_usage` row (recorded on arrival,
+   see Guardrails); only a response whose record write failed is added here.
+   Publish to the bus.
 6. Workflow updates status (`awaiting_input` / `done`), records the turn's
    context event-ID list.
 
@@ -754,8 +755,11 @@ Speech costs live in their own append-only `speech_usage` table, outside
 Each `turn_usage` row also records `web_search_requests`, summed over the
 turn's model calls, and `web_search_count_incomplete`, set when a call made
 with search on reported no count; `GetSessionUsage` returns the sum and the
-OR. A turn that ends capped, failed or stopped without a final response
-writes no row, so its searches and cost appear in neither figure.
+OR. Each model response's cost and searches are recorded the moment the
+response arrives (`model_call_usage`, folded into the turn's `turn_usage` row
+in the same transaction), so a turn that ends capped, failed or stopped still
+counts every response it received. Only a model call that never returned is
+left out.
 
 `GetUsageReport` (`UsageStore.UsageReport`, `session/usage_report.go`) is the
 cross-session cost read: one SQL statement aggregating `turn_usage` by UTC
@@ -773,9 +777,10 @@ requesting tool calls before the turn ends `capped` (`tool_iterations`)
 rather than looping without bound. This is a genuinely different kind of
 cap from turns/cost — it is checked *inside* processTurn's loop, against
 that turn's own in-flight iteration count and running cost (the latter
-combined with the session's already-committed cost, since none of a
-loop's intermediate iterations write a `turn_usage` row of their own —
-`worker/activities.go`'s `CommitToolLoopIteration`), not against
+combined with the session's committed cost, with this turn's own responses
+left out via `UsageStore.SumCostExcludingTurn`, since each one is already in
+`turn_usage` — the loop's tally, `worker/activities.go`'s
+`CommitToolLoopIteration`, supplies this turn's cost instead), not against
 `UsageStore.SumCost` directly. A turn that loops still produces exactly one
 `turn_usage` row and one final `assistant_message` transcript event once it
 finishes normally — every intermediate iteration's usage is folded into

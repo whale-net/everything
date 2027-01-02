@@ -733,6 +733,7 @@ func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTur
 		return cappedTurnWithUsage(ctx, sessionID, turn, modelResult.CapKind, &TerminalTurnUsage{
 			Model:                resolved.Model,
 			Usage:                modelResult.Response.Usage,
+			UsageRecorded:        modelResult.UsageRecorded,
 			WebSearchMaxSearches: webSearchLimit(resolved),
 		})
 	}
@@ -767,7 +768,11 @@ func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTur
 		callIndex          int
 		finalEvents        []uuid.UUID
 		finalContextHeadID uuid.UUID
-		prior              CommitToolLoopIterationResult
+		// prior is every loop iteration's full usage, for the cost caps.
+		prior CommitToolLoopIterationResult
+		// priorUnrecorded is the part of prior the turn's commit still adds: the
+		// iterations whose response was not recorded on arrival.
+		priorUnrecorded CommitToolLoopIterationResult
 	)
 	if contextChainVersion >= 1 {
 		finalContextHeadID = built.ContextHeadID
@@ -791,18 +796,14 @@ func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTur
 		intermediateIndex := 0
 
 		// baseCostUSD is the session's cost committed by every EARLIER turn
-		// -- combined with prior.CostUSD (this turn's own not-yet-committed
-		// iterations, tallied in-workflow as they complete) it lets the
-		// loop re-evaluate FR7's cost cap after each of this turn's own
-		// model responses, not just once at the very end of the turn
-		// (ARCHITECTURE.md "Guardrails": "checks... after each LLM
-		// response"). Re-querying ActivitySumCost mid-loop instead would
-		// not see this turn's own accumulating cost at all -- none of it is
-		// written to turn_usage until the loop's final iteration commits
-		// via ActivityCommitTurn (CommitToolLoopIteration's doc comment) --
-		// so the in-workflow tally above is not a second source of truth
-		// that could drift from committed rows, it is the only place this
-		// turn's own in-flight cost exists yet. Read lazily, only once the
+		// -- combined with prior.CostUSD (this turn's own loop iterations,
+		// tallied in-workflow as they complete) it lets the loop re-evaluate
+		// FR7's cost cap after each of this turn's own model responses, not
+		// just once at the very end of the turn (ARCHITECTURE.md
+		// "Guardrails": "checks... after each LLM response"). This turn's
+		// responses are already in turn_usage (recorded on arrival), so the
+		// read leaves this turn out (ExcludeTurn) and prior.CostUSD supplies
+		// its cost instead, with nothing counted twice. Read lazily, only once the
 		// loop actually runs at least one iteration -- a turn whose first
 		// response already has no tool calls (by far the common case) never
 		// enters this loop body at all, and must not spend an extra
@@ -847,12 +848,20 @@ func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTur
 			prior.CostEstimated = prior.CostEstimated || loopResult.CostEstimated
 			prior.WebSearchRequests += loopResult.WebSearchRequests
 			prior.WebSearchCountIncomplete = prior.WebSearchCountIncomplete || loopResult.WebSearchCountIncomplete
+			if !modelResult.UsageRecorded {
+				priorUnrecorded.PromptTokens += loopResult.PromptTokens
+				priorUnrecorded.CompletionTokens += loopResult.CompletionTokens
+				priorUnrecorded.CostUSD += loopResult.CostUSD
+				priorUnrecorded.CostEstimated = priorUnrecorded.CostEstimated || loopResult.CostEstimated
+				priorUnrecorded.WebSearchRequests += loopResult.WebSearchRequests
+				priorUnrecorded.WebSearchCountIncomplete = priorUnrecorded.WebSearchCountIncomplete || loopResult.WebSearchCountIncomplete
+			}
 			intermediateIndex++
 			modelCalls++
 
 			if !baseCostReady {
 				var baseSum SumCostResult
-				if err := workflow.ExecuteActivity(ctx, ActivitySumCost, SumCostInput{SessionID: sessionID}).Get(ctx, &baseSum); err != nil {
+				if err := workflow.ExecuteActivity(ctx, ActivitySumCost, SumCostInput{SessionID: sessionID, ExcludeTurn: turn}).Get(ctx, &baseSum); err != nil {
 					return failTurn(ctx, sessionID, turn, err)
 				}
 				baseCostUSD = baseSum.CostUSD
@@ -924,13 +933,14 @@ func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTur
 				return cappedTurnWithUsage(ctx, sessionID, turn, modelResult.CapKind, &TerminalTurnUsage{
 					Model:                         resolved.Model,
 					Usage:                         modelResult.Response.Usage,
+					UsageRecorded:                 modelResult.UsageRecorded,
 					WebSearchMaxSearches:          webSearchLimit(resolved),
-					PriorPromptTokens:             prior.PromptTokens,
-					PriorCompletionTokens:         prior.CompletionTokens,
-					PriorCostUSD:                  prior.CostUSD,
-					PriorCostEstimated:            prior.CostEstimated,
-					PriorWebSearchRequests:        prior.WebSearchRequests,
-					PriorWebSearchCountIncomplete: prior.WebSearchCountIncomplete,
+					PriorPromptTokens:             priorUnrecorded.PromptTokens,
+					PriorCompletionTokens:         priorUnrecorded.CompletionTokens,
+					PriorCostUSD:                  priorUnrecorded.CostUSD,
+					PriorCostEstimated:            priorUnrecorded.CostEstimated,
+					PriorWebSearchRequests:        priorUnrecorded.WebSearchRequests,
+					PriorWebSearchCountIncomplete: priorUnrecorded.WebSearchCountIncomplete,
 				})
 			}
 		}
@@ -951,15 +961,16 @@ func processTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, in SendTur
 		Turn:                  turn,
 		Model:                 resolved.Model,
 		Response:              modelResult.Response,
-		PriorPromptTokens:     prior.PromptTokens,
-		PriorCompletionTokens: prior.CompletionTokens,
-		PriorCostUSD:          prior.CostUSD,
-		PriorCostEstimated:    prior.CostEstimated,
+		PriorPromptTokens:     priorUnrecorded.PromptTokens,
+		PriorCompletionTokens: priorUnrecorded.CompletionTokens,
+		PriorCostUSD:          priorUnrecorded.CostUSD,
+		PriorCostEstimated:    priorUnrecorded.CostEstimated,
 		WebSearchMaxSearches:  webSearchLimit(resolved),
 		ContextChainVersion:   int(contextChainVersion),
+		UsageRecorded:         modelResult.UsageRecorded,
 
-		PriorWebSearchRequests:        prior.WebSearchRequests,
-		PriorWebSearchCountIncomplete: prior.WebSearchCountIncomplete,
+		PriorWebSearchRequests:        priorUnrecorded.WebSearchRequests,
+		PriorWebSearchCountIncomplete: priorUnrecorded.WebSearchCountIncomplete,
 	}
 	if contextChainVersion >= 1 {
 		commitIn.ContextHeadID = finalContextHeadID

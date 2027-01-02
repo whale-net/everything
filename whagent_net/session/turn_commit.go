@@ -93,11 +93,23 @@ func (s *Store) CommitTurn(ctx context.Context, params CommitTurnParams) (events
 		return events.Event{}, err
 	}
 
+	// Upsert, not insert: the turn's model responses were already folded into
+	// its turn_usage row as they arrived (RecordModelCall). Params.Usage here
+	// carries only what was not recorded, so the amounts add.
 	tag, err := tx.Exec(ctx, `
 		INSERT INTO turn_usage (session_id, turn, model, prompt_tokens, completion_tokens, cost_usd, cost_estimated, generation_id, agent_definition_id, web_search_requests, web_search_count_incomplete)
 		SELECT $1, $2, $3, $4, $5, $6, $7, $8, sa.agent_definition_id, $9, $10
 		FROM session_agent sa
 		WHERE sa.session_id = $1 AND sa.valid_to IS NULL
+		ON CONFLICT (session_id, turn) DO UPDATE SET
+			model = EXCLUDED.model,
+			prompt_tokens = turn_usage.prompt_tokens + EXCLUDED.prompt_tokens,
+			completion_tokens = turn_usage.completion_tokens + EXCLUDED.completion_tokens,
+			cost_usd = turn_usage.cost_usd + EXCLUDED.cost_usd,
+			cost_estimated = turn_usage.cost_estimated OR EXCLUDED.cost_estimated,
+			generation_id = COALESCE(EXCLUDED.generation_id, turn_usage.generation_id),
+			web_search_requests = turn_usage.web_search_requests + EXCLUDED.web_search_requests,
+			web_search_count_incomplete = turn_usage.web_search_count_incomplete OR EXCLUDED.web_search_count_incomplete
 	`,
 		params.SessionID, params.Turn, params.Usage.Model, params.Usage.PromptTokens, params.Usage.CompletionTokens,
 		params.Usage.CostUSD, params.Usage.CostEstimated, params.Usage.GenerationID,

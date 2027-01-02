@@ -62,6 +62,11 @@ type UsageStore interface {
 	// SumCost returns the total cost_usd across every turn_usage row for
 	// sessionID, including rows with CostEstimated true.
 	SumCost(ctx context.Context, sessionID uuid.UUID) (float64, error)
+	// SumCostExcludingTurn is SumCost without turn's own row. A turn's
+	// in-flight cost is already in turn_usage (RecordModelCall), so a cap
+	// check that adds that turn's own tally must exclude it to avoid
+	// charging it twice.
+	SumCostExcludingTurn(ctx context.Context, sessionID uuid.UUID, turn int) (float64, error)
 	// Summary returns sessionID's UsageSummary: turn count, summed cost,
 	// and whether any row's cost was estimated -- one query, always
 	// derived fresh from turn_usage (NFR5).
@@ -107,6 +112,18 @@ func (s usageStore) SumCost(ctx context.Context, sessionID uuid.UUID) (float64, 
 	`, sessionID).Scan(&total)
 	if err != nil {
 		return 0, fmt.Errorf("sum turn usage cost: %w", err)
+	}
+	return total, nil
+}
+
+// SumCostExcludingTurn is SumCost over every turn_usage row but turn's own.
+func (s usageStore) SumCostExcludingTurn(ctx context.Context, sessionID uuid.UUID, turn int) (float64, error) {
+	var total float64
+	err := s.pool.QueryRow(ctx, `
+		SELECT COALESCE(SUM(cost_usd), 0) FROM turn_usage WHERE session_id = $1 AND turn <> $2
+	`, sessionID, turn).Scan(&total)
+	if err != nil {
+		return 0, fmt.Errorf("sum turn usage cost excluding turn: %w", err)
 	}
 	return total, nil
 }
