@@ -736,3 +736,99 @@ func TestCallingStoreSchemaHasNoPhoneNumberColumn(t *testing.T) {
 	require.NoError(t, rows.Err())
 	assert.Greater(t, seen, 20, "the migration's tables were read")
 }
+
+// TestCallingStoreConcurrentSessionIDSetsLeaveOneID proves the session id is
+// written once even when setters race: one id is stored and every other setter
+// is refused with a fixed code.
+func TestCallingStoreConcurrentSessionIDSetsLeaveOneID(t *testing.T) {
+	ctx := context.Background()
+	s, _ := newCallingStoreFixture(t)
+	who := callingStoreTester(130)
+	addCallingStoreTester(t, ctx, s, who)
+	openCallingStoreForTests(t, ctx, s)
+
+	c, err := s.AdmitTestCall(ctx, callingStoreAdmissionNoSession(who, "k-race-session", callingStoreDay0))
+	require.NoError(t, err)
+
+	const racers = 8
+	errs := make([]error, racers)
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for i := 0; i < racers; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			<-start
+			errs[i] = s.SetSessionID(ctx, c.ID, fmt.Sprintf("ws-race-%d", i))
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+
+	winners := 0
+	winner := ""
+	for i, err := range errs {
+		if err == nil {
+			winners++
+			winner = fmt.Sprintf("ws-race-%d", i)
+			continue
+		}
+		assert.ErrorIs(t, err, store.ErrSessionIDAlreadySet)
+	}
+	require.Equal(t, 1, winners, "exactly one session id is written")
+
+	got, err := s.GetTestCall(ctx, c.ID)
+	require.NoError(t, err)
+	assert.Equal(t, winner, got.WhagentNetSessionID)
+	assert.Nil(t, got.DialClaimedAt, "setting the session id does not claim the dial")
+}
+
+// TestCallingStoreEmptySessionIDStillHoldsAdmissionRules proves accepting an
+// empty session id changes nothing else: bad timing, an unset limit and a
+// missing tester entry are still refused, a claim on a missing call is not
+// found, and refused empty-id claims do not spend the one dial claim.
+func TestCallingStoreEmptySessionIDStillHoldsAdmissionRules(t *testing.T) {
+	ctx := context.Background()
+	s, _ := newCallingStoreFixture(t)
+	who := callingStoreTester(131)
+	addCallingStoreTester(t, ctx, s, who)
+	openCallingStoreForTests(t, ctx, s)
+
+	bad := callingStoreAdmissionNoSession(who, "k-empty-bad", callingStoreDay0)
+	bad.RingSeconds = 0
+	_, err := s.AdmitTestCall(ctx, bad)
+	assert.ErrorIs(t, err, store.ErrInvalidTiming)
+
+	unlimited := callingStoreAdmissionNoSession(who, "k-empty-nolimit", callingStoreDay0)
+	unlimited.Limits = store.DailyLimits{}
+	_, err = s.AdmitTestCall(ctx, unlimited)
+	assert.ErrorIs(t, err, store.ErrLimitNotSet)
+
+	stranger := callingStoreTester(132)
+	_, err = s.AdmitTestCall(ctx, callingStoreAdmissionNoSession(stranger, "k-empty-stranger", callingStoreDay0))
+	assert.ErrorIs(t, err, store.ErrNoTesterEntry)
+
+	c, err := s.AdmitTestCall(ctx, callingStoreAdmissionNoSession(who, "k-empty-ok", callingStoreDay0))
+	require.NoError(t, err)
+	assert.Equal(t, 630, c.ReservedSeconds, "the limit reservation is taken at admission")
+
+	ok, err := s.ClaimTestCallDial(ctx, uuid.New(), callingStoreDay0)
+	assert.False(t, ok)
+	assert.ErrorIs(t, err, store.ErrNotFound)
+
+	for i := 0; i < 2; i++ {
+		ok, err = s.ClaimTestCallDial(ctx, c.ID, callingStoreDay0)
+		assert.ErrorIs(t, err, store.ErrSessionIDEmpty)
+		assert.False(t, ok)
+	}
+
+	require.NoError(t, s.SetSessionID(ctx, c.ID, "ws-empty-ok"))
+	ok, err = s.ClaimTestCallDial(ctx, c.ID, callingStoreDay0)
+	require.NoError(t, err)
+	assert.True(t, ok, "the refused empty claims did not spend the dial")
+
+	got, err := s.GetTestCall(ctx, c.ID)
+	require.NoError(t, err)
+	assert.Equal(t, store.CallStateDialling, got.State)
+	assert.NotNil(t, got.DialClaimedAt)
+}
