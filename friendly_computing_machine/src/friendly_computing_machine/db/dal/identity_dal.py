@@ -52,7 +52,17 @@ def list_slack_identities_for_person(
     session: Optional[Session] = None,
 ) -> list[SlackKeycloakIdentity]:
     """List every Slack user linked to one Keycloak person, in any workspace."""
-    raise NotImplementedError
+    with SessionManager(session) as session:
+        return list(
+            session.exec(
+                select(SlackKeycloakIdentity)
+                .where(
+                    SlackKeycloakIdentity.keycloak_iss == keycloak_iss,
+                    SlackKeycloakIdentity.keycloak_sub == keycloak_sub,
+                )
+                .order_by(SlackKeycloakIdentity.id)
+            ).all()
+        )
 
 
 def mint_link_token(
