@@ -1,6 +1,8 @@
 """Ping queue tick: refresh open queues, expire due queues, idempotent."""
 
 import datetime
+import html
+import json
 import logging
 import re
 from unittest.mock import Mock
@@ -337,3 +339,114 @@ def test_tick_skips_eta_ping_for_withdrawn_signup(db):
     client = Mock()
     tick_ping_queues(client, eta_at + datetime.timedelta(minutes=1))
     client.chat_postMessage.assert_not_called()
+
+
+def _mark_eta_note_plain(db, user_id):
+    with Session(db) as session:
+        signup = session.exec(
+            select(PingQueueSignup).where(PingQueueSignup.slack_user_id == user_id)
+        ).one()
+        signup.eta_note_plain = True
+        session.add(signup)
+        session.commit()
+
+
+AWKWARD_NOTE = (
+    "note <@U123> <!channel> <http://x|click> &amp; *b* _i_ `c` :tada: "
+    "http://example.com/x"
+)
+AWKWARD_NOTE_120 = ("<@U123> " * 15)[:120]
+
+
+@pytest.mark.parametrize("note", [AWKWARD_NOTE, AWKWARD_NOTE_120])
+def test_tick_eta_ping_agent_note_posts_plain_blocks_with_unfurl_off(db, note):
+    queue = _open_posted(minutes=10)
+    eta_at = NOW + datetime.timedelta(minutes=20)
+    outcome, _, _ = join_queue_atomic(
+        queue.id, TEAM, "U_LATE", NOW, eta_at=eta_at, eta_note=note
+    )
+    assert outcome == JoinOutcome.JOINED
+    _mark_eta_note_plain(db, "U_LATE")
+
+    client = Mock()
+    tick_ping_queues(client, eta_at)
+    client.chat_postMessage.assert_called_once()
+    kwargs = client.chat_postMessage.call_args.kwargs
+    assert set(kwargs) == {
+        "channel",
+        "thread_ts",
+        "text",
+        "blocks",
+        "unfurl_links",
+        "unfurl_media",
+    }
+    assert kwargs["channel"] == CHANNEL
+    assert kwargs["thread_ts"] == "111.222"
+    assert kwargs["unfurl_links"] is False
+    assert kwargs["unfurl_media"] is False
+
+    blocks = kwargs["blocks"]
+    assert len(blocks) == 1 and blocks[0]["type"] == "rich_text"
+    elements = blocks[0]["elements"][0]["elements"]
+    assert {"type": "user", "user_id": "U_LATE"} in elements
+    text_elements = [e["text"] for e in elements if e.get("type") == "text"]
+    assert text_elements.count(note) == 1
+    emoji_names = [e["name"] for e in elements if e.get("type") == "emoji"]
+    assert emoji_names in (["hourglass"], ["alarm_clock"], ["eyes"])
+    assert len(json.dumps(blocks)) <= 50000
+
+    escaped = html.escape(note, quote=False)
+    assert f'"{escaped}"' in kwargs["text"]
+    if escaped != note:
+        assert f'"{note}"' not in kwargs["text"]
+
+
+def test_tick_eta_ping_slack_form_note_post_is_unchanged(db):
+    queue = _open_posted(minutes=10)
+    eta_at = NOW + datetime.timedelta(minutes=20)
+    note = 'see <@U123> *b* :tada: ("x")'
+    outcome, _, _ = join_queue_atomic(
+        queue.id, TEAM, "U_LATE", NOW, eta_at=eta_at, eta_note=note
+    )
+    assert outcome == JoinOutcome.JOINED
+
+    client = Mock()
+    tick_ping_queues(client, eta_at)
+    client.chat_postMessage.assert_called_once()
+    kwargs = client.chat_postMessage.call_args.kwargs
+    assert set(kwargs) == {"channel", "thread_ts", "text"}
+    assert kwargs["channel"] == CHANNEL
+    assert kwargs["thread_ts"] == "111.222"
+    assert kwargs["text"] == (
+        ":alarm_clock: <@U_LATE> said they just needed a minute. "
+        f'That minute has arrived — any day now. ("{note}")'
+    )
+
+
+def test_tick_refresh_renders_agent_note_as_plain_rich_text(db):
+    queue = _open_posted(minutes=10)
+    note = "<@U123> *b* http://example.com/x"
+    eta_at = NOW + datetime.timedelta(minutes=20)
+    outcome, _, _ = join_queue_atomic(
+        queue.id, TEAM, "U_LATE", NOW, eta_at=eta_at, eta_note=note
+    )
+    assert outcome == JoinOutcome.JOINED
+    _mark_eta_note_plain(db, "U_LATE")
+
+    client = Mock()
+    tick_ping_queues(client, NOW + datetime.timedelta(minutes=1))
+    kwargs = client.chat_update.call_args.kwargs
+    blocks = kwargs["blocks"]
+    rich_texts = [
+        e["text"]
+        for block in blocks
+        if block.get("type") == "rich_text"
+        for section in block.get("elements", [])
+        for e in section.get("elements", [])
+        if e.get("type") == "text"
+    ]
+    assert note in rich_texts
+    mrkdwn_texts = [
+        b["text"]["text"] for b in blocks if b.get("type") == "section"
+    ]
+    assert all(note not in text for text in mrkdwn_texts)

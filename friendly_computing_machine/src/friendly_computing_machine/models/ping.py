@@ -7,7 +7,19 @@ Groups are identified by surrogate `id`. A name is unique only among live
 import datetime
 from enum import Enum
 
-from sqlalchemy import Column, DateTime, Index, Integer, func, text
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    Column,
+    DateTime,
+    Index,
+    Integer,
+    UniqueConstraint,
+    false,
+    func,
+    text,
+)
+from sqlalchemy.dialects import postgresql
 from sqlmodel import Field
 
 from friendly_computing_machine.src.friendly_computing_machine.models.base import Base
@@ -178,6 +190,47 @@ class PingQueueSignup(Base, table=True):
     eta_pinged_at: datetime.datetime | None = Field(
         default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
     )
+    # agent notes show as plain text; a Slack-form answer clears it
+    eta_note_plain: bool = Field(
+        default=False,
+        sa_column=Column(Boolean, nullable=False, server_default=false()),
+    )
+
+
+class QueueToolCall(Base, table=True):
+    """One committed answer tool call per (tool, person, idempotency key)."""
+
+    __tablename__ = "queue_tool_call"
+    __table_args__ = (
+        UniqueConstraint(
+            "tool",
+            "keycloak_iss",
+            "keycloak_sub",
+            "idempotency_key",
+            name="uq_queue_tool_call_key",
+        ),
+    )
+
+    id: int = Field(default=None, nullable=False, primary_key=True)
+    tool: str
+    keycloak_iss: str
+    keycloak_sub: str
+    idempotency_key: str
+    inputs_hash: str
+    queue_id: int = Field(foreign_key="ping_queue.id", index=True)
+    result: dict = Field(
+        sa_column=Column(
+            JSON().with_variant(postgresql.JSONB(), "postgresql"), nullable=False
+        )
+    )
+    created_at: datetime.datetime = Field(
+        sa_column=Column(
+            DateTime(timezone=True),
+            nullable=False,
+            server_default=func.current_timestamp(),
+        ),
+    )
+
 
 class PingQueueDecline(Base, table=True):
     """Non-blocking 'Can't make it' response recorded while a queue is open."""
