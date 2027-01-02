@@ -328,6 +328,52 @@ func TestSessionWorkflow_ReplayRecordedHistory_NoNonDeterminismError(t *testing.
 	require.NoError(t, err, "the current SessionWorkflow code must replay a recorded run's history without a non-determinism error (NFR1/FR4)")
 }
 
+// TestSessionWorkflow_ReplayRecordedHistory_HostContextTurn_NoNonDeterminismError
+// replays a turn whose SendTurn signal carries host context (the field
+// processTurn now passes to BuildContext). A history recorded with it must
+// replay against the current code: the signal payload round-trips through
+// SendTurnSignal's UnmarshalJSON, and the turn's activity sequence is the
+// same as without host context.
+func TestSessionWorkflow_ReplayRecordedHistory_HostContextTurn_NoNonDeterminismError(t *testing.T) {
+	dc := converter.GetDefaultDataConverter()
+	sessionID := testSessionID()
+
+	startInput, err := dc.ToPayloads(SessionWorkflowInput{SessionID: sessionID})
+	require.NoError(t, err)
+	signalPayload, err := dc.ToPayloads(SendTurnSignal{Input: "hello", HostContext: "page: /orders/42"})
+	require.NoError(t, err)
+
+	b := newHistoryFixtureBuilder()
+	b.started("SessionWorkflow", TaskQueue, startInput)
+
+	completedID := b.decision()
+	b.marker("session-workflow-status-transitions", 1, completedID)
+	b.activity(ActivityUpdateSessionStatus, UpdateSessionStatusResult{})
+
+	b.signal(SignalSendTurn, signalPayload)
+	b.decision()
+	b.activity(ActivityUpdateSessionStatus, UpdateSessionStatusResult{})
+
+	b.decision()
+	b.activity(ActivityResolveAgentDefinition, ResolveAgentDefinitionResult{Model: "replay-model"})
+	b.decision()
+	b.activity(ActivityBuildContext, BuildContextResult{EventIDs: []uuid.UUID{uuid.New(), uuid.New()}})
+	b.decision()
+	b.activity(ActivityCallModel, CallModelResult{Response: llm.Response{Message: llm.Message{Role: llm.RoleAssistant, Content: "hi there"}}})
+	b.decision()
+	b.activity(ActivityCommitTurn, CommitTurnResult{Done: false})
+
+	b.decision()
+	b.activity(ActivityUpdateSessionStatus, UpdateSessionStatusResult{})
+	b.openDecision()
+
+	replayer := worker.NewWorkflowReplayer()
+	replayer.RegisterWorkflow(SessionWorkflow)
+
+	err = replayer.ReplayWorkflowHistory(nil, b.build())
+	require.NoError(t, err, "a recorded turn carrying host context must replay without a non-determinism error")
+}
+
 // TestSessionWorkflow_ReplayRecordedHistory_WithCapEnforcementAndToolDispatch_NoNonDeterminismError
 // is issue #2121's own NFR1 guard, complementing the test above rather
 // than replacing it: that fixture proves a history recorded BEFORE

@@ -701,3 +701,29 @@ func TestBuildContextInput_HostContextSurvivesUnmarshal(t *testing.T) {
 	require.NoError(t, json.Unmarshal(raw, &got))
 	assert.Equal(t, "page: /x", got.HostContext)
 }
+
+// TestEventsToMessages_HostContextTurn_EarlierTurnsRenderUnchanged proves a
+// later turn carrying host_context leaves the earlier turns' rendered
+// messages byte-identical, so the prompt cache for the prefix survives.
+func TestEventsToMessages_HostContextTurn_EarlierTurnsRenderUnchanged(t *testing.T) {
+	firstPayload, err := marshalMessagePayload(llm.Message{Role: llm.RoleUser, Content: "first question"})
+	require.NoError(t, err)
+	evs := []events.Event{{EventID: uuid.New(), Seq: 1, Turn: 1, Type: events.EventTypeUserMessage, Payload: firstPayload}}
+
+	first, err := eventsToMessages(evs)
+	require.NoError(t, err)
+	require.NotEmpty(t, first)
+
+	secondPayload, err := marshalMessagePayload(llm.Message{Role: llm.RoleUser, Content: "second question"})
+	require.NoError(t, err)
+	evs = append(evs,
+		hostContextRenderTestEvent(t, 2, 2, "page: /orders/42"),
+		events.Event{EventID: uuid.New(), Seq: 3, Turn: 2, Type: events.EventTypeUserMessage, Payload: secondPayload},
+	)
+
+	second, err := eventsToMessages(evs)
+	require.NoError(t, err)
+	require.Greater(t, len(second), len(first), "the host-context turn must add messages")
+	assert.Equal(t, first, second[:len(first)], "the earlier turn must render identically; a change here busts the prompt cache")
+	assert.Contains(t, second[len(first)].Content, "<host_context>\npage: /orders/42\n</host_context>")
+}
