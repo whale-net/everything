@@ -20,7 +20,7 @@ type HomeInvitation struct {
 templ Home(data components.LayoutData, invitation *HomeInvitation) {
 	@components.Layout(data) {
 		if invitation != nil {
-			@HomeInvitationBanner(*invitation)
+			@HomeInvitationBanner(*invitation, "")
 		}
 		<div class="card bg-base-100 border border-base-300 shadow-sm">
 			<div class="card-body">
@@ -38,13 +38,18 @@ templ Home(data components.LayoutData, invitation *HomeInvitation) {
 
 // HomeInvitationBanner shows the invitee who invited them, what accepting
 // means and the accept and decline controls. Shown only to the invitee.
-templ HomeInvitationBanner(inv HomeInvitation) {
+templ HomeInvitationBanner(inv HomeInvitation, actionErr string) {
 	<div id="household-invitation-banner" role="status" class="card bg-base-100 border border-primary shadow-sm mb-4">
 		<div class="card-body">
 			<h2 class="card-title text-base">{ inv.InviterDisplayName } invited you to their household</h2>
 			<p class="text-sm text-base-content/70">
 				If you accept, you see what others in the household choose to share and may help run shared boards. Nothing of yours is shared unless you share it.
 			</p>
+			if actionErr != "" {
+				<div role="alert" class="alert alert-error">
+					<span>{ actionErr }</span>
+				</div>
+			}
 			<div class="card-actions">
 				<form
 					method="post"
@@ -66,6 +71,22 @@ templ HomeInvitationBanner(inv HomeInvitation) {
 					<button type="submit" class="btn btn-ghost">Decline</button>
 				</form>
 			</div>
+		</div>
+	</div>
+}
+
+// HomeInvitationOutcome replaces the home page's invitation banner once the
+// invitee has answered there.
+templ HomeInvitationOutcome(heading string, body string, showHouseholdLink bool) {
+	<div id="household-invitation-banner" role="status" class="card bg-base-100 border border-base-300 shadow-sm mb-4">
+		<div class="card-body">
+			<h2 class="card-title text-base">{ heading }</h2>
+			<p class="text-sm text-base-content/70">{ body }</p>
+			if showHouseholdLink {
+				<div class="card-actions">
+					<a href="/household" class="btn btn-primary">Open your household</a>
+				</div>
+			}
 		</div>
 	</div>
 }
