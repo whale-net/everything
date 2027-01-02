@@ -49,8 +49,10 @@ from friendly_computing_machine.src.friendly_computing_machine.models.ping impor
     PingQueueDecline,
     PingQueueLateInterest,
     PingQueueMention,
+    PingQueueMessageEdit,
     PingQueueSignup,
     PingQueueTag,
+    SlackEditWait,
 )
 from friendly_computing_machine.src.friendly_computing_machine.db.dal.ping_queue_dal import (  # noqa: E402
     REPING_MAX_DELAY,
@@ -97,6 +99,8 @@ def db(monkeypatch):
             PingQueueSignup.__table__,
             PingQueueTag.__table__,
             PingQueueMention.__table__,
+            PingQueueMessageEdit.__table__,
+            SlackEditWait.__table__,
         ],
     )
     monkeypatch.setitem(db_util.__GLOBALS, "engine", engine)
@@ -685,7 +689,7 @@ def test_join_with_option_button_opens_modal_and_saves_eta(db, monkeypatch):
 
     # Open queue message includes Join with option button.
     client_open = _client()
-    queue_handlers._refresh(client_open, queue_handlers.get_queue_snapshot(queue.id))
+    queue_handlers.redraw_queue_message(queue.id, client_open, now=t0)
     assert PING_QUEUE_JOIN_OPTION_ACTION in _action_ids(
         client_open.chat_update.call_args.kwargs["blocks"]
     )

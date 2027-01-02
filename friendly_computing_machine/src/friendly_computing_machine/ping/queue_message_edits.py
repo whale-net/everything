@@ -151,8 +151,9 @@ def _failed_result(
 ) -> RedrawResult:
     finish_edit(edit_id, outcome, now=now)
     logger.warning(
-        "ping queue %s message edit failed: reason=%s",
+        "ping queue %s message edit failed: team=%s reason=%s",
         queue.id,
+        queue.slack_team_id,
         reason,
     )
     state = get_edit_state(queue.id, now=now)
@@ -177,7 +178,7 @@ def _send_edit(
         return RedrawResult.NOT_POSTED
     queue = snapshot.queue
     version = queue.redraw_version
-    rendered_at = _utc_now()
+    rendered_at = now if now is not None else _utc_now()
     try:
         _edit_client(client).chat_update(
             channel=queue.slack_channel_id,

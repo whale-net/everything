@@ -115,7 +115,7 @@ def test_backfill_user_info_explicit_inactive_team_warns_and_returns_empty(
 # ---------------------------------------------------------------------------
 
 
-def test_tick_ping_queues_resolves_per_team_and_skips_inactive(monkeypatch, caplog):
+def test_tick_ping_queues_resolves_per_team_and_skips_inactive(monkeypatch):
     now = datetime.datetime(2026, 12, 29, 12, 0, tzinfo=datetime.UTC)
     future = now + datetime.timedelta(hours=1)
     q_active = SimpleNamespace(
@@ -132,10 +132,6 @@ def test_tick_ping_queues_resolves_per_team_and_skips_inactive(monkeypatch, capl
         slack_message_ts="200.2",
         close_at=future,
     )
-    snapshots = {
-        1: SimpleNamespace(queue=q_active),
-        2: SimpleNamespace(queue=q_inactive),
-    }
 
     monkeypatch.setattr(
         ping_queue_activity, "list_open_queues", lambda session=None: [q_active, q_inactive]
@@ -143,37 +139,31 @@ def test_tick_ping_queues_resolves_per_team_and_skips_inactive(monkeypatch, capl
     monkeypatch.setattr(
         ping_queue_activity, "list_due_eta_signups", lambda now, session=None: []
     )
-    monkeypatch.setattr(
-        ping_queue_activity,
-        "get_queue_snapshot",
-        lambda qid, session=None: snapshots[qid],
-    )
-    monkeypatch.setattr(ping_queue_activity, "render_queue_text", lambda s, n: "text")
-    monkeypatch.setattr(ping_queue_activity, "render_queue_blocks", lambda s, n: [])
 
     seen_teams = []
     client_active = MagicMock()
+    redraws = []
 
     def fake_get_client(team_id=None):
         seen_teams.append(team_id)
         return client_active if team_id == "T_ACTIVE" else None
 
     monkeypatch.setattr(ping_queue_activity, "get_slack_web_client", fake_get_client)
+    monkeypatch.setattr(
+        ping_queue_activity,
+        "redraw_queue_message",
+        lambda queue_id, client, **kwargs: redraws.append((queue_id, client, kwargs)),
+    )
 
-    with caplog.at_level(logging.WARNING):
-        asyncio.run(ping_queue_activity.tick_ping_queues_activity(now))
+    asyncio.run(ping_queue_activity.tick_ping_queues_activity(now))
 
     assert seen_teams == ["T_ACTIVE", "T_INACTIVE"]
-    client_active.chat_update.assert_called_once_with(
-        channel="C1",
-        ts="100.1",
-        text="text",
-        blocks=[],
-    )
-    assert any(
-        r.levelno == logging.WARNING and "T_INACTIVE" in r.message
-        for r in caplog.records
-    )
+    # An inactive workspace yields no client; the shared redraw treats None as refused.
+    assert [(qid, client) for qid, client, _ in redraws] == [
+        (1, client_active),
+        (2, None),
+    ]
+    assert all(kwargs["force"] is True for _, _, kwargs in redraws)
 
 
 # ---------------------------------------------------------------------------

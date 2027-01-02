@@ -241,7 +241,13 @@ def test_withdraw_from_creator_or_expired_closed_queue_refused(session):
 
     expired_queue = _open(session, minutes=30, capacity=2)
     join_queue_atomic(expired_queue.id, TEAM, "U_2", NOW, session=session)
-    close_queue(expired_queue.id, "expired", None, NOW, session=session)
+    close_queue(
+        expired_queue.id,
+        "expired",
+        None,
+        NOW + datetime.timedelta(minutes=30),
+        session=session,
+    )
 
     outcome_exp, _, reopened_exp = withdraw_queue(
         expired_queue.id, TEAM, "U_2", NOW + datetime.timedelta(minutes=1), session=session

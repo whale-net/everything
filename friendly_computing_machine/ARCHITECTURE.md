@@ -99,6 +99,25 @@ One FCM deployment can be installed into multiple Slack workspaces using a singl
   - Missing row: falls back to `SLACK_BOT_TOKEN` (legacy single-workspace NFR1 compatibility) with a `WARNING` log.
 - **Uninstall & revocation:** `bot/handlers/events.py` subscribes to `app_uninstalled` and `tokens_revoked`. Both deactivate the workspace's `slackinstallation` row (`active=False`) and call `evict_slack_web_client(team_id)` so background jobs stop calling revoked tokens immediately. `tokens_revoked` ignores user-only (`oauth`) revocations when no bot token is listed.
 
+## Ping queue message edits
+
+Every edit of a ping queue's Slack message goes through `ping/queue_message_edits.py`
+(`redraw_queue_message`). Queue button handlers in the bot and the Temporal worker both call it;
+nothing else calls `chat.update` for a queue. The `ping_queue_message_edit` table gives ordering
+across processes: at most one edit runs per queue at a time, and the edit draws the record read
+after claiming the slot. A refused edit is retried at least once a minute (never before a Slack
+`Retry-After`, kept per workspace in `slack_edit_wait`); an unknown edit is corrected 2 minutes after
+it was sent. Every record change bumps `ping_queue.redraw_version` and `redraw_requested_at` in the
+same transaction (`db/dal/ping_queue_dal.py`), so a queue closed by any path gets a final redraw
+within 2 minutes even if the closing process stops; a closed queue gives up after an hour.
+
+The 60-second `ping-queue-tick` Temporal schedule (`temporal/ping_queue/`) closes expired queues and
+refreshes open queues' minutes-left countdown. A separate 20-second `queue-redraw` schedule runs
+`run_due_queue_redraws_activity`, redrawing due queues concurrently (bounded by the workflow's 45s
+timeout) so one slow queue does not delay the rest and an unknown edit's one-minute window is not
+missed. Queues closed before the release (`redraw_requested_at IS NULL`) and never-posted queues
+are skipped by automatic redraws; pressing a button on an older queue still updates it.
+
 ## Shitposter persona memory
 
 The shitposter's learned memory is FCM data keyed by persona id (`models/shitposter_memory.py`,
