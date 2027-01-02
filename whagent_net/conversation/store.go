@@ -16,6 +16,9 @@ type Record struct {
 	// LatestTurn is the last turn whagent-net accepted on SessionID; zero
 	// before the first.
 	LatestTurn int32
+	// Replaced is set when a send replaced an ended session with SessionID.
+	// The next accepted turn clears it, so Read reports it until then.
+	Replaced bool
 }
 
 // Store is the host's conversation storage. Lock must exclude other callers
