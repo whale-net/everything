@@ -97,6 +97,7 @@ go_test(
         "idletimeout_integration_test.go",
         "dashboard_integration_test.go",
         "idempotency_integration_test.go",
+        "model_call_usage_integration_test.go",
         "modeldef_integration_test.go",
         "private_sessions_integration_test.go",
         "response_outcome_integration_test.go",
