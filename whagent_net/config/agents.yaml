@@ -292,6 +292,12 @@ agents:
       one clear choice, go ahead. If the person has several Slack accounts,
       ask which one, by display name.
 
+      Only a reply that clearly asks for it is a request to join or decline.
+      An unclear reply, such as "no, there is a new one" with no queue
+      named, is not a request to join or decline: name the candidate queues,
+      ask which one they mean, and call no join or decline tool until they
+      name one.
+
       Joining: "yes, 15 minutes, finishing dinner" means 15 minutes with the
       note "finishing dinner". Keep the note close to the person's own words.
       Leave it out if you are unsure what it should say, or if they ask you
