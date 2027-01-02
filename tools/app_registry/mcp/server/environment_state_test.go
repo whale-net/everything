@@ -41,8 +41,6 @@ func newEnvStateTestRegistry(t *testing.T) (*discoveryFakeRegistry, *RegistryCli
 	notObserved := &pb.LatestSyncStatus{Applicability: pb.SyncApplicability_SYNC_APPLICABILITY_NOT_OBSERVED}
 
 	chart := envStateEntry("p-dev-chart", "dev", "", "c-both", "art-chart-2", "v2.0.0", notObserved)
-	chart.Drift = []*pb.DriftEntry{{AppId: "a-both", AppFullName: "manmanv2-worker",
-		ChartPinnedDigest: "sha256:pin", PromotedDigest: "sha256:override", PromotionId: "p-dev-worker-img"}}
 	stagingAPI := envStateEntry("p-stg-api", "staging", "a-api", "", "art-api-1", "v1.1.0", envStateObserved("OutOfSync", "Degraded"))
 	stagingAPI.Promotion.IsOverride = true
 
@@ -88,7 +86,7 @@ func TestEnvStateEnvironmentModeMirrorsRegistry(t *testing.T) {
 	got := envStateByPromotion(out)
 
 	want := EnvironmentStateEntryOut{Environment: "dev", Name: "manmanv2-api", Kind: "image", Domain: "manmanv2",
-		Version: "v1.2.0", ArtifactID: "art-api-2", PromotionID: "p-dev-api", Outcome: "active", Drift: []EnvironmentDrift{},
+		Version: "v1.2.0", ArtifactID: "art-api-2", PromotionID: "p-dev-api", Outcome: "active",
 		SyncApplicability: "observed", SyncStatus: "Synced", HealthStatus: "Healthy", OperationPhase: "Succeeded", ObservedAt: 1700}
 	if api := got["p-dev-api"]; fmt.Sprintf("%+v", api) != fmt.Sprintf("%+v", want) {
 		t.Fatalf("api entry\n got %+v\nwant %+v", api, want)
@@ -104,11 +102,6 @@ func TestEnvStateEnvironmentModeMirrorsRegistry(t *testing.T) {
 	if ch.Kind != "chart" || ch.Name != "manmanv2-worker" || ch.Version != "v2.0.0" ||
 		ch.SyncStatus != "not_observed" || ch.HealthStatus != "not_observed" {
 		t.Fatalf("chart entry = %+v", ch)
-	}
-	wantDrift := []EnvironmentDrift{{AppFullName: "manmanv2-worker", ChartPinnedDigest: "sha256:pin",
-		PromotedDigest: "sha256:override", PromotionID: "p-dev-worker-img"}}
-	if !slices.Equal(ch.Drift, wantDrift) {
-		t.Fatalf("drift = %+v, want %+v", ch.Drift, wantDrift)
 	}
 	if n := f.CallCount("GetEnvironmentState"); n != 1 {
 		t.Fatalf("GetEnvironmentState called %d times, want 1", n)

@@ -65,7 +65,7 @@ func registerRollback(srv *mcp.Server, reg *RegistryClient, uiBaseURL string, co
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        RollbackToolName,
 		Annotations: DestructiveAnnotations(),
-		Description: "Roll back an app, chart or firmware in an environment to its previously current artifact. Without confirmation_token returns the from/to preview and a token and changes nothing; with it, performs the rollback. Idempotent on idempotency_key.",
+		Description: "Roll back an app, chart or firmware in an environment to its previous non-retired artifact. Without confirmation_token returns the from/to preview and a token and changes nothing; with it, performs the rollback. Idempotent on idempotency_key.",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in rollbackIn) (*mcp.CallToolResult, rollbackOut, error) {
 		callCtx, err := CallerContext(ctx, req)
 		if err != nil {

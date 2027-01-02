@@ -28,7 +28,7 @@ import (
 )
 
 // fakePromotionRegistry mirrors the order of checks in the registry's
-// Promote handler: promoter role, reason above dev, VIA_CHART override,
+// Promote handler: promoter role, reason above dev, VIA_CHART refusal,
 // dry_run, then idempotency-keyed write.
 type fakePromotionRegistry struct {
 	pb.UnimplementedPromotionRegistryServer
@@ -93,8 +93,8 @@ func (f *fakePromotionRegistry) Promote(ctx context.Context, in *pb.PromoteReque
 	if !ok {
 		return nil, status.Error(codes.NotFound, "artifact not found")
 	}
-	if art.GetPromotability() == pb.Promotability_PROMOTABILITY_VIA_CHART && !in.GetAllowOverride() {
-		return nil, status.Error(codes.FailedPrecondition, "artifact belongs to a DEPLOY_UNIT_CHART app; set allow_override")
+	if art.GetPromotability() == pb.Promotability_PROMOTABILITY_VIA_CHART {
+		return nil, status.Error(codes.FailedPrecondition, "artifact is promotable only through its chart manmanv2-worker")
 	}
 	target := in.GetEnvironmentKey() + "/" + art.GetRepository()
 	state := pb.PromotionState_PROMOTION_STATE_ACTIVE
@@ -102,7 +102,7 @@ func (f *fakePromotionRegistry) Promote(ctx context.Context, in *pb.PromoteReque
 		state = pb.PromotionState_PROMOTION_STATE_PENDING_APPROVAL
 	}
 	cand := &pb.Promotion{EnvironmentKey: in.GetEnvironmentKey(), ArtifactId: art.GetArtifactId(), Repository: art.GetRepository(),
-		Version: art.GetVersion(), Digest: art.GetDigest(), State: state, IsOverride: in.GetAllowOverride()}
+		Version: art.GetVersion(), Digest: art.GetDigest(), State: state}
 	if in.GetDryRun() {
 		return &pb.PromoteResponse{DryRun: true, Promotion: cand, Superseded: f.current[target]}, nil
 	}
@@ -281,7 +281,7 @@ func TestPromotePreviewShowsTransitionAndWritesNothing(t *testing.T) {
 	}
 	p := out.Pending.Preview
 	if p.From == nil || p.From.ArtifactID != "art-old" || p.From.Version != "v1.1.0" ||
-		p.To.ArtifactID != "art-api" || p.To.Version != "v1.2.0" || p.OverrideRequired {
+		p.To.ArtifactID != "art-api" || p.To.Version != "v1.2.0" {
 		t.Errorf("preview = %+v (from %+v)", p, p.From)
 	}
 	if !h.backend.lastRequest().GetDryRun() {
@@ -292,38 +292,23 @@ func TestPromotePreviewShowsTransitionAndWritesNothing(t *testing.T) {
 	}
 }
 
-func TestPromoteOverrideRequiredPreviewAndAcknowledgement(t *testing.T) {
+// An image promotable only through its chart is refused at preview, naming the
+// chart, so no token is issued and nothing is written. No request sets
+// allow_override.
+func TestPromoteInChartImageRefusedNamingChart(t *testing.T) {
 	h := newPromoteHarness(t)
 	s := h.session(t, "tok-alice")
-	unacked := map[string]any{"artifact_id": "art-chart-img", "environment": "dev", "idempotency_key": "k-ov"}
+	args := map[string]any{"artifact_id": "art-chart-img", "environment": "dev", "idempotency_key": "k-ov"}
 
-	pre, res := callPromote(t, s, unacked)
-	if res.IsError || pre.Pending == nil {
-		t.Fatalf("override preview errored instead of explaining: %q", resultText(res))
-	}
-	p := pre.Pending.Preview
-	if !p.OverrideRequired || !strings.Contains(p.OverrideReason, "chart-deployed app") ||
-		!strings.Contains(p.OverrideReason, "art-chart-img") || p.To.ArtifactID != "art-chart-img" {
-		t.Errorf("override preview = %+v", p)
-	}
-
-	// The previewed, unacknowledged call confirmed as-is is refused.
-	_, res = previewThenConfirm(t, s, unacked)
-	if !res.IsError || !strings.Contains(resultText(res), ErrOverrideNotAcknowledged.Error()) ||
-		!strings.Contains(resultText(res), "acknowledge_override=true") {
-		t.Errorf("unacknowledged confirm: IsError=%v text=%q", res.IsError, resultText(res))
+	out, res := callPromote(t, s, args)
+	if !res.IsError || out.Pending != nil || !strings.Contains(resultText(res), "manmanv2-worker") {
+		t.Fatalf("in-chart preview: IsError=%v text=%q, want refusal naming the chart", res.IsError, resultText(res))
 	}
 	if n := h.backend.writeCount(); n != 0 {
-		t.Fatalf("unacknowledged confirm wrote %d promotions", n)
+		t.Fatalf("in-chart preview wrote %d promotions", n)
 	}
-
-	acked := map[string]any{"artifact_id": "art-chart-img", "environment": "dev", "idempotency_key": "k-ov", "acknowledge_override": true}
-	out, res := previewThenConfirm(t, s, acked)
-	if res.IsError || out.Result == nil {
-		t.Fatalf("acknowledged confirm: %q", resultText(res))
-	}
-	if !h.backend.lastRequest().GetAllowOverride() || h.backend.writeCount() != 1 {
-		t.Errorf("acknowledged confirm: allow_override=%v writes=%d", h.backend.lastRequest().GetAllowOverride(), h.backend.writeCount())
+	if h.backend.lastRequest().GetAllowOverride() {
+		t.Error("in-chart preview set allow_override")
 	}
 }
 
