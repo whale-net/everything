@@ -320,9 +320,9 @@ func TestParameterNotesCoverFixedPartsAndNoParameterModels(t *testing.T) {
 		assert.Containsf(t, m.NoParametersNote, "no adjustable sizes", "model %s NoParametersNote must say it has no adjustable sizes", id)
 	}
 
-	smartPot, ok := ByID("smart_pot")
+	sensorBox, ok := ByID("pot_sensor_box")
 	require.True(t, ok)
-	assert.Containsf(t, smartPot.FixedNote, "mux bay", "smart_pot must state the mux bay is fixed")
+	assert.Containsf(t, sensorBox.FixedNote, "mux holder", "pot_sensor_box must state the mux holder is fixed")
 
 	for _, id := range []string{"hub_body", "hub_body_terminal"} {
 		m, ok := ByID(id)

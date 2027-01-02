@@ -9,7 +9,7 @@ sensor box. Read it once before printing, then follow the steps in order.
 
 - `smart_pot.stl` — outer shell, mux bay with side ports, and optional rim
   expansion rails
-- `pot_sensor_box.stl` — add-on sensor box that slides onto a rim rail
+- `pot_sensor_box.stl` — add-on module that slides onto a rim rail: sensor box plus merged mux holder
 - `pot_sensor_lid.stl` — vented friction-fit lid for the sensor box
 - `cable_blank.stl` — optional blank for an unused cable slot
 - `power_blank.stl` — optional blank for the power-in slot
@@ -81,8 +81,9 @@ puddle.
 
 ![The add-on sensor box with the SHT31-D and BH1750 inside and the vented lid lifted off](smart-pot-sensor-box.png)
 
-The sensor box is a separate part that slides down a rim expansion rail. With it
-off the pot, facing its open front toward you:
+The add-on module slides down a rim expansion rail and carries both the sensor
+box and the TCA9548A mux holder under it. With it off the pot, facing its open
+front toward you:
 
 | Position | Board | Lead exit |
 | --- | --- | --- |
@@ -97,7 +98,9 @@ off the pot, facing its open front toward you:
 3. Thread the soil-probe cable through the Ø6 top exit and stand the probe in
    the liner.
 4. Press the vented lid into the opening, plate flush with the box face.
-5. Slide the box down onto a rim expansion rail until it seats on the stop shelf.
+5. Screw the TCA9548A onto the four bosses in the lower mux holder.
+6. Slide the module down onto a rim expansion rail until it seats on the stop
+   shelf, and feed the main bus out the power slot.
 
 ## 5. Wire it up
 

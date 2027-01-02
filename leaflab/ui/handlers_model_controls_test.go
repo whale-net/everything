@@ -121,7 +121,7 @@ func TestModelsRoute_EachDetailShowsItsDeclaredControls(t *testing.T) {
 		assert.True(t, withoutParameters[id], "%s must say it has no adjustable sizes", id)
 	}
 	assert.Equal(t, 3, len(fixedNotes), "fixed statements are present where declared")
-	for _, id := range []string{"smart_pot", "hub_body", "hub_body_terminal"} {
+	for _, id := range []string{"pot_sensor_box", "hub_body", "hub_body_terminal"} {
 		assert.True(t, fixedNotes[id], "%s must state its fixed parts", id)
 	}
 }

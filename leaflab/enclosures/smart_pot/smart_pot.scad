@@ -1,10 +1,9 @@
 // Smart-pot outer shell — a fluted outer extrusion around a round inner
 // cavity, sized for a dark nursery-pot liner. Prints upright (base first) with
-// no supports: every protruding feature has a 45° underside chamfer. One side
-// carries the TCA9548A mux bay with side cable slots; optional shared dovetail
-// rails at the rim take add-on modules such as the sensor box. Dimensions in mm.
+// no supports: the rim rail undersides are 45° chamfers. Dovetail expansion
+// rails at the rim take add-on modules (the sensor box with its merged mux
+// holder). Dimensions in mm.
 include <mount.scad>
-include <ports.scad>
 
 /* [Pot] */
 floor_thick = 2.4;        // Solid floor above the arched underside
@@ -22,29 +21,6 @@ standoff_h = 6;           // Raises the liner above runoff
 standoff_d = 9;
 standoff_ring_d = 64;     // Diameter across opposite standoffs
 standoff_n = 4;
-
-/* [Mux bay — TCA9548A HW-617, side mounted] */
-bay_inner_w = 34;         // Y, clears the 21.4 mm board
-bay_inner_h = 38;         // Z, clears the 31.5 mm board
-bay_inner_depth = 20;     // X, clears the 6 mm header plus board
-bay_wall = 2.4;
-board_standoff = 4.0;     // Boss height behind the mux PCB
-board_w = 21.4;           // TCA9548A PCB width (short edge)
-board_h = 31.5;           // TCA9548A PCB length (long edge)
-board_hole_inset = 4.5;   // M3 holes, diagonal corners
-screw_d = 2.8;            // M3 self-tapping pilot
-
-// Derived: the bay's top wall hangs just under the rail stop shelf, and its
-// underside is a 45° chamfer from the shell out to the bay face.
-bay_top_z = mount_z0 - mount_stop_t - 1.0;
-bay_z = bay_top_z - (bay_inner_h/2 + bay_wall);
-bay_x_back = r_crest(bay_top_z) + 2;
-bay_outer_x = bay_x_back + bay_inner_depth;
-bay_ow = bay_inner_w + 2*bay_wall;
-bay_oh = bay_inner_h + 2*bay_wall;
-bay_bottom_z = bay_z - bay_oh/2;
-bay_cav0 = bay_x_back + board_standoff;
-port_x = bay_x_back + bay_inner_depth/2 + board_standoff/2;
 
 /* [Quality] */
 $fn = 96;
@@ -96,65 +72,11 @@ module standoffs() {
             cylinder(d = standoff_d, h = standoff_h);
 }
 
-module bay_solid() {
-    // Starts deep inside the wall; the round cavity trims the inside later.
-    x0 = r_in(bay_z) - 2;
-    x1 = bay_outer_x;
-    ow = bay_ow;
-    oh = bay_oh;
-    translate([x0, -ow/2, bay_z - oh/2]) cube([x1 - x0, ow, oh]);
-    // 45° underside chamfer from the shell out to the bay face, so the bay
-    // prints upright without supports.
-    xc = r_mid(bay_bottom_z) - 1;
-    run = x1 - xc;
-    translate([0, ow/2, bay_bottom_z])
-        rotate([90, 0, 0])
-            linear_extrude(height = ow)
-                polygon([[xc, -run], [x1, 0], [xc, 0]]);
-    // Screw bosses around the four M3 holes.
-    for (sy = [-1, 1], sz = [-1, 1])
-        translate([bay_x_back, sy * (board_w/2 - board_hole_inset),
-                   bay_z + sz * (board_h/2 - board_hole_inset)])
-            rotate([0, 90, 0]) cylinder(d = 6.5, h = board_standoff);
-}
-
-module bay_cavity() {
-    translate([bay_cav0, -bay_inner_w/2, bay_z - bay_inner_h/2])
-        cube([bay_outer_x - bay_cav0 + eps, bay_inner_w, bay_inner_h]);
-}
-
-module bay_side_slot(yside, xc, zc, w, h) {
-    // Cuts one port through one side wall of the bay.
-    y = yside > 0 ? bay_inner_w/2 - 0.5
-                  : -(bay_inner_w/2 + bay_wall) - 0.5;
-    translate([xc - w/2, y, zc - h/2])
-        cube([w, bay_wall + 1, h]);
-}
-
-module bay_slots() {
-    // Cable slots on both walls, and one special larger power-in slot on the
-    // -Y wall between the two cable slots.
-    for (ys = [-1, 1], zs = [-1, 1])
-        bay_side_slot(ys, port_x,
-                      bay_z + zs * (bay_inner_h/2 - port_h/2 - 2.5),
-                      port_w, port_h);
-    bay_side_slot(-1, port_x, bay_z, power_w, power_h);
-}
-
-module bay_screw_holes() {
-    for (sy = [-1, 1], sz = [-1, 1])
-        translate([bay_cav0 - 6,
-                   sy * (board_w/2 - board_hole_inset),
-                   bay_z + sz * (board_h/2 - board_hole_inset)])
-            rotate([0, 90, 0]) cylinder(d = screw_d, h = 6 + eps);
-}
-
 module smart_pot() {
     color("burlywood") {
         difference() {
             union() {
                 pot_outer_solid();
-                bay_solid();
                 for (a = mount_angles)
                     mount_at(a) mount_rail();
             }
@@ -162,9 +84,6 @@ module smart_pot() {
             bottom_arch_cut();
             foot_socket_cuts();
             translate([0, 0, -eps]) cylinder(d = drain_d, h = floor_t + 2*eps);
-            bay_cavity();
-            bay_slots();
-            bay_screw_holes();
         }
         standoffs();
     }
