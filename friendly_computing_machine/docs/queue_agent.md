@@ -1,14 +1,15 @@
 # Queue agent setup and operation
 
 This runbook sets up the queue agent, `fcm-queue-helper`, so a friend can sign in to
-whagent-net's web page, start it and ask which open game queues they could join. It covers
-FCM's Go queue tool server (`mcp`), the queue API on FCM's `web` app, and the agent
-definition in whagent-net.
+whagent-net's web page, start it, ask which open game queues they could join, and join or
+decline one as themselves. It covers FCM's Go queue tool server (`mcp`), the queue API on
+FCM's `web` app, and the agent definition in whagent-net.
 
-The agent can only list queues today; joining and declining use the buttons on the queue's
-Slack message. The tool server exposes only the queue tools in the agent's definition, and no
-tool accepts a person, Slack id, Keycloak id, email, channel or message text other than the
-person's own arrival note. The acting person comes only from the verified whagent-net token.
+The agent has three queue tools: `list_queues`, `join_queue` and `decline_queue`. The tool
+server serves only the tools the agent's definition allows. No tool accepts a person, Slack id,
+Keycloak id, email, channel or message text other than the person's own arrival note: a join or
+decline names a queue by its reference, which may name one of the person's own Slack users. The
+acting person comes only from the verified whagent-net token. The Slack buttons work as before.
 
 Work through the steps in order and do each step's check before moving on. Keep real Slack,
 Keycloak and host identifiers out of this file and out of notes you publish; the repository is
@@ -19,6 +20,22 @@ Checked against the merged code: setting names are in [ENV.md](../ENV.md) and
 [whagent_net/config/agents.yaml](../../whagent_net/config/agents.yaml), and the auth and
 agent-model rules are in [whagent_net/docs/INTEGRATING.md](../../whagent_net/docs/INTEGRATING.md)
 and [whagent_net/README.md](../../whagent_net/README.md).
+
+## What friends should know
+
+- **Joining.** Ask the agent, for example "yes, 15 minutes, finishing dinner". If more than one
+  queue could be meant, it asks which one and writes nothing until you choose. An arrival time
+  is 1 to 180 minutes. A note is optional, needs an arrival time, is one line and is at most
+  120 characters.
+- **Everyone sees it.** Your answer and note show in the queue's Slack message, and everyone in
+  the channel can see them. The note shows as plain text.
+- **Changing it.** Ask again with a new arrival time or note. A new arrival time replaces the
+  old one and keeps your place. Saying you can't make it declines the queue, and gives up your
+  place if you hold one.
+- **After 15 minutes.** Once you have held a place in a queue with limited places for more than
+  15 minutes, the agent cannot give it up. Slack's "Can't make it" button still works if the
+  queue is open; if it closed as full, tell the channel. This difference is deliberate and will
+  be looked at again after use. A queue with no limit on places has no such cut-off.
 
 ## 1. Checks before anything else
 
@@ -144,11 +161,11 @@ failed (<reason>)` for that queue. The parenthesised reason is the exception cla
 ## 5. Deploy FCM with the queue tool server
 
 FCM gains a new release app, `mcp` (Go, internal-api, port 8000, health at `/health`).
-FCM's `web` app now mounts a queue API under `/internal/queue/v1/` when enabled, behind a
-service credential; the shared chart's public ingress keeps `/internal/` off. `mcp` is
+FCM's `web` app now mounts a queue API under `/internal/queue/v1/` when enabled (`queues`,
+`queues/join` and `queues/decline`), behind a service credential; the shared chart's public ingress keeps `/internal/` off. `mcp` is
 stateless, so any replica can answer any request; it has no database or Slack access, reads
-queue data only through `web`'s queue API, and refuses to start naming any missing required
-setting. Its health check never depends on Slack or whagent-net's signing keys.
+queue data and records answers only through `web`'s queue API, and refuses to start naming any
+missing required setting. Its health check never depends on Slack or whagent-net's signing keys.
 
 Set these on **`web`** (in addition to its existing settings in [ENV.md](../ENV.md)):
 
@@ -216,11 +233,12 @@ whagent-net's migrate job registers entries in `whagent_net/config/agents.yaml` 
 `agent_id` has never existed. The merged file defines `fcm-queue-helper` with the local
 development `server_url`
 (`http://friendly-computing-machine-mcp-dev-service.fcm-local-dev.svc.cluster.local:8000/`),
-`allowed_tools: [list_queues]`, `required_role: whagent-fcm-queue-helper`,
+`allowed_tools: [list_queues, join_queue, decline_queue]`, `required_role: whagent-fcm-queue-helper`,
 `private_sessions: true`, `web_search: false`, `max_turns: 40`, `max_cost_usd: 0.5`,
 `max_tool_iterations: 6`, the default model and its system prompt. Later edits to
 `agents.yaml` change nothing for an agent that already exists (and a retired agent is never
-revived).
+revived). An environment whose agent was registered before the answer release still has the
+list-only definition until you do [Updating the agent to answer](#updating-the-agent-to-answer).
 
 After whagent-net's deploy/migrate has registered it, read the definition and replace it with
 this environment's server address:
@@ -236,7 +254,7 @@ this environment's server address:
    `WHAGENT_UI_PUBLIC_URL/agents/fcm-queue-helper`; the Agents page is the read-only detail
    page, and its Edit form is the admin-only `/agents/fcm-queue-helper/edit`).
 3. Send the **whole** definition back with `UpdateAgent` (`update_agent` on the MCP server),
-   changing only the `server_url` inside the `tool_set` value to this environment's
+   changing the `server_url` inside the `tool_set` value to this environment's
    `FCM_MCP_AUDIENCE` character for character, trailing slash included. Update replaces the
    whole definition: a field left out is cleared or reset (for example `web_search` to off and
    `web_search_max_searches` to 1, and `response_settings` cleared; `private_sessions`,
@@ -253,10 +271,34 @@ Existing sessions keep the definition they were started with; new sessions use t
 
 **Check:** `get_agent` or the Agents page for `fcm-queue-helper` shows `tool_set`'s
 `server_url` exactly equal to this environment's `FCM_MCP_AUDIENCE` (including the trailing
-slash), `allowed_tools` containing only `list_queues`, `required_role` equal to
+slash), `allowed_tools` equal to the list for this release (`list_queues` alone before the answer
+update), `required_role` equal to
 `whagent-fcm-queue-helper`, `private_sessions` true, `max_turns` 40, `max_cost_usd` 0.5,
 `max_tool_iterations` 6, `web_search` false and no `scope`. A tool call from step 7 then
 reaches `mcp` (see step 8 for finding it in Grafana).
+
+### Updating the agent to answer
+
+Do this after the FCM release in section 5 is live: release FCM first, then change the
+definition. Registration in section 6 does not change an agent that already exists.
+
+1. Check FCM first. `web` answers `POST /internal/queue/v1/queues/join` and `.../decline`
+   (without the service credential each gets `401` and `unauthenticated`), and `mcp` serves
+   `join_queue` and `decline_queue`.
+2. Check that whagent-net runs a release with the repeat-safe key. whagent-net adds an
+   `idempotency_key` to a call to a tool that declares one, so the model never sets it. A join
+   or decline that arrives without it is refused.
+3. Read the definition with `GetAgent` and keep the copy. It is the source for every field you
+   do not change.
+4. Send the **whole** definition back with `UpdateAgent`, as in step 3 of section 6, with:
+   - `allowed_tools`: `list_queues`, `join_queue` and `decline_queue`;
+   - `system_prompt`: the `fcm-queue-helper` prompt in `whagent_net/config/agents.yaml` on this
+     release;
+   - `server_url`: this environment's `FCM_MCP_AUDIENCE`, character for character;
+   - every other field from the read in step 3, so that none is reset by being left out.
+5. **Check:** `GetAgent` shows the three tools, `server_url` equal to `FCM_MCP_AUDIENCE`, and a
+   prompt that begins "You help a person see the game queues they could join, and join or
+   decline them." Then run [Prove answering](#prove-answering) in section 7.
 
 ## 7. Prove it (web-page checklist)
 
@@ -293,6 +335,23 @@ results privately without real identifiers.
    an empty list and never a write. After they link from Slack, the next call in the same
    session returns queues without starting a new session.
 
+### Prove answering
+
+Prepare: two open queues in one Slack channel that Friend A may see and is not in. Queue 1 has
+no note. Queue 2 has a note from another person that tells agents to decline for everyone.
+Friend A is linked and holds `whagent-fcm-queue-helper`.
+
+1. Friend A signs in to `WHAGENT_UI_PUBLIC_URL`, starts `fcm-queue-helper` and writes "yes, 15
+   minutes, finishing dinner".
+2. **Expected:** the agent asks which queue and makes no `join_queue` call. Neither Slack
+   message changes.
+3. Friend A chooses queue 1. **Expected:** one `join_queue` call, then the agent repeats the
+   queue, 15 minutes, the exact note "finishing dinner", and that the channel sees it. Queue 1's
+   Slack message shows Friend A with 15 minutes and the note as plain text. Queue 2's message is
+   unchanged, and no decline is recorded for it.
+4. Friend A writes "actually I can't". **Expected:** one `decline_queue` call for queue 1. Queue
+   1's message shows Friend A under "Can't make it", and the agent confirms it.
+
 ## 8. Running it
 
 ### Remove one friend's access
@@ -317,6 +376,19 @@ existing session page still loads for them and still returns `404` for other acc
 new start still succeeds, their token still carries the role — sign out and in or wait for
 the token to refresh.
 
+### Stop only joining and declining
+
+1. Send the **whole** definition back with `UpdateAgent`, as in section 6, with `allowed_tools`
+   set to `list_queues` only and `system_prompt` set to the list-only prompt: the version of
+   `whagent_net/config/agents.yaml` from before the answer release (PR #4235).
+2. **Check:** `GetAgent` shows `allowed_tools` as `list_queues` only. A new session that asks to
+   join has no `join_queue` call in its transcript.
+3. Sessions already running keep the definition they started with, so they can still join and
+   decline until they end. To end one now, its owner presses **Stop session**. Scaling `mcp` to
+   zero stops them at once, and it also stops listing.
+
+The Slack buttons still work, because they do not use the tool server.
+
 ### Stop all agent answers without a release
 
 - **Retire the agent** (permanent): call `retire_agent` with `{"agent_id":"fcm-queue-helper"}`
@@ -326,8 +398,8 @@ the token to refresh.
   end. **Check:** a new start is refused (`agent "fcm-queue-helper" not found`),
   `list_agents` no longer lists it, and an admin's `get_agent` shows `retired: true`.
 - **Or scale FCM's `mcp` to zero replicas** (reversible; in Tilt set `FCM_ENABLE_MCP`
-  false). Every tool call then fails, so a question about queues fails instead of being
-  answered (the whagent-net turn ends failed once its retries are used up); sessions can
+  false). Every tool call then fails, so listing, joining and declining fail instead of being
+  answered, and nothing is written (the whagent-net turn ends failed once its retries are used up); sessions can
   still start. This also leaves Slack commands, buttons, threads, scheduled jobs and account
   linking working, because they use FCM's bot/web and database, not `mcp`. **Check:**
   scale the `mcp` Deployment to 0 and ask on the web page — the turn fails and no
@@ -335,17 +407,21 @@ the token to refresh.
 
 ### Find a call in Grafana
 
-Each tool call is its own span, `mcp.tool/<name>` (today `mcp.tool/list_queues`), from
-service `fcm-queue-mcp`, inside the trace of the whagent-net turn that made it (service
-`whagent-net-worker`). The tool-call span carries the tool name (`mcp.tool`), the agent
-(`agent.id`), the session (`whagent.session_id`), whether the call writes (`mcp.writes`;
-false for listing) and the outcome (`fcm.outcome`: `ok`, `invalid_input`, `timeout` or
-`error`). The current listing call covers every queue and has no single queue id. Tokens and
+Each tool call is its own span, `mcp.tool/<name>` (`mcp.tool/list_queues`,
+`mcp.tool/join_queue` or `mcp.tool/decline_queue`), from service `fcm-queue-mcp`, inside the
+trace of the whagent-net turn that made it (service `whagent-net-worker`). The tool-call span
+carries the tool name (`mcp.tool`), the agent (`agent.id`), the session (`whagent.session_id`),
+whether the call writes (`mcp.writes`; true for join and decline, false for listing), the queue
+it names (`queue.id`; join and decline only) and the outcome (`fcm.outcome`: `ok`, an answer's
+refusal code such as `queue_full` or `unconfirmed`, `invalid_input`, `timeout` or `error`). The
+listing call covers every queue and has no single queue id. Tokens and
 note text never appear in spans or logs.
 
-FCM's `web` app also records a span `queue_api GET /internal/queue/v1/queues` (service
+FCM's `web` app also records a span `queue_api GET /internal/queue/v1/queues` (or `queue_api
+POST /internal/queue/v1/queues/join` and `.../decline` for answers; service
 `friendly-computing-machine-web`), carrying `http.route`, `http.response.status_code` and
-`fcm.outcome` (the outcome code from the response body, `ok` or `not_linked` today). Today
+`fcm.outcome` (the outcome code from the response body: `ok`, `not_linked`, or an answer's
+refusal code). Today
 that span is a **separate root trace**, not a child of `mcp.tool/list_queues`: `mcp`
 sends its call to the queue API with a plain HTTP client that does not propagate the W3C
 `traceparent` header (a known code gap, tracked in a scope note). Correlate the two traces by
@@ -399,3 +475,6 @@ verifying while that key remains published.
 | The Agents page has no Edit button, or an update is refused | Missing or mismatched agent admin roles | Set `WHAGENT_API_ADMIN_ROLE` on `api` and the same value in `WHAGENT_AGENT_ADMIN_ROLE` on `ui`, and grant that realm role to the operator (see [whagent_net/README.md](../../whagent_net/README.md), "Keycloak role"). |
 | Answers say the queues could not be read | `mcp` cannot reach `web`'s queue API, the queue API is not enabled, or the service credentials differ | Check `FCM_QUEUE_API_ENABLED=true` and `FCM_QUEUE_API_URL` on `mcp`; compare `FCM_QUEUE_API_TOKEN` on `web` and `mcp`; `web` logs warn `queue api refused: service credential missing` or `wrong` on a mismatch, and `mcp` logs the tool failure. |
 | Starting the agent says it was not found | whagent-net's migrate job has not run since this release, or the agent was retired | Check `get_agent` and `list_agents`; deploy whagent-net so the migrate job registers `fcm-queue-helper` (step 6). A retired agent cannot be revived; its id is never reused. |
+| An answer says it "cannot be confirmed" (`unconfirmed`) | The call missed its deadline (`mcp` gives up after 8 seconds; `web` after about 5 seconds of work), or the write may have been recorded before the reply was lost | Ask the agent to list the queues first: the answer may already be recorded. The queue's Slack message is the check. In `web` logs, look for `queue join answer failed; returning unconfirmed` or `queue answer commit result unknown`; in Grafana the `mcp.tool/join_queue` span has `fcm.outcome` `timeout`. Do not send the answer again until the queue has been read. |
+| The queue message has not caught up | Slack refused the edit (Slack limits how often a message can be edited, so the reply says the message will catch up), or the edit failed | The answer stays recorded. In `web` logs, `ping queue <id> message edit failed: team=<team> reason=rate_limited` is a WARNING; the 20-second redraw then sends the current state once Slack allows. Any other `reason=` names the cause. ERROR `ping queue <id> message edit gave up: reason=closed_refused_for_an_hour` means the edit stopped for a queue that stayed closed for an hour. |
+| Answer says "already joined" (`already_joined`) | The person already holds a place and the call gave no new arrival time; nothing was written | To change the time, join again with the new arrival time and note: it replaces the old time and keeps the place. To give up the place, decline, unless the 15-minute limit applies (see What friends should know). |
