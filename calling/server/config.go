@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/whale-net/everything/calling/keycloak"
 	"github.com/whale-net/everything/calling/ui"
 )
 
@@ -33,6 +34,8 @@ type serverConfig struct {
 	OIDCRedirectURL  string
 	SessionSecret    string
 	OperatorRole     string
+
+	KeycloakNumberAttribute string
 
 	FakeTwilio          bool
 	TwilioBaseURL       string
@@ -85,6 +88,8 @@ func loadConfig() (serverConfig, error) {
 		CallbackBaseURL:     getEnv("CALLING_CALLBACK_BASE_URL", ""),
 		TwimlURL:            getEnv("CALLING_TWIML_URL", ""),
 	}
+
+	cfg.KeycloakNumberAttribute = getEnv("CALLING_KEYCLOAK_NUMBER_ATTRIBUTE", keycloak.DefaultNumberAttribute)
 
 	var err error
 	if cfg.RingSeconds, err = envInt("CALLING_RING_SECONDS", defaultRingSeconds); err != nil {

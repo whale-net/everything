@@ -1,0 +1,46 @@
+load("@rules_go//go:def.bzl", "go_test")
+
+# Uses real Postgres via dbtest; CI discovers this target in test-database.
+go_test(
+    name = "privacy_conformance_test",
+    size = "large",
+    srcs = [
+        "privacy_conformance_test.go",
+        "privacy_fixture_test.go",
+        "privacy_scan_test.go",
+    ],
+    data = ["//calling/server"],
+    env = {"CALLING_TEST_BINARY": "$(rlocationpath //calling/server)"},
+    tags = [
+        "external",
+        "integration",
+        "manual",
+        "no-cache",
+        "no-sandbox",
+        "requires-network",
+    ],
+    deps = [
+        "//calling/dial",
+        "//calling/fakes",
+        "//calling/live",
+        "//calling/migrate/schema",
+        "//calling/store",
+        "//calling/twilio",
+        "//calling/ui",
+        "//libs/go/dbtest",
+        "//libs/go/migrate",
+        "//whagent_net/protos:whagentpb",
+        "@com_github_google_uuid//:uuid",
+        "@com_github_gorilla_websocket//:websocket",
+        "@com_github_jackc_pgx_v5//:pgx",
+        "@com_github_jackc_pgx_v5//stdlib",
+        "@com_github_stretchr_testify//require",
+        "@io_opentelemetry_go_proto_otlp//collector/logs/v1:logs",
+        "@io_opentelemetry_go_proto_otlp//collector/trace/v1:trace",
+        "@org_golang_google_grpc//:grpc",
+        "@org_golang_google_grpc//metadata",
+        "@org_golang_google_protobuf//encoding/protojson",
+        "@org_golang_google_protobuf//proto",
+        "@rules_go//go/runfiles",
+    ],
+)

@@ -21,12 +21,39 @@ role named by `CALLING_OPERATOR_ROLE`; a session with missing roles is refused.
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `AUTH_MODE` | `none` | `none` (local dev synthetic htmxauth user carrying all roles) or `oidc` (Keycloak sign-in; requires the `CALLING_OIDC_*` variables) |
-| `SECRET_KEY` | `dev-secret-key-change-in-production` | Secret used to encrypt htmxauth's database-backed session tokens |
+| `SECRET_KEY` | `dev-secret-key-change-in-production` | Set a deployment secret (**secret**) shared across replicas to encrypt htmxauth's database-backed session tokens |
 | `CALLING_OIDC_ISSUER` | `""` | Keycloak realm issuer; required with `AUTH_MODE=oidc`, and also the issuer stamped on every calling identity. Local Tilt sets `dev-issuer` |
-| `CALLING_OIDC_CLIENT_ID` | `""` | Keycloak client id, required with `AUTH_MODE=oidc` |
-| `CALLING_OIDC_CLIENT_SECRET` | `""` | Keycloak client secret (**secret**), required with `AUTH_MODE=oidc` |
-| `CALLING_OIDC_REDIRECT_URI` | `http://localhost:8086/auth/callback` | Redirect URI registered on the Keycloak client |
+| `CALLING_OIDC_CLIENT_ID` | `""` | Set to `calling-web` with `AUTH_MODE=oidc`; not a service account |
+| `CALLING_OIDC_CLIENT_SECRET` | `""` | Applied `calling-web` client secret (**secret**), required with `AUTH_MODE=oidc` |
+| `CALLING_OIDC_REDIRECT_URI` | `http://localhost:8086/auth/callback` | Exact public operator-page URI ending in `/auth/callback`, registered on `calling-web` |
 | `CALLING_OPERATOR_ROLE` | `calling-operator` | Realm role required on every operator page route and action; missing roles fail closed with 403 |
+
+For deployed operator sign-in, set `AUTH_MODE=oidc`. Use the applied
+Keycloak realm issuer as `CALLING_OIDC_ISSUER` (`https://<host>[/<prefix>]/realms/<realm>`).
+`calling-web` must include realm roles in the ID token so calling can check
+`CALLING_OPERATOR_ROLE` (`calling-operator`). Do not map the tester number
+into any token or user-info response.
+
+### Tester number lookup (Keycloak Admin API)
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `CALLING_KEYCLOAK_NUMBER_ATTRIBUTE` | `calling_phone_number` | Keycloak user attribute to read by user ID immediately before dialling |
+
+For a real lookup, leave `CALLING_FAKE_WHAGENT=false` and set
+`CALLING_OIDC_ISSUER`, `CALLING_WHAGENT_CLIENT_ID` (`calling-dev` in dev,
+`calling-prod` in prod), and `CALLING_WHAGENT_CLIENT_SECRET` (the applied
+secret for that service account, not `calling-web`). The applied profile
+key is `calling_phone_number`; no override or separate admin secret is needed.
+The service accounts have `realm-management` → `view-users` for admin reads;
+do not grant `manage-users`.
+
+Calling requests a client-credentials token at
+`<issuer>/protocol/openid-connect/token` and reads exactly one user at
+`<host>[/<prefix>]/admin/realms/<realm>/users/<user-id>`. It reads the configured
+key in `attributes` at dial time and keeps no copy. The admin lookup derives
+its URLs from the issuer; `CALLING_WHAGENT_TOKEN_URL` is only for whagent-net.
+Keep admin event representations disabled so the number is not recorded there.
 
 ### Twilio, dialing and endings
 
@@ -39,7 +66,7 @@ role named by `CALLING_OPERATOR_ROLE`; a session with missing roles is refused.
 | `CALLING_AGENT_ID` | `""` | whagent-net agent id used for test sessions (dialing refuses when unset) |
 | `CALLING_FROM_NUMBER` | `""` | Twilio number calls are placed from (dialing refuses when unset) |
 | `CALLING_CALLBACK_BASE_URL` | `""` | Public base URL Twilio uses for callbacks and signed addresses |
-| `CALLING_TWIML_URL` | `""` | TwiML URL sent on each dial |
+| `CALLING_TWIML_URL` | `""` | Public URL for calling's signed `/twiml` endpoint; it returns the ConversationRelay address under `CALLING_CALLBACK_BASE_URL` |
 | `CALLING_RING_SECONDS` | `30` | Ring timeout sent on each dial |
 | `CALLING_MAX_SECONDS` | `600` | Maximum call length sent on each dial |
 | `CALLING_DAILY_MAX_CALLS` | `0` | Daily call limit; `0` refuses every start with "daily limits not set" |
@@ -54,8 +81,8 @@ role named by `CALLING_OPERATOR_ROLE`; a session with missing roles is refused.
 | `CALLING_WHAGENT_ADDR` | `""` | whagent-net gRPC address (unused when `CALLING_FAKE_WHAGENT=true`) |
 | `CALLING_WHAGENT_AUTH_MODE` | `none` | `none` or `oidc` for calling's service-account connection to whagent-net |
 | `CALLING_WHAGENT_TOKEN_URL` | `""` | OIDC token URL for client-credentials auth when `CALLING_WHAGENT_AUTH_MODE=oidc` |
-| `CALLING_WHAGENT_CLIENT_ID` | `""` | Service-account client id for whagent-net |
-| `CALLING_WHAGENT_CLIENT_SECRET` | `""` | Service-account client secret (**secret**) for whagent-net |
+| `CALLING_WHAGENT_CLIENT_ID` | `""` | Applied service-account client id for whagent-net and Keycloak Admin API (`calling-dev` or `calling-prod`) |
+| `CALLING_WHAGENT_CLIENT_SECRET` | `""` | Applied secret (**secret**) for that service account; used by whagent-net and the Keycloak Admin API lookup |
 
 ## migrate
 

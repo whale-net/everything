@@ -1,0 +1,14 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "keycloak",
+    srcs = ["numbers.go"],
+    importpath = "github.com/whale-net/everything/calling/keycloak",
+    visibility = ["//calling/server:__pkg__"],
+)
+
+go_test(
+    name = "keycloak_test",
+    srcs = ["numbers_test.go"],
+    embed = [":keycloak"],
+)

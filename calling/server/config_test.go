@@ -17,6 +17,7 @@ func clearCallingServerEnv(t *testing.T) {
 		"CALLING_OIDC_ISSUER", "CALLING_OIDC_CLIENT_ID",
 		"CALLING_OIDC_CLIENT_SECRET", "CALLING_OIDC_REDIRECT_URI",
 		"SECRET_KEY", "CALLING_OPERATOR_ROLE",
+		"CALLING_KEYCLOAK_NUMBER_ATTRIBUTE",
 		"CALLING_FAKE_TWILIO", "CALLING_TWILIO_BASE_URL",
 		"CALLING_TWILIO_ACCOUNT_SID", "CALLING_TWILIO_AUTH_TOKEN",
 		"CALLING_FAKE_WHAGENT", "CALLING_FAKE_TESTER_NUMBER",
@@ -49,6 +50,9 @@ func TestCallingServerLoadConfigDefaults(t *testing.T) {
 	if cfg.OperatorRole != ui.DefaultOperatorRole {
 		t.Errorf("OperatorRole = %q, want %q", cfg.OperatorRole, ui.DefaultOperatorRole)
 	}
+	if cfg.KeycloakNumberAttribute != "calling_phone_number" {
+		t.Errorf("KeycloakNumberAttribute = %q, want calling_phone_number", cfg.KeycloakNumberAttribute)
+	}
 	if cfg.OIDCRedirectURL != defaultRedirectURL {
 		t.Errorf("OIDCRedirectURL = %q, want %q", cfg.OIDCRedirectURL, defaultRedirectURL)
 	}
@@ -79,6 +83,7 @@ func TestCallingServerLoadConfigLocalFakeStack(t *testing.T) {
 	t.Setenv("SECRET_KEY", "dev-secret-key")
 	t.Setenv("CALLING_OIDC_ISSUER", "dev-issuer")
 	t.Setenv("CALLING_OPERATOR_ROLE", "calling-operator")
+	t.Setenv("CALLING_KEYCLOAK_NUMBER_ATTRIBUTE", "test-phone-attribute")
 	t.Setenv("CALLING_FAKE_TWILIO", "true")
 	t.Setenv("CALLING_FAKE_WHAGENT", "true")
 	t.Setenv("CALLING_FAKE_TESTER_NUMBER", "+447700900123")
@@ -100,6 +105,9 @@ func TestCallingServerLoadConfigLocalFakeStack(t *testing.T) {
 	}
 	if cfg.AuthMode != "none" {
 		t.Errorf("AuthMode = %q, want none", cfg.AuthMode)
+	}
+	if cfg.KeycloakNumberAttribute != "test-phone-attribute" {
+		t.Errorf("KeycloakNumberAttribute = %q, want test-phone-attribute", cfg.KeycloakNumberAttribute)
 	}
 	if !cfg.FakeTwilio || !cfg.FakeWhagent {
 		t.Errorf("fake flags = %v/%v, want true", cfg.FakeTwilio, cfg.FakeWhagent)

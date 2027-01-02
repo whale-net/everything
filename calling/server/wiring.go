@@ -11,6 +11,8 @@ import (
 	"github.com/whale-net/everything/calling/callend"
 	"github.com/whale-net/everything/calling/dial"
 	"github.com/whale-net/everything/calling/fakes"
+	"github.com/whale-net/everything/calling/keycloak"
+	"github.com/whale-net/everything/calling/live"
 	"github.com/whale-net/everything/calling/store"
 	"github.com/whale-net/everything/calling/twilio"
 	"github.com/whale-net/everything/calling/ui"
@@ -20,10 +22,11 @@ import (
 )
 
 // serverRuntime is the wired application: the operator page, Twilio callbacks
-// and the ending sweep, plus the resources they own.
+// the live relay and the ending sweep, plus the resources they own.
 type serverRuntime struct {
 	app       *ui.App
 	callbacks *callend.Callbacks
+	live      *live.Server
 	ender     *callend.Service
 	closes    []func()
 }
@@ -125,7 +128,12 @@ func buildServerApp(ctx context.Context, cfg serverConfig) (*serverRuntime, erro
 	}, nil)
 
 	var sessions dial.Sessions = unconfiguredSessions{}
-	var numbers dial.NumberSource
+	var numbers dial.NumberSource = keycloak.New(keycloak.Config{
+		Issuer:          cfg.OIDCIssuer,
+		ClientID:        cfg.WhagentClientID,
+		ClientSecret:    cfg.WhagentClientSecret,
+		NumberAttribute: cfg.KeycloakNumberAttribute,
+	}, nil)
 	switch {
 	case cfg.FakeWhagent:
 		fakeWhagent, err := fakes.NewWhagentNet()
@@ -174,7 +182,9 @@ func buildServerApp(ctx context.Context, cfg serverConfig) (*serverRuntime, erro
 	endSvc := callend.New(st, sessions, twilioClient, callend.Config{
 		PublicBaseURL: cfg.CallbackBaseURL,
 	}, nil)
-	callbacks := callend.NewCallbacks(endSvc, twilio.NewSignatureChecker(twilioAuthToken))
+	checker := twilio.NewSignatureChecker(twilioAuthToken)
+	callbacks := callend.NewCallbacks(endSvc, checker)
+	liveServer := live.NewServer(st, endSvc, checker, live.Config{PublicBaseURL: cfg.CallbackBaseURL}, nil)
 
 	app := ui.New(ui.Config{
 		OperatorRole: cfg.OperatorRole,
@@ -189,6 +199,7 @@ func buildServerApp(ctx context.Context, cfg serverConfig) (*serverRuntime, erro
 	return &serverRuntime{
 		app:       app,
 		callbacks: callbacks,
+		live:      liveServer,
 		ender:     endSvc,
 		closes:    closes,
 	}, nil
