@@ -13,6 +13,7 @@ from friendly_computing_machine.src.friendly_computing_machine.temporal.whagent.
 )
 from friendly_computing_machine.src.friendly_computing_machine.temporal.whagent.workflow import (
     SESSION_STATE_AWAITING_INPUT,
+    SLACK_ACTIVITY_RETRY,
     SESSION_STATE_CAPPED,
     SESSION_STATE_FAILED,
     SESSION_STATE_RUNNING,
@@ -69,6 +70,10 @@ def test_drain_is_idempotent_until_more_messages_are_queued():
 
     assert first_drain == "only message"
     assert second_drain is None
+
+
+def test_slack_activity_retry_is_fixed_and_bounded():
+    assert SLACK_ACTIVITY_RETRY.maximum_attempts == 3
 
 
 def test_workflow_id_for_thread_is_deterministic():

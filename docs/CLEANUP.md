@@ -12,8 +12,8 @@ GHCR package versions. Dry run is the default. The code is in
 
 ## Running it
 
-> **Retired from CI.** `.github/workflows/cleanup-releases.yml` is disabled
-> and cannot delete tags or packages. Artifact retention is evaluated by the
+> **Removed from CI.** The `.github/workflows/cleanup-releases.yml` workflow
+> has been removed. Artifact retention is evaluated by the
 > App Registry's Temporal archive workflow (`app-registry-archive-evaluation`)
 > and approved deletions run from the admin Archive Queue (`/archive-queue`)
 > via `app-registry-archive-execution` — see

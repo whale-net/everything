@@ -23,6 +23,7 @@ Auth is two layers (see [`whagent_net/docs/INTEGRATING.md`](../../whagent_net/do
 
 - **fcm calls whagent-net as its own service account** (client-credentials grant, `WHAGENT_CLIENT_ID`/`WHAGENT_CLIENT_SECRET` against `WHAGENT_KEYCLOAK_TOKEN_URL`). An agent's `required_role` is checked on this service account, so it doubles as the allowlist of agents fcm may launch.
 - **Every session runs `on_behalf_of` the mentioning user's linked Keycloak identity**, so domain MCP servers authorize tool calls as that user. A mention from an unlinked user gets a one-time "Link my account" prompt and no session; a mention with no Slack user never starts one — fcm never runs an agent as itself.
+- **Delegation needs FCM's `WHAGENT_CLIENT_ID` in whagent-net `api`'s `WHAGENT_ON_BEHALF_OF_ALLOWED_CLIENT_IDS`.** In production that entry is standing only after the supervised production run in [oidc_link_e2e_verification.md](oidc_link_e2e_verification.md) passes; until then, and after a run that fails or cannot be judged, it is not standing. Being listed lets FCM's service account start and continue sessions as any named person — whagent-net checks only that the caller is listed and that an issuer, id and kind are present; FCM alone checks the Slack link. FCM's account still needs the agent's `required_role`, and each tool server applies the named person's own rights. Without the entry, a mention or thread reply gets no error in Slack: it waits, retries silently, and could run if the entry is added later. Remove only FCM's entry from the current list (never empty or overwrite it; LeafLab's setup help has its own) and follow the runbook's later-removal section; the list is read at startup, so each change restarts whagent-net's API.
 
 ## Not `@mention` sessions: `/shitpost`
 
@@ -30,7 +31,9 @@ Shitposter's summon and riff paths also start whagent-net sessions, but they are
 `@mention` sessions and do not go through `slackchannelagentlink`: a `/shitpost` summon runs
 on behalf of the summoning member's linked identity, a thread riff runs on behalf of the
 thread owner, and a scheduled shitpost runs as the FCM service subject with no `on_behalf_of`
-at all (so `WHAGENT_ON_BEHALF_OF_ALLOWED_CLIENT_IDS` is not consulted for scheduled posts).
+at all (so `WHAGENT_ON_BEHALF_OF_ALLOWED_CLIENT_IDS` is not consulted for scheduled posts,
+which keep working without it). Summons and riffs need FCM's allowlist entry; summons are
+tried once.
 An `@mention` summons Shitposter only in a channel with no agent link, since mentions route
 through `slackchannelagentlink`. See [shitposter.md](shitposter.md).
 

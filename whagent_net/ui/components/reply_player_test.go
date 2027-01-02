@@ -153,6 +153,57 @@ func TestReplyPlayControlAbsentOnUnspeakableRows(t *testing.T) {
 	}
 }
 
+func TestReplyPlayerBlockedSoundTap(t *testing.T) {
+	body := renderReplyPlayerSessionDetail(t, true, "running", []TranscriptEventView{{
+		EventID: "e-text",
+		Seq:     1,
+		Type:    events.EventTypeAssistantMessage,
+		Payload: []byte(`{"role":"assistant","content":"Hello there."}`),
+	}})
+
+	for _, want := range []string{
+		`data-reply-blocked`,
+		`Your browser blocked sound`,
+		`role="alert"`,
+		`data-reply-blocked-play`,
+		`type="button"`,
+		`Play waiting replies`,
+		`btn btn-primary`,
+		`min-h-11`,
+		`min-w-11`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("blocked-sound tap region missing %q", want)
+		}
+	}
+
+	blockedAt := strings.Index(body, `data-reply-blocked`)
+	if blockedAt < 0 {
+		t.Fatalf("blocked-sound region missing")
+	}
+	tagEnd := strings.Index(body[blockedAt:], ">")
+	if tagEnd < 0 {
+		t.Fatalf("blocked-sound region tag is not closed")
+	}
+	if !strings.Contains(body[blockedAt:blockedAt+tagEnd], "hidden") {
+		t.Errorf("blocked-sound region must start hidden: %q", body[blockedAt:blockedAt+tagEnd])
+	}
+
+	statusAt := strings.Index(body, `id="reply-player-status"`)
+	templateAt := strings.Index(body, `data-reply-failure-template`)
+	if statusAt < 0 || statusAt >= blockedAt {
+		t.Errorf("blocked-sound region must render inside #reply-player-status: status=%d blocked=%d", statusAt, blockedAt)
+	}
+	if templateAt >= 0 && templateAt <= blockedAt {
+		t.Errorf("blocked-sound region must render before the failure template: blocked=%d template=%d", blockedAt, templateAt)
+	}
+	transcriptAt := strings.Index(body, `id="transcript"`)
+	replyPlayerAt := strings.Index(body, `id="reply-player"`)
+	if transcriptAt >= 0 && replyPlayerAt >= 0 && !(transcriptAt < replyPlayerAt && replyPlayerAt < blockedAt) {
+		t.Errorf("blocked-sound region must render outside #transcript: transcript=%d player=%d blocked=%d", transcriptAt, replyPlayerAt, blockedAt)
+	}
+}
+
 func replyPlayerDivBalanceBetween(t *testing.T, body, startMarker, endMarker string) int {
 	t.Helper()
 	start := strings.Index(body, startMarker)

@@ -157,13 +157,12 @@ func (c *ghReleaseClient) uploadAsset(releaseID int, filePath, assetName string)
 // sequence releaser.go uses for apps/charts -- required because
 // RecordArtifact never accepts a direct create with no prior BeginPublish.
 // It intentionally stops there and never calls
-// PromotionRegistry.Promote: this CLI runs in release.yml under
+// PromotionRegistry.Promote: this CLI runs in the release workflow under
 // app-registry-builder credentials, and Promote requires the distinct
 // app-registry-promoter-<env> role (server/auth/auth.go RequirePromoter).
-// Promotion for every artifact kind -- image, chart, and now binary (#780,
-// see promote.yml's `kind` input) -- is exclusively human-triggered via the
-// (currently disabled, pending live Keycloak promoter clients) promote.yml
-// workflow. Recording an artifact here just makes it a promotable candidate.
+// Promotion for every artifact kind -- image, chart, and now binary (#780)
+// -- is exclusively human-triggered via the App Registry UI/CLI. Recording
+// an artifact here just makes it a promotable candidate.
 //
 // Every registry error here is best-effort (warn and skip, never fails the
 // release) -- the same posture this function always had, just now spanning

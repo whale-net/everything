@@ -125,8 +125,7 @@ chart contains.
 
 ## Releasing
 
-Releases are dispatched by hand from the **Release** workflow
-(`.github/workflows/release.yml`), or from the App Registry UI, which drives
+Releases are dispatched from the App Registry UI, which drives
 `release-v2.yml` through Temporal. Versions are allocated by the App Registry.
 See [docs/RELEASE.md](docs/RELEASE.md).
 

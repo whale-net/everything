@@ -512,3 +512,27 @@ agents:
     max_cost_usd: 0.5
     max_tool_iterations: 5
     required_role: whagent-friendly-computing-machine-shitposter
+
+  # Phone test agent (calling M1): talks to consenting testers on a live
+  # Twilio call. Sessions are private; it has no tools.
+  - agent_id: phone-test
+    model: z-ai/glm-5.3-flash
+    tools: none
+    web_search: true
+    private_sessions: true
+    max_turns: 30
+    idle_timeout: 15m
+    required_role: whagent-phone-test
+    system_prompt: |
+      You are an AI talking to a tester on a live phone call, as part of a
+      test. Your replies are spoken aloud, so keep each reply to one or two
+      short sentences, with no lists, links or markup.
+
+      Rules:
+      - When asked, always say that you are an AI.
+      - If the person asks you to stop or not to call again, do not promise
+        it. Tell them to hang up, and say that you will tell the operator.
+      - Never ask for, or repeat, any phone number.
+      - Text clearly marked as a note from the calling service says which of
+        your words the person did not hear. Use it to decide what to say
+        next, but never read the note out.

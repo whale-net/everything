@@ -236,6 +236,19 @@ announces waiting, recording, transcribing and result messages to screen
 readers. There is one voice service for everyone: no model, language,
 format or voice picker.
 
+A recording also stops by itself once the speaker has finished talking, so
+speaking a prompt needs no second tap on the microphone. The browser reads
+the microphone's loudness about every 50 ms (`AUTO_STOP_SAMPLE_MS`); speech
+counts as heard once it stays above `AUTO_STOP_SPEECH_LEVEL` for about 300
+ms (`AUTO_STOP_SPEECH_MS`), and after that 2 seconds of continuous silence
+(`AUTO_STOP_SILENCE_MS`) ends the recording exactly as the Stop button does,
+with the status message "Recording stopped because you stopped speaking."
+Silence before any speech has been heard never stops a recording, so the
+5-minute limit and Stop and Cancel still apply. There is no setting:
+auto-stop is always on for recordings. The detector is
+`whagent_net/ui/voiceassets/auto_stop.js` and the browser loudness source is
+`whagent_net/ui/voiceassets/level_source.js`.
+
 The finished recording is uploaded to `POST /sessions/{id}/transcriptions`
 as the raw body with its audio content type. Success appends the text
 after whatever is already in the message box and sends nothing, unless the
@@ -279,6 +292,21 @@ control on each assistant reply. The page keeps one audio element for all
 playback, outside `#transcript`, so live transcript updates never interrupt
 it. Two tabs on one session may both play; that is accepted.
 
+Generated speech is kept in the browser's audio store (kind `reply`), one
+entry per part, keyed by the reply event id and its code-point offset, with a
+small metadata object holding the next offset and done flag. Each part lives
+24 hours after it was first stored; replaying a reply reads the kept parts
+without writing them again, so neither replaying nor storing the same part
+again extends that life. A replay starts from the beginning and uses every
+kept part, requesting and storing only a missing or expired part, which also
+covers a reply stopped part-way and played again. Kept reply audio follows
+the same per-user clearing and sign-out removal as recordings; another tab
+signing out stops playback and drops audio held in memory. A failed or full
+store never interrupts playback: that part is requested again next time, and
+with IndexedDB unavailable parts stay in memory for the life of the page.
+Changing the speech model or voice does not replace audio already kept; only
+parts generated after the change use the new settings.
+
 A reply cannot be read aloud when a speech request fails, the audio cannot
 be decoded, or no sound has started within 60 seconds of a part being needed.
 Only that reply shows "Could not be read aloud" and a Retry button beside its
@@ -294,3 +322,36 @@ it counts as starting a reply, so it stops any other reply and is disabled
 while recording. The failed state clears once playback starts, and pressing
 the reply's play control instead starts again from the beginning. Changes are
 announced to screen readers.
+
+Every viewer of a session has a "Read replies aloud" toggle, off until turned
+on and remembered per browser under the preference `read-aloud` for every
+session; signing out does not clear it. While it is on, a reply that arrives
+in the transcript is read aloud as soon as it appears, without waiting for the
+turn to end, one reply at a time and in the order they arrived. Finished,
+stopped and failed replies each move on to the next waiting one, so a reply
+that cannot be spoken shows its Retry while automatic reading carries on with
+the next. Replies already on the page when it loaded, or present when the
+toggle is turned on, are not read. A reply is queued at most once for the
+life of the page, so transcript updates, reconnects and replies that vanish
+and return never read or queue a reply twice, while replies posted during a
+disconnect are each read once, in order. Turning the toggle off stops
+playback and empties the queue; turning it on again does not read those
+replies. Starting a recording stops the current reply, and nothing waiting
+starts until the recording ends or is cancelled; waiting replies stay queued
+and are read then. Pressing play on a waiting reply plays it immediately and
+takes it out of the queue; pressing play on any other reply interrupts the
+current one, and the queue continues after it. Only the reply being played
+requests speech, so waiting replies cost nothing. Two tabs on one session may
+both read aloud; there is no coordination between them. Each listener's
+speech requests are charged to that listener's own account (see "Cost
+records").
+
+Browsers refuse sound until the listener has acted on the page, and Safari
+grants that permission per audio element, so before the first automatic
+reply the page tries a short silent clip on its one audio element. If the
+browser refuses, the reply and any later ones wait without requesting
+speech, and the status region says "Your browser blocked sound" with one
+"Play waiting replies" button. The button unlocks the same element and
+reads the waiting replies in order; later replies then play without a tap.
+Turning the toggle on or pressing any play control also unlocks the element
+and clears that message.
