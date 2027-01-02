@@ -3,9 +3,24 @@ package embed
 // conversationFragment is the panel's conversation body. Messages are escaped
 // text; reply markup is rendered by the render package in a later step.
 templ conversationFragment(view conversationView) {
-	<div id="wa-orb-messages">
+	<div id="wa-orb-messages" class="wa-orb-messages" aria-live="polite">
+		if view.Replaced {
+			<p class="wa-orb-status">Your earlier conversation ended, so this one starts fresh.</p>
+		}
 		for _, m := range view.Messages {
 			<p class="wa-orb-msg" data-role={ m.Role }>{ m.Text }</p>
 		}
+		if view.pending() {
+			<p class="wa-orb-status" role="status">Waiting for a reply.</p>
+		}
+		if view.Error != "" {
+			<p class="wa-orb-status" role="alert">{ view.Error }</p>
+		}
 	</div>
+}
+
+// conversationInputReset empties the message box after an accepted send. It is
+// swapped out of band, so a refused send keeps the unsent text.
+templ conversationInputReset() {
+	<textarea id="wa-orb-input" class="wa-orb-input" name="text" aria-label="Message" rows="2" hx-swap-oob="true"></textarea>
 }

@@ -22,9 +22,16 @@ go_test(
     name = "embed_test",
     size = "small",
     srcs = [
+        "conversation_panel_test.go",
         "guard_test.go",
         "mount_test.go",
     ],
     embed = [":embed"],
-    deps = ["//whagent_net/conversation"],
+    deps = [
+        "//whagent_net/conversation",
+        "//whagent_net/events",
+        "//whagent_net/protos:whagentpb",
+        "@org_golang_google_grpc//codes",
+        "@org_golang_google_grpc//status",
+    ],
 )

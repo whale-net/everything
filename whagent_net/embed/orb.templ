@@ -15,13 +15,17 @@ templ orbButton(open templ.Attributes) {
 		.wa-orb-notice { margin: 0; max-width: 100%; overflow-wrap: anywhere; }
 		.wa-orb-messages { flex: 1 1 auto; min-height: 0; max-width: 100%; overflow-x: hidden; overflow-y: auto; overflow-wrap: anywhere; }
 		.wa-orb-input { display: block; width: 100%; max-width: 100%; min-width: 0; font: inherit; resize: none; }
+		.wa-orb-form { display: flex; flex-direction: column; gap: 0.5rem; min-width: 0; }
+		.wa-orb-send { align-self: flex-end; padding: 0.25rem 0.75rem; font: inherit; color: #fff; background: #1f4d7a; border: 0; border-radius: 0.25rem; cursor: pointer; }
+		.wa-orb-msg { margin: 0.25rem 0; overflow-wrap: anywhere; }
+		.wa-orb-status { margin: 0.25rem 0; color: #444; overflow-wrap: anywhere; }
 	</style>
 	<button type="button" class="wa-orb-button" { open... }>Assistant</button>
 	<div id="wa-orb-panel"></div>
 }
 
-// orbPanel is the panel shell. Its conversation body is filled in later; the
-// standing notice stays visible whenever the panel is open.
+// orbPanel is the panel shell. The conversation body loads on open and the
+// form posts to the same-origin send route; the standing notice stays visible.
 templ orbPanel(prefix string, notice string) {
 	<section class="wa-orb-panel" aria-label="Assistant">
 		<div class="wa-orb-head">
@@ -31,7 +35,10 @@ templ orbPanel(prefix string, notice string) {
 		if notice != "" {
 			<p class="wa-orb-notice">{ notice }</p>
 		}
-		<div class="wa-orb-messages" id="wa-orb-messages"></div>
-		<textarea class="wa-orb-input" aria-label="Message" rows="2" disabled></textarea>
+		<div class="wa-orb-messages" id="wa-orb-messages" hx-get={ prefix + "/conversation" } hx-trigger="load" hx-swap="outerHTML"></div>
+		<form class="wa-orb-form" hx-post={ prefix + "/conversation/send" } hx-target="#wa-orb-messages" hx-swap="outerHTML">
+			<textarea id="wa-orb-input" class="wa-orb-input" name="text" aria-label="Message" rows="2"></textarea>
+			<button type="submit" class="wa-orb-send">Send</button>
+		</form>
 	</section>
 }
