@@ -23,6 +23,7 @@ from friendly_computing_machine.src.friendly_computing_machine.ping.queue_messag
     redraw_queue_message,
 )
 from friendly_computing_machine.src.friendly_computing_machine.ping.queue_render import (
+    render_eta_ping_blocks,
     render_eta_ping_message,
 )
 
@@ -77,11 +78,18 @@ def tick_ping_queues(client, now, session=None):
                 continue
             if not mark_eta_pinged(signup.id, now, session=session):
                 continue
-            queue_client.chat_postMessage(
-                channel=queue.slack_channel_id,
-                thread_ts=queue.slack_message_ts,
-                text=render_eta_ping_message(signup, queue),
-            )
+            post_kwargs = {
+                "channel": queue.slack_channel_id,
+                "thread_ts": queue.slack_message_ts,
+                "text": render_eta_ping_message(signup, queue),
+            }
+            if getattr(signup, "eta_note_plain", False) and getattr(
+                signup, "eta_note", None
+            ):
+                post_kwargs["blocks"] = render_eta_ping_blocks(signup, queue)
+                post_kwargs["unfurl_links"] = False
+                post_kwargs["unfurl_media"] = False
+            queue_client.chat_postMessage(**post_kwargs)
         except Exception:
             logger.exception(
                 "eta ping for signup %s on queue %s failed; continuing",
