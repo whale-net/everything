@@ -261,10 +261,9 @@ func parseInvocation(line, repoRel string, currentArgs []string) (bin Binary, ar
 	// Expand "${ARGS[@]}" if present and currentArgs is populated and not a known dynamic call site
 	var expanded []string
 	hasDynamicArray := false
-	isDynamicFile := strings.HasSuffix(repoRel, "promote.yml")
 	for _, a := range rawArgs {
 		if strings.Contains(a, "ARGS[@]") || strings.Contains(a, "ARGS[*]") {
-			if len(currentArgs) > 0 && !isDynamicFile {
+			if len(currentArgs) > 0 {
 				expanded = append(expanded, currentArgs...)
 			} else {
 				expanded = append(expanded, a)

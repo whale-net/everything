@@ -81,15 +81,13 @@ therefore has a real, populated identifier today — match it against
 `repository` (identical for every artifact published from this repo) or
 `version`/`digest` alone (identify the artifact, not which tool it is).
 
-**Promoting a binary.** Promotion is 100% human-triggered via `promote.yml`
-for every artifact kind — there is no auto-promotion anywhere today, not even
-to dev, and `promote.yml` itself is currently disabled (`if: false`) pending
-live Keycloak promoter clients. `release.yml`'s tool-binary publish step only
-holds `app-registry-builder-*` credentials, which cannot call `Promote`
+**Promoting a binary.** Promotion is 100% human-triggered via the App
+Registry UI/CLI for every artifact kind — there is no auto-promotion anywhere
+today, not even to dev. The removed v1 workflow's tool-binary publish step
+only held `app-registry-builder-*` credentials, which cannot call `Promote`
 (`RequirePromoter` has no builder fallback for any environment), so it
-deliberately stops at `RecordArtifact`. `promote.yml`'s `kind` input accepts
-`binary` alongside `image`/`chart` so tool binaries promote through that same
-reviewed path once it's re-enabled.
+deliberately stops at `RecordArtifact`. Tool binaries promote through the
+same UI/CLI path as images and charts.
 
 ## Required change to `release_app`
 

@@ -36,7 +36,7 @@ is a consequence of that one sentence, or of a specific operational lesson in
 5. **Never hide a failure behind green.** This is a lesson paid for in
    production: issues #547, #570, and the `BeginPublish` chart-repository
    bug all shipped because a masked step-level failure kept a job green
-   (OPERATIONS.md "Recording (automatic, best-effort)"). The UI's job is the
+   (OPERATIONS.md "Recording (automatic)"). The UI's job is the
    opposite of `continue-on-error` — every partial, failed, or stale state
    (build artifact states, recording health, drift) is rendered loud and
    specific, never folded into a generic "OK" or a silent absence.

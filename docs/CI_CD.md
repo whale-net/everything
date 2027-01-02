@@ -12,10 +12,7 @@ it's shaped that way.
 |------|------------------------|---------|---------|
 | `ci.yml` | CI | every `pull_request`, `push` to `main` | Tests, App Registry reconcile |
 | `ci-runtime-check.yml` | CI Runtime Check | daily `schedule` (09:00 UTC), manual | Checks `main` CI runtimes against encoded standards in `tools/scripts/check_ci_runtime.py`; opens/updates a weekly issue on violations |
-| `release.yml` | Release | manual `workflow_dispatch` | Build, push, and tag apps and Helm charts. Frozen to bug fixes while `release-v2.yml` replaces it |
-| `release-v2.yml` | Release v2 | `workflow_dispatch` from the App Registry only | Release path dispatched by Temporal. The `authorize-trigger` job rejects human dispatches |
-| `promote.yml` | Promote (Deprecated) | manual | Disabled (`if: false`). See [App Registry](#app-registry) |
-| `cleanup-releases.yml` | Cleanup Old Releases (Retired) | manual | Retired guard — no delete path; points to the App Registry Temporal archive queue. See [CLEANUP.md](CLEANUP.md) |
+| `release-v2.yml` | Release v2 | `workflow_dispatch` from the App Registry only | Sole release path, dispatched by Temporal. The `authorize-trigger` job rejects human dispatches |
 | `devcontainer-bazel-cache-image.yml` | Bazel Cache Image (POC) | manual | Abandoned experiment. See [BAZEL_CACHE_IMAGE.md](BAZEL_CACHE_IMAGE.md) |
 | `nightly-coverage.yml` | Nightly Coverage | schedule (2 AM ET), manual | Runs `bazel coverage --config=ci` for unit + DB integration tests and uploads to Codecov; skips when no new commits landed on `main` since the last successful run |
 
@@ -53,13 +50,13 @@ gets much more expensive.
 
 ### Why releases build on one runner
 
-`release.yml`'s `release` job loops over every app in the plan
-sequentially on one runner instead of fanning out a matrix. Per-runner
-setup (checkout, `setup-build-env`, cache auth, Docker) takes about 60–90s.
-With a warm remote cache, the per-app build takes 10–30s. A matrix would
-spend most of its minutes repeating setup, and a single runner keeps the
-Bazel server and analysis cache warm between apps. Planning stays in its
-own lightweight `plan-release` job.
+`release-v2.yml`'s `build-release-artifacts` job loops over every artifact in
+the plan sequentially on one runner instead of fanning out a matrix.
+Per-runner setup (checkout, `setup-build-env`, cache auth, Docker) takes
+about 60–90s. With a warm remote cache, the per-artifact build takes 10–30s.
+A matrix would spend most of its minutes repeating setup, and a single runner
+keeps the Bazel server and analysis cache warm between artifacts. Planning
+stays in its own lightweight `plan-release` job.
 
 ## Repository variables
 
@@ -89,38 +86,31 @@ registry's HTTPS endpoint (`vars.APP_REGISTRY_UI_URL`): the version promoted for
 published SHA-256. It outputs `paths`, a JSON map of `<domain>/<app>` to the
 binary's path; callers read it with `fromJSON`.
 
-In `release.yml` and `release-v2.yml`, a `build-release-tools` job probes
-once whether the prebuilt binaries are actually fetchable. If they aren't,
-it builds the tools with Bazel and uploads them as a `release-tools`
-workflow artifact, which later jobs use instead.
+In `release-v2.yml`, a `build-release-tools` job probes once whether the
+prebuilt binaries are actually fetchable. If they aren't, it builds the tools
+with Bazel and uploads them as a `release-tools` workflow artifact, which
+later jobs use instead.
 
-Escape hatches for when that acquisition path breaks:
-
-- `release.yml` has a `use_source_tools` dispatch input that builds the
-  tools from source.
-- `release-v2.yml` has no human input, so it uses the
-  `RELEASE_TOOLS_FALLBACK_TO_SOURCE` variable instead. When it's `true`
-  and a download fails, the job builds the tools from source inline instead
-  of failing. Unset it once downloads work again, because source builds
-  are slower and skip the checksum-verified binaries.
+Escape hatch for when that acquisition path breaks: `release-v2.yml` has no
+human input, so it uses the `RELEASE_TOOLS_FALLBACK_TO_SOURCE` variable. When
+it's `true` and a download fails, the job builds the tools from source inline
+instead of failing. Unset it once downloads work again, because source builds
+are slower and skip the checksum-verified binaries.
 
 ## App Registry
 
-`release.yml`, `release-v2.yml`, and `ci.yml`'s `reconcile-app-registry`
-job talk to the [App Registry](../tools/app_registry/TOC.md). Every call is
-gated on `APP_REGISTRY_CICD_OPT_IN == 'true'`. When it's unset, CI makes no
-registry calls.
+`release-v2.yml` and `ci.yml`'s `reconcile-app-registry` job talk to the
+[App Registry](../tools/app_registry/TOC.md). Every call is gated on
+`APP_REGISTRY_CICD_OPT_IN == 'true'`. When it's unset, CI makes no registry
+calls.
 
-When it's on, recording happens inside `release_helper`, not in separate
-workflow steps. `release-app` and `release-charts` allocate the version,
-then record the pushed image or chart (charts include the digests of the
-images they pin). A failed `RecordArtifact` fails the command, and with it
-the job. The operator runbook is
+When it's on, versions are allocated and recorded through the App Registry's
+Temporal release workflow (see [RELEASE.md](RELEASE.md)). The operator
+runbook is
 [`tools/app_registry/OPERATIONS.md`](../tools/app_registry/OPERATIONS.md).
 
-`promote.yml` would promote or roll back a recorded artifact to
-`dev`/`stage`/`prod`. It is disabled with `if: false`, because neither the
-Keycloak clients nor the GitHub Environments it needs exist yet. If it is
-ever turned on, its `environment:` declaration is the whole security model,
-since that is what scopes the promoter secret and its required reviewers.
-See [`tools/app_registry/DEPLOY.md`](../tools/app_registry/DEPLOY.md).
+Promotion and rollback of recorded artifacts to `dev`/`stage`/`prod` is done
+by a human through the App Registry admin UI or CLI (the old `promote.yml`
+workflow has been removed). See
+[`tools/app_registry/OPERATIONS.md`](../tools/app_registry/OPERATIONS.md) and
+[`tools/app_registry/DEPLOY.md`](../tools/app_registry/DEPLOY.md).

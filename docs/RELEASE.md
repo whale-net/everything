@@ -5,62 +5,27 @@ releasable in the first place (`release_app`), see
 [ARCHITECTURE.md](../ARCHITECTURE.md). Chart-specific details are in
 [HELM.md](HELM.md).
 
-There are two release workflows right now:
+Releases go through the [App Registry](../tools/app_registry/TOC.md). The
+registry UI starts a Temporal `ReleaseWorkflow`, which dispatches
+`release-v2.yml` (machine-only — the `authorize-trigger` job rejects any
+dispatch whose triggering actor isn't a bot). The legacy v1 workflow
+(`release.yml`), cleanup workflow (`cleanup-releases.yml`), and disabled
+promote workflow (`promote.yml`) have been removed.
 
-| Workflow | Trigger | Used for |
-|----------|---------|----------|
-| `release.yml` ("Release") | Humans, from the Actions tab or `gh` | Any domain |
-| `release-v2.yml` ("Release v2") | Machine-only, dispatched by App Registry | Domains whose releases are triggered from the App Registry UI |
+## Run a release
 
-`release-v2.yml` is replacing `release.yml` one domain at a time; which
-domains use which is tracked in
-[tools/app_registry/OPERATIONS.md](../tools/app_registry/OPERATIONS.md#app-registry-v2-release-job--migration-checklist).
-`release.yml` takes bug fixes only until it is retired. `promote.yml` is
-deprecated and disabled.
+Use the **App Registry UI** (`TriggerRelease`) — there is no manual workflow
+dispatch entry point. The Temporal workflow:
 
-## Run a release (`release.yml`)
+1. resolves the plan once and dispatches `release-v2.yml` with it;
+2. `release-v2.yml` builds every artifact in one Bazel session
+   (`release_helper_go build-release`), pushing images by digest only;
+3. the App Registry worker then runs `finalize-app` (retag the image to its
+   version) and `finalize-chart` (package and upload to ChartMuseum) and
+   records the results.
 
-Actions → **Release** → **Run workflow**, or:
-
-```bash
-# Dry run first: plans and prints what would be released
-gh workflow run release.yml \
-  -f apps=demo-hello-python,demo-hello-go \
-  -f increment_patch=true \
-  -f dry_run=true
-
-# Release every app and chart in a domain at the next minor version
-gh workflow run release.yml -f apps=manman -f helm_charts=manman -f increment_minor=true
-```
-
-| Input | Meaning |
-|-------|---------|
-| `apps` | Comma-separated `<domain>-<app>` names (or `<domain>/<app>`), a domain name, or `all`. Empty skips app release. |
-| `helm_charts` | Chart names (`helm-<domain>-<chart>`), a domain name, or `all`. Empty skips chart release. |
-| `version` | Explicit version, e.g. `v1.2.3` or `v1.2.3-rc1`. Leave empty when using an increment. |
-| `increment_minor` / `increment_patch` | Bump each app and chart from its own latest version. Applies to apps and charts alike. |
-| `include_demo` | `all` excludes the `demo` domain unless this is set. Naming `demo` explicitly always works. |
-| `dry_run` | Prints what each app and chart would be released as. Nothing is pushed, uploaded, tagged, or recorded. |
-| `use_source_tools` | Build `release_helper_go` and the `app-registry` CLI from source instead of downloading the pinned prebuilt binaries. |
-| `app_versions` | Advanced override for chart member versions. Leave empty for manual runs. |
-
-Bare app names like `hello-python` are rejected; use the full
-`<domain>-<app>` name. `bazel run //tools:release -- list` prints every app
-with its domain.
-
-### What the workflow does
-
-1. `plan-release` runs `release_helper_go plan`, which resolves the app list
-   and allocates a version for each app and chart.
-2. `release` runs `release-app` for each app: build the multi-arch image, push
-   it tagged `latest` and the git SHA, then add the `vX.Y.Z` tag. CLI and
-   firmware apps are packaged as release assets instead.
-3. `release-helm-charts` runs `release-charts`: compose each chart with its
-   member apps pinned to the versions just released, package it, and upload it
-   to ChartMuseum. See [HELM.md](HELM.md#releasing-charts).
-4. `create-github-releases` creates a GitHub Release for each chart and each
-   standalone app. Images that belong to a chart don't get their own release;
-   the chart's release notes list them.
+Firmware releases are signed and published in the same run via
+`release-firmware.yml`, called as a reusable workflow from `release-v2.yml`.
 
 If an app or chart rebuilds to the same digest as an existing version (no real
 change), no new version is minted. The existing version is reused and the run
@@ -84,26 +49,11 @@ whether release tooling talks to the [App Registry](../tools/app_registry/TOC.md
 - **Anything else:** no registry calls at all (`--skip-registry`), and
   increments are computed from git tags.
 
-An explicit `version` input is used as given either way. Check the current
+An explicit `version` is used as given either way. Check the current
 setting with `gh variable list`. The registry's own docs cover the rest:
 [OPERATIONS.md](../tools/app_registry/OPERATIONS.md) for running it, and
 [architecture/16-availability-and-bootstrap.md](../tools/app_registry/architecture/16-availability-and-bootstrap.md)
 for what the opt-in changes.
-
-### App Registry integration
-
-`release-v2.yml` is the registry-driven path. A release triggered from the App
-Registry UI starts a Temporal `ReleaseWorkflow`, which:
-
-1. resolves the plan once and dispatches `release-v2.yml` with it;
-2. `release-v2.yml` builds every artifact in one Bazel session
-   (`release_helper_go build-release`), pushing images by digest only;
-3. the App Registry worker then runs `finalize-app` (retag the image to its
-   version) and `finalize-chart` (package and upload to ChartMuseum) and
-   records the results.
-
-`release-v2.yml` rejects any dispatch whose triggering actor isn't a bot, so
-there is no manual entry point. Use the App Registry UI.
 
 ## Running `release_helper_go` locally
 
@@ -129,7 +79,7 @@ instead of running `bazel query`. See
 
 ### Change detection
 
-The Release workflow doesn't detect changes; it releases exactly what you name.
+Releases don't detect changes; they release exactly what is named.
 Change detection is available as two commands:
 
 ```bash
@@ -159,10 +109,10 @@ and not set in any workflow yet.
 
 ## Cleaning up old releases
 
-`cleanup-releases.yml` is retired and has no delete path; dispatching it only
-points to the App Registry Temporal archive queue (`/archive-queue` in the
-admin UI, workflows `app-registry-archive-evaluation` /
-`app-registry-archive-execution`). See
+The legacy `cleanup-releases.yml` workflow has been removed. Artifact
+retention is handled by the App Registry's Temporal archive workflows
+(`app-registry-archive-evaluation` / `app-registry-archive-execution`), with
+approved deletions run from the admin Archive Queue (`/archive-queue`). See
 [`tools/app_registry/architecture/24-artifact-archive-lifecycle.md`](../tools/app_registry/architecture/24-artifact-archive-lifecycle.md).
 `release_helper_go cleanup-releases` remains available manually (see
 [CLEANUP.md](CLEANUP.md)).

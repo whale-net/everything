@@ -143,7 +143,7 @@ is for). Each remaining entry is tagged `only_a`, `only_b`, or `different`.
 
 - Cobra, matching `tools/release_helper_go`.
 - Invoked in CI as `bazel run //tools/app_registry/cli:app-registry -- ...`,
-  the same pattern as `release_helper_go` in `.github/workflows/release.yml`.
+  the same pattern as `release_helper_go` in `.github/workflows/release-v2.yml`.
 - `--format json|table`; JSON output is what CI parses.
 - Client auth via `libs/go/grpcauth` client credentials. Promotion commands use
   a different credential than recording commands — see the auth split in

@@ -20,7 +20,7 @@ itself, for the topic you need.
 | [`architecture/05-reconcile-watermark-issue-545.md`](architecture/05-reconcile-watermark-issue-545.md) | Why `Reconcile` can safely skip a stale/out-of-order call |
 | [`architecture/06-list-reconcile-runs-issue-607.md`](architecture/06-list-reconcile-runs-issue-607.md) | Real (LIMIT + keyset cursor) pagination over `reconcile_run`, and why it's unindexed |
 | [`architecture/07-release-reconcile-gap-issue-547.md`](architecture/07-release-reconcile-gap-issue-547.md) | Superseded by AR-7c — kept for historical/rollback context only |
-| [`architecture/08-release-lifecycle/`](architecture/08-release-lifecycle/) | The big one: artifact `allocated → publishing → published`, identity/manifest-snapshot split, the run log — start here for anything touching recording or `release.yml`. Itself split further — see its own index below |
+| [`architecture/08-release-lifecycle/`](architecture/08-release-lifecycle/) | The big one: artifact `allocated → publishing → published`, identity/manifest-snapshot split, the run log — start here for anything touching recording or `release-v2.yml`. Itself split further — see its own index below |
 | [`architecture/09-promotability.md`](architecture/09-promotability.md) | What makes an artifact legal to promote |
 | [`architecture/10-chart-image-lockfile.md`](architecture/10-chart-image-lockfile.md) | Compose-time vs. publish-time digest pinning |
 | [`architecture/11-list-artifact-pins-issue-609.md`](architecture/11-list-artifact-pins-issue-609.md) | `ResolveArtifact`'s reverse walk — which charts pin a given image; deliberately unpaginated |
@@ -75,7 +75,7 @@ was too large for one file:
    #889 is a distinct actor — the `app-registry-worker` binary, the same one
    that already runs `WritebackWorkflow` — and it *does* orchestrate: it
    drives a UI-triggered release's trigger→build→publish→record saga end to
-   end, invoking CI (`release.yml`) and polling it to completion. That does
+   end, invoking CI (`release-v2.yml`) and polling it to completion. That does
    not weaken principle 5: the registry/server itself still only mutates rows
    and emits intents, and still never touches a cluster or calls out to
    GitHub Actions directly. See
@@ -92,4 +92,4 @@ was too large for one file:
 
 ## Artifact archive lifecycle
 
-Published artifacts are archived through a separate retention lifecycle: `retention.Evaluate` proposes candidates, `ArchiveEvaluationWorkflow` accumulates an archive plan on a daily `UpsertSchedule` (`app-registry-archive-evaluation`, overlap `SKIP`, never deleting backing storage), the admin Archive Queue (`/archive-queue`) handles approval/preserve/unpreserve, and `ExecuteArchivePlan` starts a pure Temporal fan-out `ArchiveExecutionWorkflow` (`app-registry-archive-execution`) whose per-resource children re-validate and delete through worker-only GHCR/ChartMuseum/S3-CAS adapters (NFR-1). This is distinct from both app/chart triage (`SetAppStatus` missing → archived, which never deletes artifact blobs) and `handlers.BlobSweeper` (server-side cleanup of uncommitted orphan CAS uploads, not committed artifacts). The retired `.github/workflows/cleanup-releases.yml` has no delete path and points to the archive queue/workflow. See [`architecture/24-artifact-archive-lifecycle.md`](architecture/24-artifact-archive-lifecycle.md).
+Published artifacts are archived through a separate retention lifecycle: `retention.Evaluate` proposes candidates, `ArchiveEvaluationWorkflow` accumulates an archive plan on a daily `UpsertSchedule` (`app-registry-archive-evaluation`, overlap `SKIP`, never deleting backing storage), the admin Archive Queue (`/archive-queue`) handles approval/preserve/unpreserve, and `ExecuteArchivePlan` starts a pure Temporal fan-out `ArchiveExecutionWorkflow` (`app-registry-archive-execution`) whose per-resource children re-validate and delete through worker-only GHCR/ChartMuseum/S3-CAS adapters (NFR-1). This is distinct from both app/chart triage (`SetAppStatus` missing → archived, which never deletes artifact blobs) and `handlers.BlobSweeper` (server-side cleanup of uncommitted orphan CAS uploads, not committed artifacts). The legacy `.github/workflows/cleanup-releases.yml` workflow has been removed; retention runs through this archive lifecycle. See [`architecture/24-artifact-archive-lifecycle.md`](architecture/24-artifact-archive-lifecycle.md).

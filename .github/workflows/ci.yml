@@ -10,11 +10,11 @@ on:
 jobs:
   # Registers/updates every release_app and helm_chart manifest as an
   # app/chart row in the App Registry. Runs on every push to main only
-  # (never on pull_request, never from release.yml) so it always reconciles
-  # against the current, complete tree -- see ARCHITECTURE.md "Rejected
-  # alternatives" and DEPLOY.md "CI wiring (AR-3d)" for why this can't
-  # safely live in release.yml, which may be dispatched against an
-  # arbitrary, possibly older ref.
+  # (never on pull_request, never from a release workflow) so it always
+  # reconciles against the current, complete tree -- see ARCHITECTURE.md
+  # "Rejected alternatives" and DEPLOY.md "CI wiring (AR-3d)" for why this
+  # can't safely live in a release workflow, which may be dispatched against
+  # an arbitrary, possibly older ref.
   #
   # AR-7a (PLAN.md): NOT continue-on-error. See ARCHITECTURE.md "Availability,
   # restated per adoption stage" -- the main-push sweep fails red on any

@@ -31,9 +31,9 @@ bootstrap" below promises; both are cross-referenced where that happens.
 **Updated by #886/#889 (App Registry v2 release job).** For a release
 triggered from the App Registry UI, the Temporal `ReleaseWorkflow`
 (`worker/release/`, #889) is now the actor that resolves the release plan and
-invokes `release.yml`'s matrix, replacing the human who used to run `gh
-workflow run` (cutover, #891) and replacing `release.yml`'s own `plan-release`
-job's independent resolution for that invocation. What this section describes
+invokes `release-v2.yml`'s matrix, replacing the human who used to run `gh
+workflow run` (cutover, #891) and replacing the v1 workflow's own
+`plan-release` job's independent resolution for that invocation. What this section describes
 below — the `build`/`artifact` state machine, the four cross-run orderings,
 and how each is (or isn't) enforced — is unchanged: this is a change in *who
 drives ordering 1's plan resolution and who invokes the matrix*, not a change
@@ -65,9 +65,8 @@ either shell-out — neither reads anything relative to a git working tree
 uses `--chart-dir`, an absolute path under the run's scratch temp dir), so
 the plain `os.MkdirTemp` scratch directory `FinalizePublish` already
 created for downloaded build artifacts now doubles as both commands' `cmd.Dir`,
-replacing the former clone-per-invocation workspace. v1 (`release.yml`,
-`release-app`/`release-charts`) is unaffected by any of this — it still
-creates GitHub Releases, release notes, and git tags exactly as before.
+replacing the former clone-per-invocation workspace. The v1 workflow
+(`release.yml`) has since been removed, so v2 is the only release path.
 
 ## The problem: four cross-run orderings, three of them unenforced
 
@@ -109,12 +108,12 @@ called against the plain branch (`GitHubDispatcherConfig.Ref`); the
 resolved ref is instead forwarded as `release-v2.yml`'s `build_ref`
 workflow input, which every job in that workflow checks out explicitly
 (`actions/checkout@v4`'s `ref:`) instead of relying on the trigger ref. This
-does not touch `release.yml` (v1) or ordering 1's own gap (`RecordArtifact`
+does not touch the removed v1 workflow or ordering 1's own gap (`RecordArtifact`
 racing reconcile) at all.
 
 Ordering 3 is the expensive one, because charts pin digests resolved from
 **GHCR by tag** (`docker buildx imagetools inspect ${IMG_REPO}:${IMG_VERSION}`
-in `release.yml`), not from the current run's outputs — so any chart-only
+in the v1 workflow), not from the current run's outputs — so any chart-only
 release pins images published by earlier runs. One image that never got
 recorded (it hit ordering 1, or recording was `continue-on-error` during a
 registry blip) therefore breaks **every future chart release containing that
