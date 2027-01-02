@@ -152,6 +152,11 @@ func postSpeakReply(t *testing.T, app *App, sessionID, eventID, contentType stri
 	return w
 }
 
+func TestHandleSpeakReply_DefaultDeadlineCoversSynthesis(t *testing.T) {
+	app := &App{}
+	require.Equal(t, 75*time.Second, app.speechReplyDeadline())
+}
+
 func TestHandleSpeakReply_ReturnsAudioAndForwardsRequestAndToken(t *testing.T) {
 	session := newSpeakReplyFixtureSession()
 	eventID := uuid.New().String()
