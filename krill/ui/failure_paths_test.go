@@ -138,6 +138,12 @@ func TestOpsQueryErrorNeverShowsStoreText(t *testing.T) {
 			wantSay: "page_token",
 		},
 		{
+			name:    "unknown note kind",
+			err:     fmt.Errorf("%w: \"bogus\"", store.ErrUnknownNoteKind),
+			status:  http.StatusBadRequest,
+			wantSay: "kind",
+		},
+		{
 			name:    "genuine store failure",
 			err:     outage,
 			status:  http.StatusInternalServerError,

@@ -54,6 +54,9 @@ type fakeOpsTasks struct {
 	// recorded is the PageParams the most recent List call received, so a
 	// test can assert the view passed page_size/page_token straight through.
 	recorded store.PageParams
+
+	// recordedKind is the Kind the most recent ListOpenNotes call received.
+	recordedKind store.NoteKind
 }
 
 // checkToken runs the real store's scope-qualified decode gate.
@@ -95,6 +98,7 @@ func (f *fakeOpsTasks) ListCancelledTasks(_ context.Context, p store.ListCancell
 }
 
 func (f *fakeOpsTasks) ListOpenNotes(_ context.Context, p store.ListOpenNotesParams) (store.Page[store.OpenNoteRow], error) {
+	f.recordedKind = p.Kind
 	if err := f.checkToken(p.ScopeID, p.Page); err != nil {
 		return store.Page[store.OpenNoteRow]{}, err
 	}
@@ -563,4 +567,17 @@ func TestEmptyReadViewsRenderAnEmptyState(t *testing.T) {
 	assert.Contains(t, body(t, serve(app.handleEscalatedTasks, opsEscalatedPath)), "No escalated tasks.")
 	assert.Contains(t, body(t, serve(app.handleCancelledTasks, opsCancelledPath)), "No cancelled tasks.")
 	assert.Contains(t, body(t, serve(app.handleOpenNotes, opsNotesPath)), "No open notes.")
+}
+
+// TestOpenNotesResultsPassesKindToStore pins openNotesResults' kind narrowing:
+// the Needs attention notes tab's kind filter reaches ListOpenNotesParams.Kind
+// rather than being dropped at the loader.
+func TestOpenNotesResultsPassesKindToStore(t *testing.T) {
+	tasks := &fakeOpsTasks{notesPage: store.Page[store.OpenNoteRow]{Items: []store.OpenNoteRow{{NoteID: uuid.New()}}}}
+	app := newOpsApp(tasks)
+
+	_, err := app.openNotesResults(context.Background(), store.ConsoleFilter{}, store.NoteKindDeploy, store.PageParams{}, opsNotesPath)
+	assert.NoError(t, err)
+	assert.Equal(t, store.NoteKindDeploy, tasks.recordedKind,
+		"the kind filter is passed to the store's ListOpenNotesParams.Kind")
 }
