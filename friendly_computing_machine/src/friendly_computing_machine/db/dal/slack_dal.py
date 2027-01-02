@@ -419,6 +419,8 @@ def insert_thread_session(
     thread_ts: str,
     whagent_session_id: str,
     status: SlackThreadSessionStatusEnum = SlackThreadSessionStatusEnum.ACTIVE,
+    starter_slack_user_id: Optional[str] = None,
+    whagent_agent_id: Optional[str] = None,
     session: Optional[Session] = None,
 ) -> SlackThreadSession:
     """Insert a new Slack thread -> whagent-net session mapping."""
@@ -428,6 +430,8 @@ def insert_thread_session(
             thread_ts=thread_ts,
             whagent_session_id=whagent_session_id,
             status=status,
+            starter_slack_user_id=starter_slack_user_id,
+            whagent_agent_id=whagent_agent_id,
         )
         session.add(thread_session)
         session.commit()

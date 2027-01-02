@@ -242,6 +242,8 @@ class SlackThreadAgentWorkflow:
                 slack_channel_id=params.channel_db_id,
                 thread_ts=params.thread_ts,
                 whagent_session_id=session_id,
+                starter_slack_user_id=params.slack_user_id,
+                whagent_agent_id=params.agent_id,
             ),
             start_to_close_timeout=ACTIVITY_TIMEOUT,
         )

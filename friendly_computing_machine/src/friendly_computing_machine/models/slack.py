@@ -268,6 +268,16 @@ class SlackChannelAgentLink(SlackChannelAgentLinkBase, table=True):
         nullable=False, foreign_key="slackchannel.id", index=True
     )
 
+    # forced back on by the database trigger whenever the channel's agent changes
+    starter_only: bool = Field(
+        default=True,
+        sa_column=Column(
+            Boolean,
+            nullable=False,
+            server_default=sa.true(),
+        ),
+    )
+
     slack_channel: SlackChannel = Relationship()
 
 
@@ -295,6 +305,11 @@ class SlackThreadSessionBase(Base):
 
     # whagent-net's session_id string
     whagent_session_id: str
+
+    # slack id (U...) of the user who started the thread; None for older rows
+    starter_slack_user_id: Optional[str] = Field(default=None, nullable=True)
+    # whagent-net agent id the thread was started with; None for older rows
+    whagent_agent_id: Optional[str] = Field(default=None, nullable=True)
 
     status: SlackThreadSessionStatusEnum = Field(
         default=SlackThreadSessionStatusEnum.ACTIVE
