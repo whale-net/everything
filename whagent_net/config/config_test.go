@@ -678,3 +678,26 @@ func TestValidate_ToolResultOffloadMode_RejectsUnknownValue(t *testing.T) {
 		assert.Contains(t, err.Error(), mode)
 	}
 }
+
+// TestRealAgentsYAML_PhoneTestAgent pins the phone test agent's privacy,
+// no-tools, web search, turn and idle limits, and role (calling M1).
+func TestRealAgentsYAML_PhoneTestAgent(t *testing.T) {
+	_, agents, err := Load()
+	require.NoError(t, err)
+
+	var got *AgentDefinitionConfig
+	for i := range agents {
+		if agents[i].AgentID == "phone-test" {
+			got = &agents[i]
+		}
+	}
+	require.NotNil(t, got, "agents.yaml must define phone-test")
+	assert.True(t, got.PrivateSessions, "phone-test sessions must be readable only by their user")
+	assert.Equal(t, "none", got.Tools, "phone-test must declare no tools")
+	assert.Empty(t, got.ToolSet, "phone-test must have no tool_set")
+	assert.True(t, got.WebSearch, "phone-test must have web search on")
+	assert.GreaterOrEqual(t, got.MaxTurns, 30, "phone-test must allow at least 30 turns")
+	assert.Equal(t, "15m", got.IdleTimeout)
+	assert.Equal(t, "whagent-phone-test", got.RequiredRole)
+	assert.Contains(t, RequiredRoles(agents), "whagent-phone-test")
+}
