@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -64,7 +65,7 @@ func run() error {
 		Addr: cfg.Addr,
 		// newMux mounts the operator page and Twilio callbacks alongside
 		// the health endpoint, which stays exempt from the operator check.
-		Handler:      otelhttp.NewHandler(newMux(runtime.app, runtime.callbacks.Register), "calling-server"),
+		Handler:      otelhttp.NewHandler(newMux(runtime.app, runtime.callbacks.Register, runtime.live.Register), "calling-server"),
 		ReadTimeout:  15 * time.Second,
 		WriteTimeout: 15 * time.Second,
 		IdleTimeout:  60 * time.Second,
@@ -88,7 +89,7 @@ func run() error {
 		logger.Info("shutting down")
 		timeoutCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		return httpServer.Shutdown(timeoutCtx)
+		return errors.Join(runtime.live.Shutdown(timeoutCtx), httpServer.Shutdown(timeoutCtx))
 	case err := <-errCh:
 		if err != nil {
 			logger.Error("server failed", "error", err)

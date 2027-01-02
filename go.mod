@@ -46,6 +46,7 @@ require (
 	go.opentelemetry.io/otel/sdk v1.48.0
 	go.opentelemetry.io/otel/sdk/log v1.48.0
 	go.opentelemetry.io/otel/sdk/metric v1.48.0
+	go.opentelemetry.io/proto/otlp v1.11.0
 	// go.temporal.io/api: AR-4b's worker/outbox package imports
 	// go.temporal.io/api/serviceerror directly (detecting
 	// WorkflowExecutionAlreadyStarted on a redelivered outbox row -- see
@@ -129,7 +130,6 @@ require (
 	github.com/tidwall/sjson v1.2.5 // indirect
 	go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc v0.73.0
 	go.opentelemetry.io/otel/exporters/otlp/otlptrace v1.48.0 // indirect
-	go.opentelemetry.io/proto/otlp v1.11.0 // indirect
 	go.uber.org/goleak v1.3.0 // indirect
 	golang.org/x/mod v0.44.0 // indirect
 	golang.org/x/tools v0.53.0 // indirect

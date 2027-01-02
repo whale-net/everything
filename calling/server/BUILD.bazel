@@ -17,6 +17,7 @@ go_library(
         "//calling/dial",
         "//calling/fakes",
         "//calling/keycloak",
+        "//calling/live",
         "//calling/store",
         "//calling/twilio",
         "//calling/ui",

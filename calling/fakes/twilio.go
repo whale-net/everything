@@ -13,9 +13,10 @@ import (
 
 // TwilioRequest is one request the fake Twilio received.
 type TwilioRequest struct {
-	Method string
-	Path   string
-	Form   url.Values
+	Method  string
+	Address string
+	Path    string
+	Form    url.Values
 }
 
 // twilioReplyOverride replaces the default create reply.
@@ -77,7 +78,9 @@ func (t *Twilio) serve(w http.ResponseWriter, r *http.Request) {
 	_ = r.ParseForm()
 
 	t.mu.Lock()
-	t.requests = append(t.requests, TwilioRequest{Method: r.Method, Path: r.URL.Path, Form: cloneValues(r.PostForm)})
+	t.requests = append(t.requests, TwilioRequest{
+		Method: r.Method, Address: r.Host + r.URL.RequestURI(), Path: r.URL.Path, Form: cloneValues(r.PostForm),
+	})
 	defer t.mu.Unlock()
 
 	switch {
