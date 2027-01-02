@@ -309,3 +309,26 @@ it counts as starting a reply, so it stops any other reply and is disabled
 while recording. The failed state clears once playback starts, and pressing
 the reply's play control instead starts again from the beginning. Changes are
 announced to screen readers.
+
+Every viewer of a session has a "Read replies aloud" toggle, off until turned
+on and remembered per browser under the preference `read-aloud` for every
+session; signing out does not clear it. While it is on, a reply that arrives
+in the transcript is read aloud as soon as it appears, without waiting for the
+turn to end, one reply at a time and in the order they arrived. Finished,
+stopped and failed replies each move on to the next waiting one, so a reply
+that cannot be spoken shows its Retry while automatic reading carries on with
+the next. Replies already on the page when it loaded, or present when the
+toggle is turned on, are not read. A reply is queued at most once for the
+life of the page, so transcript updates, reconnects and replies that vanish
+and return never read or queue a reply twice, while replies posted during a
+disconnect are each read once, in order. Turning the toggle off stops
+playback and empties the queue; turning it on again does not read those
+replies. Starting a recording stops the current reply, and nothing waiting
+starts until the recording ends or is cancelled; waiting replies stay queued
+and are read then. Pressing play on a waiting reply plays it immediately and
+takes it out of the queue; pressing play on any other reply interrupts the
+current one, and the queue continues after it. Only the reply being played
+requests speech, so waiting replies cost nothing. Two tabs on one session may
+both read aloud; there is no coordination between them. Each listener's
+speech requests are charged to that listener's own account (see "Cost
+records").

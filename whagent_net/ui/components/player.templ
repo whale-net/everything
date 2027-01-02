@@ -7,6 +7,15 @@ package components
 templ ReplyPlayer(sessionID string) {
 	<div id="reply-player" data-reply-player data-voice-session={ sessionID } class="mt-2">
 		<audio id="reply-audio" data-reply-audio preload="none"></audio>
+		<label class="label cursor-pointer gap-2 min-h-11 px-0">
+			<span class="label-text">Read replies aloud</span>
+			<input
+				type="checkbox"
+				data-reply-read-aloud
+				class="toggle"
+				aria-label="Read replies aloud"
+			/>
+		</label>
 		<div
 			id="reply-player-status"
 			role="status"
@@ -26,18 +35,24 @@ templ ReplyPlayer(sessionID string) {
 	</div>
 	<script type="module">
 		import { createPlayer } from "/static/voice/player.js";
+		import { createReadAloud } from "/static/voice/read_aloud.js";
 		(function() {
 			if (window.__whagentReplyPlayer) { return; }
 			var audio = document.getElementById("reply-audio");
 			if (!audio) { return; }
 			var root = document.getElementById("reply-player");
 			var sessionId = root && typeof root.getAttribute === "function" ? root.getAttribute("data-voice-session") || "" : "";
-			window.__whagentReplyPlayer = createPlayer({
+			var player = createPlayer({
 				audio: audio,
 				sessionId: sessionId,
 				document: document,
 				fetch: window.fetch.bind(window),
 				clock: function() { return Date.now(); },
+			});
+			window.__whagentReplyPlayer = player;
+			window.__whagentReplyReadAloud = createReadAloud({
+				player: player,
+				document: document,
 			});
 		})();
 	</script>
