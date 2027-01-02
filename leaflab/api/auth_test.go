@@ -5,6 +5,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -823,5 +824,170 @@ func TestParseWriteClientIDs(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// --- htmxauth dev bearer under GRPC_AUTH_MODE=none (M15-12) ---------------
+
+// devBearerForSubject is the bearer leaflab-ui attaches under AUTH_MODE=none
+// when a non-default dev user is selected.
+func devBearerForSubject(sub string) string {
+	return "htmxauth-dev:" + base64.RawURLEncoding.EncodeToString([]byte(sub))
+}
+
+// devBearerCtx builds an incoming context with the dev bearer as authorization.
+func devBearerCtx(bearer string) context.Context {
+	return metadata.NewIncomingContext(context.Background(),
+		metadata.Pairs("authorization", "Bearer "+bearer))
+}
+
+func TestSelectiveUnary_AuthModeNone_DevBearerSelectsSeededSubject(t *testing.T) {
+	unaryAuth, _, err := grpcauth.NewServerInterceptors(context.Background(), grpcauth.ServerConfig{
+		Mode: grpcauth.AuthModeNone,
+	})
+	if err != nil {
+		t.Fatalf("constructing interceptors: %v", err)
+	}
+	interceptor := selectiveUnaryInterceptorWithClaims(unaryAuth, nil, nil, grpcauth.AuthModeNone)
+
+	for _, method := range []string{
+		"/leaflab.api.v1.LeafLabAPI/ListBoards",
+		"/leaflab.api.v1.LeafLabAPI/RenameBoard",
+	} {
+		t.Run(method, func(t *testing.T) {
+			var got *grpcauth.Claims
+			reached := false
+			handler := func(ctx context.Context, _ interface{}) (interface{}, error) {
+				reached = true
+				got, _ = grpcauth.ClaimsFromContext(ctx)
+				return "ok", nil
+			}
+			_, err := interceptor(devBearerCtx(devBearerForSubject("dev-friend")), nil,
+				&grpc.UnaryServerInfo{FullMethod: method}, handler)
+			if err != nil {
+				t.Fatalf("unexpected error for dev-friend bearer: %v", err)
+			}
+			if !reached {
+				t.Fatal("expected handler to be reached")
+			}
+			if got == nil || got.Subject != "dev-friend" {
+				t.Fatalf("claims subject = %+v, want dev-friend", got)
+			}
+		})
+	}
+}
+
+func TestSelectiveUnary_AuthModeNone_DevBearerUnknownSubjectRefused(t *testing.T) {
+	unaryAuth, _, err := grpcauth.NewServerInterceptors(context.Background(), grpcauth.ServerConfig{
+		Mode: grpcauth.AuthModeNone,
+	})
+	if err != nil {
+		t.Fatalf("constructing interceptors: %v", err)
+	}
+	interceptor := selectiveUnaryInterceptorWithClaims(unaryAuth, nil, nil, grpcauth.AuthModeNone)
+
+	for _, bearer := range []string{
+		devBearerForSubject("mallory"),
+		devBearerForSubject(""),
+		"htmxauth-dev:not-base64!!",
+	} {
+		t.Run(bearer, func(t *testing.T) {
+			handler, reached := reachedHandler()
+			_, err := interceptor(devBearerCtx(bearer), nil,
+				&grpc.UnaryServerInfo{FullMethod: "/leaflab.api.v1.LeafLabAPI/ListBoards"}, handler)
+			if status.Code(err) != codes.Unauthenticated {
+				t.Fatalf("expected Unauthenticated, got %v", err)
+			}
+			if *reached {
+				t.Fatal("handler must not be reached for unknown dev subject")
+			}
+		})
+	}
+}
+
+func TestSelectiveStream_AuthModeNone_DevBearerSelectsSeededSubject(t *testing.T) {
+	_, streamAuth, err := grpcauth.NewServerInterceptors(context.Background(), grpcauth.ServerConfig{
+		Mode: grpcauth.AuthModeNone,
+	})
+	if err != nil {
+		t.Fatalf("constructing interceptors: %v", err)
+	}
+	interceptor := selectiveStreamInterceptorWithClaims(streamAuth, nil, nil, grpcauth.AuthModeNone)
+
+	var got *grpcauth.Claims
+	reached := false
+	handler := func(_ interface{}, ss grpc.ServerStream) error {
+		reached = true
+		got, _ = grpcauth.ClaimsFromContext(ss.Context())
+		return nil
+	}
+	ss := &fakeServerStream{ctx: devBearerCtx(devBearerForSubject("dev-friend"))}
+	err = interceptor(nil, ss,
+		&grpc.StreamServerInfo{FullMethod: "/leaflab.api.v1.LeafLabAPI/ListBoards"}, handler)
+	if err != nil {
+		t.Fatalf("unexpected error for dev-friend stream bearer: %v", err)
+	}
+	if !reached {
+		t.Fatal("expected stream handler to be reached")
+	}
+	if got == nil || got.Subject != "dev-friend" {
+		t.Fatalf("stream claims subject = %+v, want dev-friend", got)
+	}
+}
+
+func TestSelectiveStream_AuthModeNone_DevBearerUnknownSubjectRefused(t *testing.T) {
+	_, streamAuth, err := grpcauth.NewServerInterceptors(context.Background(), grpcauth.ServerConfig{
+		Mode: grpcauth.AuthModeNone,
+	})
+	if err != nil {
+		t.Fatalf("constructing interceptors: %v", err)
+	}
+	interceptor := selectiveStreamInterceptorWithClaims(streamAuth, nil, nil, grpcauth.AuthModeNone)
+
+	reached := false
+	handler := func(_ interface{}, _ grpc.ServerStream) error {
+		reached = true
+		return nil
+	}
+	ss := &fakeServerStream{ctx: devBearerCtx(devBearerForSubject("mallory"))}
+	err = interceptor(nil, ss,
+		&grpc.StreamServerInfo{FullMethod: "/leaflab.api.v1.LeafLabAPI/ListBoards"}, handler)
+	if status.Code(err) != codes.Unauthenticated {
+		t.Fatalf("expected Unauthenticated, got %v", err)
+	}
+	if reached {
+		t.Fatal("stream handler must not be reached for unknown dev subject")
+	}
+}
+
+// TestSelective_AuthModeOIDC_DevBearerStillTreatedAsAPIToken pins that under
+// OIDC the htmxauth-dev bearer is not resolved to dev claims: unary treats it
+// as an API token and streams keep refusing it as one.
+func TestSelective_AuthModeOIDC_DevBearerStillTreatedAsAPIToken(t *testing.T) {
+	unaryInterceptor := selectiveUnaryInterceptorWithClaims(oidcMustNotRun(t), nil, nil, grpcauth.AuthModeOIDC)
+	handler, reached := reachedHandler()
+	_, err := unaryInterceptor(devBearerCtx(devBearerForSubject("dev-friend")), nil,
+		&grpc.UnaryServerInfo{FullMethod: "/leaflab.api.v1.LeafLabAPI/ListBoards"}, handler)
+	if status.Code(err) != codes.Unauthenticated {
+		t.Fatalf("unary OIDC dev bearer: expected Unauthenticated, got %v", err)
+	}
+	if *reached {
+		t.Fatal("handler must not be reached on OIDC dev bearer")
+	}
+
+	streamInterceptor := selectiveStreamInterceptorWithClaims(streamAuthMustNotRun(t), nil, nil, grpcauth.AuthModeOIDC)
+	streamReached := false
+	streamHandler := func(_ interface{}, _ grpc.ServerStream) error {
+		streamReached = true
+		return nil
+	}
+	err = streamInterceptor(nil,
+		&fakeServerStream{ctx: devBearerCtx(devBearerForSubject("dev-friend"))},
+		&grpc.StreamServerInfo{FullMethod: "/leaflab.api.v1.LeafLabAPI/ListBoards"}, streamHandler)
+	if status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("stream OIDC dev bearer: expected PermissionDenied, got %v", err)
+	}
+	if streamReached {
+		t.Fatal("stream handler must not be reached on OIDC dev bearer")
 	}
 }

@@ -295,7 +295,11 @@ role this milestone uses is `'admin'`, which gates the admin ownership RPCs
 (`ListOwnedBoards`, `ReassignBoardOwner`, `ClearBoardOwner`, `ListUsers`) via
 `LeafLabAPIServer.requireAdmin` in `leaflab/api/server.go`. It grants no
 board-write access beyond those RPCs — `authorizeBoardWrite` never consults
-it (FR5 has no admin exception). Region and placement writes have no admin
+it (FR5 has no admin exception). The admin role alone grants no access to
+another user's content; audited support access is available in the web UI
+only (started and ended by an admin on `/admin/support`), and no API token,
+agent credential, notebook credential or agent tool carries it. Region and
+placement writes have no admin
 exception either: a location the caller does not own, including one with no
 owner set, is answered `NotFound`, the same as an unknown id.
 

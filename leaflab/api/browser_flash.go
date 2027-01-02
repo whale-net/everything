@@ -165,6 +165,10 @@ func (s *LeafLabAPIServer) CheckBrowserFlashBoard(ctx context.Context, req *pb.C
 		s.logger.Error("browser flash board access check failed", "board_id", row.BoardID, "error", err)
 		return nil, status.Error(codes.Internal, "browser flash board access check failed")
 	}
+	// Support access must not confer ownership or visibility here.
+	if ans.Grant != nil && ans.Grant.Kind == GrantSupport {
+		ans = AccessAnswer{}
+	}
 	resp := &pb.CheckBrowserFlashBoardResponse{Known: true}
 	switch {
 	case ans.MaySee && ans.Grant != nil && ans.Grant.Kind == GrantOwner:
@@ -208,7 +212,7 @@ func (s *LeafLabAPIServer) GetBrowserFlashCheckIn(ctx context.Context, req *pb.G
 	if err != nil {
 		return nil, err
 	}
-	if v.Shared {
+	if v.Shared || v.Support {
 		return &pb.GetBrowserFlashCheckInResponse{}, nil
 	}
 	row, reported, err := s.browserFlash.BrowserFlashCheckIn(ctx, deviceID, v.Clamp(req.GetSince().AsTime()))

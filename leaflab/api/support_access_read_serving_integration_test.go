@@ -475,6 +475,42 @@ func TestSupportRead_RefusalsEndingAndRecordFailure(t *testing.T) {
 		detail, err := failing.GetBoardDetail(direct, &pb.GetBoardDetailRequest{BoardId: f.boardHanded})
 		require.Nil(t, detail, "no data may be returned when the view record fails")
 		require.Equal(t, codes.Internal, status.Code(err))
+
+		sensors, err := failing.ListSensors(direct, &pb.ListSensorsRequest{IncludeShared: true})
+		require.Nil(t, sensors, "no data may be returned when the view record fails")
+		require.Equal(t, codes.Internal, status.Code(err))
+
+		regions, err := failing.GetRegionTree(direct, &pb.GetRegionTreeRequest{})
+		require.Nil(t, regions, "no data may be returned when the view record fails")
+		require.Equal(t, codes.Internal, status.Code(err))
+
+		history, err := failing.GetSensorReadingHistory(direct, &pb.GetSensorReadingHistoryRequest{
+			SensorId: f.sensorHanded,
+			From:     timestamppb.New(sf.windowStart.Add(-72 * time.Hour)),
+			To:       timestamppb.New(sf.now.Add(time.Hour)),
+		})
+		require.Nil(t, history, "no data may be returned when the view record fails")
+		require.Equal(t, codes.Internal, status.Code(err))
+
+		query, err := failing.QueryReadings(direct, &pb.QueryReadingsRequest{
+			Filter: &pb.ReadingFilter{SensorIds: []int64{f.sensorHanded}},
+			From:   timestamppb.New(sf.windowStart.Add(-72 * time.Hour)),
+			To:     timestamppb.New(sf.now.Add(time.Hour)),
+		})
+		require.Nil(t, query, "no data may be returned when the view record fails")
+		require.Equal(t, codes.Internal, status.Code(err))
+
+		wiring, err := failing.GetSensorWiringHistory(direct, &pb.GetSensorWiringHistoryRequest{SensorId: f.sensorHanded})
+		require.Nil(t, wiring, "no data may be returned when the view record fails")
+		require.Equal(t, codes.Internal, status.Code(err))
+
+		changes, err := failing.ListSensorChanges(direct, &pb.ListSensorChangesRequest{BoardId: f.boardHanded})
+		require.Nil(t, changes, "no data may be returned when the view record fails")
+		require.Equal(t, codes.Internal, status.Code(err))
+
+		timeline, err := failing.GetBoardSensorTimeline(direct, &pb.GetBoardSensorTimelineRequest{BoardId: f.boardHanded})
+		require.Nil(t, timeline, "no data may be returned when the view record fails")
+		require.Equal(t, codes.Internal, status.Code(err))
 	})
 
 	t.Run("EndedAccessGivesNothingFurther", func(t *testing.T) {
