@@ -1173,6 +1173,46 @@ def test_answer_fifteen_minute_cutoff_is_more_than_fifteen_minutes(
     assert _declines(answer_queue_db, outside.queue.id) == []
 
 
+def test_answer_decline_past_close_time_closes_as_expired_and_refuses(
+    answer_queue_db,
+) -> None:
+    now = _answer_now()
+    _link_person(TEAM, USER_A)
+    seed_slack_users({USER_A: "Ada"}, team_id=TEAM)
+    overdue = make_queue(
+        now=now - datetime.timedelta(minutes=10),
+        duration=datetime.timedelta(minutes=5),
+        capacity=2,
+        title="Overdue decline",
+        joined=[USER_A],
+        mentions=[(USER_A, True)],
+        message_ts=TS_AGENT,
+    )
+    slack = AnswerSlack()
+
+    refused = _post_answer(
+        _answer_client(slack),
+        "decline",
+        {
+            "queue": make_queue_reference(overdue.queue.id, TEAM, USER_A),
+            "idempotency_key": "k-decline-overdue",
+        },
+    )
+
+    assert refused == {"code": "queue_closed", "message": QUEUE_CLOSED_TEXT}
+    row = _queue_row(answer_queue_db, overdue.queue.id)
+    assert row.closed_at is not None
+    assert row.close_reason == "expired"
+    assert len(slack.calls) > 0
+    assert slack.message_text(CHANNEL, TS_AGENT) is not None
+    assert [
+        s.slack_user_id
+        for s in _active_signups(answer_queue_db, overdue.queue.id)
+    ] == [USER_A]
+    assert _declines(answer_queue_db, overdue.queue.id) == []
+    assert _tool_calls(answer_queue_db) == []
+
+
 def test_answer_key_reused_refuses_different_inputs_and_writes_nothing(
     answer_queue_db,
 ) -> None:
