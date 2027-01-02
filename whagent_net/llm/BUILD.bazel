@@ -6,6 +6,7 @@ go_library(
         "catalog.go",
         "client.go",
         "cost.go",
+        "generation.go",
         "pricing.go",
         "response_contract.go",
         "speech.go",

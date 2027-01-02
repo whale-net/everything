@@ -71,9 +71,13 @@ func TestSpeechCostWorkflow_DispatchesRunSpeechCostCheck(t *testing.T) {
 	ts := testsuite.WorkflowTestSuite{}
 	env := ts.NewTestWorkflowEnvironment()
 
-	called := false
+	var order []string
+	env.RegisterActivityWithOptions(func(context.Context) (SpeechCostFillResult, error) {
+		order = append(order, ActivityRunSpeechCostFill)
+		return SpeechCostFillResult{Filled: 1}, nil
+	}, activity.RegisterOptions{Name: ActivityRunSpeechCostFill})
 	env.RegisterActivityWithOptions(func(context.Context) (SpeechCostCheckResult, error) {
-		called = true
+		order = append(order, ActivityRunSpeechCostCheck)
 		return SpeechCostCheckResult{Flagged: 2}, nil
 	}, activity.RegisterOptions{Name: ActivityRunSpeechCostCheck})
 
@@ -84,7 +88,8 @@ func TestSpeechCostWorkflow_DispatchesRunSpeechCostCheck(t *testing.T) {
 	var result SpeechCostCheckResult
 	require.NoError(t, env.GetWorkflowResult(&result))
 	assert.Equal(t, 2, result.Flagged)
-	assert.True(t, called, "SpeechCostWorkflow must dispatch the RunSpeechCostCheck activity")
+	assert.Equal(t, []string{ActivityRunSpeechCostFill, ActivityRunSpeechCostCheck}, order,
+		"SpeechCostWorkflow must fill before it flags stale unknown costs")
 }
 
 type speechCostFakeScheduleHandle struct {
