@@ -8,8 +8,9 @@ releasable in the first place (`release_app`), see
 Releases go through the [App Registry](../tools/app_registry/TOC.md). The
 registry UI starts a Temporal `ReleaseWorkflow`, which dispatches
 `release-v2.yml` (machine-only — the `authorize-trigger` job rejects any
-dispatch whose triggering actor isn't a bot). `promote.yml` is deprecated and
-disabled. The former v1 workflow (`release.yml`) has been removed.
+dispatch whose triggering actor isn't a bot). The legacy v1 workflow
+(`release.yml`), cleanup workflow (`cleanup-releases.yml`), and disabled
+promote workflow (`promote.yml`) have been removed.
 
 ## Run a release
 

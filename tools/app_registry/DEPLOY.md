@@ -8,10 +8,12 @@ which is the *how* — click-by-click Keycloak configuration and the gotchas.
 This document is the *what for this service*: the exact objects, names, and
 secrets.
 
-> **Status: AR-3d.** The role model, `PromotionRegistry`, its CLI commands, and
-> `promote.yml` are all merged. Promoter clients (marked ⏳ below) are safe to
-> create now and are load-bearing the moment `promote.yml` runs against a
-> `oidc`-mode server. See [PLAN-HISTORY.md](PLAN-HISTORY.md)'s "AR-3d" section.
+> **Status: AR-3d.** The role model, `PromotionRegistry`, and its CLI commands
+> are merged. Promotion and rollback are human-driven through the App Registry
+> UI/CLI; the old `promote.yml` workflow has been removed. Promoter clients
+> (marked ⏳ below) are safe to create now and are load-bearing the moment a
+> human promotes against an `oidc`-mode server. See
+> [PLAN-HISTORY.md](PLAN-HISTORY.md)'s "AR-3d" section.
 
 ---
 
@@ -25,7 +27,7 @@ everything before it is inert.
 3. [Server configuration](#3-server-configuration)
 4. [CI credentials](#4-ci-credentials)
 5. [Turn CI recording on](#5-turn-ci-recording-on)
-6. [Promote via `promote.yml`](#6-promote-via-promoteyml)
+6. [Promote via App Registry UI/CLI](#6-promote-app-registry-ui-or-cli)
 
 ---
 
@@ -54,9 +56,9 @@ every call returns `Unauthenticated`.
 > matching realm role/client before pointing `APP_REGISTRY_ADDRESS` at a prod
 > registry.
 | `app-registry-admin` | `EnvironmentRegistry`, `SetAppStatus` | Same shape, realm role `app-registry-admin` | **now** |
-| `app-registry-promoter-dev` | Promote to `dev` (via `promote.yml`) | Same shape, realm role `app-registry-promoter-dev` | **now** — needed before `promote.yml` can run against `dev` |
-| `app-registry-promoter-stage` | Promote to `stage` (via `promote.yml`) | Same shape, realm role `app-registry-promoter-stage` | **now** — needed before `promote.yml` can run against `stage` |
-| `app-registry-promoter-prod` | Promote to `prod` (via `promote.yml`) | Same shape, realm role `app-registry-promoter-prod` | **now** — needed before `promote.yml` can run against `prod` |
+| `app-registry-promoter-dev` | Promote to `dev` (via App Registry UI/CLI) | Same shape, realm role `app-registry-promoter-dev` | **now** — needed before promoting to `dev` |
+| `app-registry-promoter-stage` | Promote to `stage` (via App Registry UI/CLI) | Same shape, realm role `app-registry-promoter-stage` | **now** — needed before promoting to `stage` |
+| `app-registry-promoter-prod` | Promote to `prod` (via App Registry UI/CLI) | Same shape, realm role `app-registry-promoter-prod` | **now** — needed before promoting to `prod` |
 | `app-registry-worker` | The writeback worker's own calls back into the API (`GetEnvironmentState`) | Confidential, **Service accounts roles** only, audience mapper → `app-registry-api`. **No realm role** — those reads only require an authenticated caller | **now, if you run the worker** |
 | `app-registry-ui` | The admin UI (FR-47/48/49) — the only client a human logs into interactively | Confidential, **Standard flow (authorization code)** checked, **Direct access grants** and **Service accounts roles** unchecked, redirect URIs below, two protocol mappers below | **now, if you deploy the UI** |
 | `app-registry-mcp-dev` / `-prod` | The MCP server (`//tools/app_registry/mcp`): Claude Code logs the human in and the MCP forwards that token to the API | Public, **Standard flow** + PKCE only, redirect `http://localhost:8766/callback`, two audience mappers below | **only if you deploy the MCP** |
@@ -424,16 +426,14 @@ in [ENV.md](ENV.md) "GitHub Actions read credential".
 > that when it *is* on, it can now actually authenticate once the server runs
 > `oidc`.
 >
-> `promote.yml` (§5 below) exists as of AR-3d too, reading each environment's
-> promoter secret the same way.
-
 These five env vars, and the reconcile/record-build/record-artifact call
-shapes themselves, are duplicated across `ci.yml` and `promote.yml`. Rather than keep them in sync by hand, they're wired through
-composite actions in `.github/actions/`:
+shapes themselves, are duplicated across `ci.yml` and `release-v2.yml`. Rather
+than keep them in sync by hand, they're wired through composite actions in
+`.github/actions/`:
 
 | Action | Wraps |
 |---|---|
-| `app-registry-auth` | Exports the five `APP_REGISTRY_ADDRESS`/`GRPC_AUTH_*` vars from typed inputs. Used directly by `promote.yml`; used internally by the other three below. |
+| `app-registry-auth` | Exports the five `APP_REGISTRY_ADDRESS`/`GRPC_AUTH_*` vars from typed inputs. Used by the release/CI workflows; used internally by the other action below. |
 | `app-registry-reconcile` | `release_helper_go manifest-set` piped into `app-registry apps reconcile`. |
 | `app-registry-record-build` | `app-registry builds record`, outputting `build-id`. |
 | `app-registry-record-image` | Digest resolution (`docker buildx imagetools inspect`) + `app-registry artifacts record --kind image`. |
@@ -477,7 +477,7 @@ promoting. Getting it wrong defeats the entire credential model.
 | Secret | Location | Why |
 |---|---|---|
 | builder client secret (`APP_REGISTRY_BUILDER_CLIENT_SECRET`) | **Repository** secret | Every release job needs it; it grants recording only — wired into CI's App Registry composite actions and release jobs (see below) |
-| `app-registry-promoter-prod` secret (`APP_REGISTRY_PROMOTER_CLIENT_SECRET`) | **Environment** secret on the `prod` GitHub Environment | Only a job declaring `environment: prod` can read it, and that declaration triggers the environment's required reviewers — `promote.yml` declares `environment: ${{ inputs.environment }}` for exactly this reason |
+| `app-registry-promoter-prod` secret (`APP_REGISTRY_PROMOTER_CLIENT_SECRET`) | **Environment** secret on the `prod` GitHub Environment | Only a job declaring `environment: prod` could read it (no workflow reads it today — the old `promote.yml` was removed). Keep it scoped to the Environment, never a repository secret. |
 | `app-registry-promoter-stage` / `-dev` (`APP_REGISTRY_PROMOTER_CLIENT_SECRET`) | Environment secret on the matching Environment, same secret name, different Environment | Same, per environment — the Environment scoping is what selects the right client, not the secret name |
 | admin client secret | Not in GitHub | Human-operated; keep it out of CI entirely |
 
@@ -485,12 +485,12 @@ promoting. Getting it wrong defeats the entire credential model.
 readable by any workflow, which removes the boundary between building and
 promoting — the one property the whole model exists to provide.
 
-Configure **required reviewers** on the `prod` Environment (and `stage` if
-desired). That approval, not anything in the registry, is the human gate on
-promotion. Create three GitHub Environments named exactly `dev`, `stage`,
-`prod` — matching the `environment` keys seeded by AR-3b and the promoter
-client names above — each holding its own
-`APP_REGISTRY_PROMOTER_CLIENT_SECRET`.
+Promotion is human-driven through the App Registry UI/CLI; no workflow reads
+these Environment secrets since `promote.yml` was removed. Create three
+GitHub Environments named exactly `dev`, `stage`, `prod` — matching the
+`environment` keys seeded by AR-3b and the promoter client names above — if
+you keep `APP_REGISTRY_PROMOTER_CLIENT_SECRET` stored per environment, and
+never move a promoter secret to a repository secret.
 
 Repository *variables* (not secrets):
 
@@ -525,39 +525,21 @@ green job.
 
 ---
 
-## 6. Promote via `promote.yml`
+## 6. Promote (App Registry UI or CLI)
 
-`.github/workflows/promote.yml` is a `workflow_dispatch` job with inputs
-`environment`, `registry_environment`, `action` (`promote`/`rollback`),
-`owner_full_name`, `version`, `reason`, `allow_override`, `dry_run`. Its job
-declares `environment: ${{ inputs.environment }}`, which is what scopes it to
-that GitHub Environment's `APP_REGISTRY_PROMOTER_CLIENT_SECRET` and triggers
-that Environment's required reviewers — see §4's secret table. Unlike the
-AR-2c recording steps it is **not** `continue-on-error`: a failed promotion
-fails the run.
+Promotion and rollback are human-triggered through the App Registry admin UI
+or the `app-registry` CLI — there is no CI promote workflow (the old
+`promote.yml` was removed). The caller presents a promoter token for the
+target environment (`app-registry-promoter-<env>`, see §1):
 
-`environment` and `registry_environment` are deliberately two separate
-inputs, not one string doing double duty:
+```bash
+app-registry promote <domain>-<name> vX.Y.Z --env prod --reason "..."
+app-registry rollback <domain>-<name> --env prod --reason "..."
+```
 
-- `environment` is the **GitHub Environment name**, whatever this repo's
-  Environments actually happen to be called (e.g. `promotion-dev`,
-  `promotion-prod`). It only has to match a real GitHub Environment.
-- `registry_environment` is the **App Registry environment key** — it drives
-  both `GRPC_AUTH_CLIENT_ID: app-registry-promoter-${{
-  inputs.registry_environment }}` and the CLI's `--env` flag, and must match
-  one of `dev`/`stage`/`prod` per §1's client table, independent of what the
-  GitHub Environment is named.
-
-Pick both correctly for the target: e.g. `environment: promotion-prod`,
-`registry_environment: prod`. A mismatch (say `registry_environment: dev`
-under `environment: promotion-prod`) doesn't bypass anything — it just fails
-Keycloak authentication, because that GitHub Environment's secret is the
-`prod` client's secret, which does not pair with the `dev` client id.
-
-To promote to `prod`: create the corresponding GitHub Environment (§1's
-client table and §4's secret table), configure required reviewers on it, run
-the workflow with that `environment` and `registry_environment: prod`, and
-approve the run when prompted.
+Use `--dry-run` first against anything above `dev`. See
+[OPERATIONS.md](OPERATIONS.md) §3 for the full flow, promotability rules, and
+the `PermissionDenied` troubleshooting steps.
 
 ---
 

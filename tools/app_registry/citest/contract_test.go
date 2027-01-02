@@ -131,17 +131,13 @@ func TestEveryInvocationIsValid(t *testing.T) {
 }
 
 // knownDynamicCallSites are the call sites that build argv at runtime, so
-// no static check can reach them. promote.yml assembles a bash array
-// (branching on --version vs --digest, optional --reason) and expands it as
-// "${ARGS[@]}".
+// no static check can reach them. There are none today.
 //
 // Listed explicitly rather than skipped silently: the value of this package
 // is knowing what is and isn't covered. A NEW dynamic call site fails this
 // test, which is the prompt to either make it static or accept the gap
 // deliberately.
-var knownDynamicCallSites = map[string]bool{
-	".github/workflows/promote.yml": true,
-}
+var knownDynamicCallSites = map[string]bool{}
 
 // TestDynamicCallSitesAreKnown keeps the package's coverage boundary honest
 // in both directions: a new dynamic call site has to be acknowledged, and an

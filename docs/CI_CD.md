@@ -13,7 +13,6 @@ it's shaped that way.
 | `ci.yml` | CI | every `pull_request`, `push` to `main` | Tests, App Registry reconcile |
 | `ci-runtime-check.yml` | CI Runtime Check | daily `schedule` (09:00 UTC), manual | Checks `main` CI runtimes against encoded standards in `tools/scripts/check_ci_runtime.py`; opens/updates a weekly issue on violations |
 | `release-v2.yml` | Release v2 | `workflow_dispatch` from the App Registry only | Sole release path, dispatched by Temporal. The `authorize-trigger` job rejects human dispatches |
-| `promote.yml` | Promote (Deprecated) | manual | Disabled (`if: false`). See [App Registry](#app-registry) |
 | `devcontainer-bazel-cache-image.yml` | Bazel Cache Image (POC) | manual | Abandoned experiment. See [BAZEL_CACHE_IMAGE.md](BAZEL_CACHE_IMAGE.md) |
 | `nightly-coverage.yml` | Nightly Coverage | schedule (2 AM ET), manual | Runs `bazel coverage --config=ci` for unit + DB integration tests and uploads to Codecov; skips when no new commits landed on `main` since the last successful run |
 
@@ -110,9 +109,8 @@ Temporal release workflow (see [RELEASE.md](RELEASE.md)). The operator
 runbook is
 [`tools/app_registry/OPERATIONS.md`](../tools/app_registry/OPERATIONS.md).
 
-`promote.yml` would promote or roll back a recorded artifact to
-`dev`/`stage`/`prod`. It is disabled with `if: false`, because neither the
-Keycloak clients nor the GitHub Environments it needs exist yet. If it is
-ever turned on, its `environment:` declaration is the whole security model,
-since that is what scopes the promoter secret and its required reviewers.
-See [`tools/app_registry/DEPLOY.md`](../tools/app_registry/DEPLOY.md).
+Promotion and rollback of recorded artifacts to `dev`/`stage`/`prod` is done
+by a human through the App Registry admin UI or CLI (the old `promote.yml`
+workflow has been removed). See
+[`tools/app_registry/OPERATIONS.md`](../tools/app_registry/OPERATIONS.md) and
+[`tools/app_registry/DEPLOY.md`](../tools/app_registry/DEPLOY.md).

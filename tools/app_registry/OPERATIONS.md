@@ -40,7 +40,7 @@ calling it.
 graph LR
     A["release-v2.yml builds<br/>and pushes"] --> B["finalize-app/chart<br/>records"]
     B --> C["registry has the<br/>artifact + digest"]
-    C --> D["promote.yml<br/>(human-triggered)"]
+    C --> D["App Registry UI / CLI<br/>(human-triggered)"]
     D --> E["promotion recorded<br/>+ outbox row"]
     E --> F["writeback worker<br/>renders state"]
     F -.->|"not yet built"| G["gitops repo / ArgoCD"]
@@ -169,31 +169,20 @@ owner.
 
 ### 3. Promote to an environment
 
-**Requires `promote.yml`'s GitHub Environments and Keycloak promoter clients
-to exist.** Once they do:
+**Requires the environment's Keycloak promoter client** (see
+[DEPLOY.md §1](DEPLOY.md#1-keycloak-objects)) and, for the CLI, a local
+promoter credential configured (see [ENV.md](ENV.md)). Promotion and
+rollback are human-triggered through the App Registry admin UI or CLI —
+there is no CI promote workflow.
 
-- GitHub → Actions → `Promote` → **Run workflow**, filling in `environment`
-  (the GitHub Environment, e.g. `promotion-dev`), `registry_environment`
-  (the App Registry key it maps to — `dev`/`stage`/`prod`), `action`
-  (`promote`/`rollback`), `owner_full_name` (`<domain>-<name>`), `version`
-  (for `promote`), and `reason` (required above `dev`). These two
-  environment inputs are separate because the GitHub Environment's name
-  need not match the registry key — see [DEPLOY.md
-  §6](DEPLOY.md#6-promote-via-promoteyml).
-- The job runs under `environment: <the GitHub Environment you chose>`,
-  which is what gates it on that environment's required reviewers and lets
-  it read that environment's `app-registry-promoter-<registry_environment>`
-  secret — approve the run when prompted.
-- Prefer `dry_run: true` first against anything above `dev`: it computes the
-  resulting state without writing, using the same authorization and
-  promotability checks a real promotion would hit.
-- Equivalent CLI form, for anyone with a local promoter credential
-  configured (see [ENV.md](ENV.md)):
+```bash
+app-registry promote <domain>-<name> vX.Y.Z --env prod --reason "..."
+app-registry rollback <domain>-<name> --env prod --reason "..."
+```
 
-  ```bash
-  app-registry promote <domain>-<name> vX.Y.Z --env prod --reason "..."
-  app-registry rollback <domain>-<name> --env prod --reason "..."
-  ```
+Use `--dry-run` first against anything above `dev`: it computes the
+resulting state without writing, using the same authorization and
+promotability checks a real promotion would hit.
 
 A promotion that is `VIA_CHART` (an image that only reaches an environment
 inside a chart) is rejected unless you pass `--allow-override` — passing it
@@ -236,8 +225,7 @@ first.
 
 ### 5. Roll back
 
-`app-registry rollback` (CLI) or `promote.yml` with `action: rollback` reverts
-to whatever the SCD2 history shows as the immediately preceding promotion for
+`app-registry rollback` (CLI) reverts to whatever the SCD2 history shows as the immediately preceding promotion for
 that target — there is no version argument, and no history means rollback is
 rejected outright (nothing to roll back to).
 
@@ -625,7 +613,7 @@ ArgoCD does not read anything the registry produces. See
 for the full picture and exactly which activities exist versus which are
 still missing.
 
-Practically: promoting something via `promote.yml` today records that a
+Practically: promoting something via the App Registry UI/CLI today records that a
 promotion happened and is queryable, but **changes nothing about what is
 actually running**. Deployment remains whatever it is today — ArgoCD reading
 values files by hand, outside this system entirely — until the real gitops
@@ -730,7 +718,6 @@ Re-running is safe: rows that already have a blob reference are skipped, an exis
 - [TESTING.md](TESTING.md) — running the full stack locally in Tilt, including
   a working end-to-end promote → writeback smoke test
 - [`docs/CI_CD.md`](../../docs/CI_CD.md#app-registry) — where the recording
-  steps and `promote.yml` sit in the wider CI/CD pipeline
-- [`docs/RELEASE.md`](../../docs/RELEASE.md#app-registry-integration) — how
-  recording relates to the existing (still authoritative) tag-based release
-  system
+  steps sit in the wider CI/CD pipeline
+- [`docs/RELEASE.md`](../../docs/RELEASE.md#run-a-release) — how releases are
+  triggered and recorded through App Registry

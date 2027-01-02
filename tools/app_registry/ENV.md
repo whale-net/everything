@@ -201,8 +201,7 @@ setting these four variables.
 
 ### CI wiring (AR-3d)
 
-CI's App Registry recording steps and `.github/workflows/promote.yml` set the
-four CLI variables above from GitHub
+CI's App Registry recording steps set the four CLI variables above from GitHub
 Actions secrets/variables — see [DEPLOY.md](DEPLOY.md) §4 and §6 for the full
 placement rationale:
 
@@ -213,7 +212,7 @@ placement rationale:
 | `vars.APP_REGISTRY_AUTH_TOKEN_URL` | Repository variable | `GRPC_AUTH_TOKEN_URL` | both |
 | `vars.APP_REGISTRY_BUILDER_ENV` | Repository variable | `GRPC_AUTH_CLIENT_ID=app-registry-builder-<value>`, falls back to `dev` when unset | `release-v2.yml`'s notify-temporal job (`NotifyBuildComplete`) and build-release-artifacts job (`ReportTargetProgress`), and `ci.yml`'s reconcile job |
 | `secrets.APP_REGISTRY_BUILDER_CLIENT_SECRET` | Repository secret | `GRPC_AUTH_CLIENT_SECRET` | `release-v2.yml`'s jobs and `ci.yml`'s reconcile job |
-| `secrets.APP_REGISTRY_PROMOTER_CLIENT_SECRET` | Environment secret, one per GitHub Environment (e.g. `promotion-dev`/`promotion-prod`) | `GRPC_AUTH_CLIENT_SECRET` (`GRPC_AUTH_CLIENT_ID=app-registry-promoter-<registry_environment>`) | `promote.yml` only |
+| `secrets.APP_REGISTRY_PROMOTER_CLIENT_SECRET` | Environment secret, one per GitHub Environment (e.g. `promotion-dev`/`promotion-prod`) | `GRPC_AUTH_CLIENT_SECRET` (`GRPC_AUTH_CLIENT_ID=app-registry-promoter-<registry_environment>`) | no workflow (kept out of repository secrets; promotion is human-driven via the App Registry UI/CLI) |
 
 AR-7f (issue #558) adds one more consumer of the builder credential: the
 release plan step's "Build helm charts with versioning" reuses these same
