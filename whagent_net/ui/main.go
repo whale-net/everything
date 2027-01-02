@@ -319,11 +319,13 @@ type App struct {
 	// startup when cfg.UIPublicURL is empty (see above).
 	publicURL string
 
-	// speechUploadTimeout and speechTranscriptionTimeout are the route
-	// deadline allowances for the speech routes (handlers_speech.go).
-	// Zero means the production defaults (60s each); tests shorten them.
+	// speechUploadTimeout, speechTranscriptionTimeout and speechReplyTimeout
+	// are the route deadline allowances for the speech routes
+	// (handlers_speech.go, handlers_speak.go). Zero means the production
+	// defaults (60s each, 75s for speaking a reply); tests shorten them.
 	speechUploadTimeout        time.Duration
 	speechTranscriptionTimeout time.Duration
+	speechReplyTimeout         time.Duration
 }
 
 // NewApp wires up Keycloak sign-in (NFR1) and the authenticated `api`
@@ -645,6 +647,7 @@ func (app *App) setupRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /sessions/{id}/turns", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleSendTurn)))
 	mux.HandleFunc("POST /sessions/{id}/turns/preview", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleTurnResponsePreview)))
 	mux.HandleFunc("POST /sessions/{id}/transcriptions", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleTranscribeSpeech)))
+	mux.HandleFunc("POST /sessions/{id}/replies/{event_id}/speech", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleSpeakReply)))
 	mux.HandleFunc("POST /sessions/{id}/stop", app.auth.RequireAuthFunc(app.auth.WithAccessToken(app.handleStopSession)))
 
 	// Session detail (FR2, NFR2, NFR3, NFR4, issue #2242/#2248): full page
