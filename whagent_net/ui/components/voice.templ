@@ -8,7 +8,7 @@ templ VoiceMic() {
 		type="button"
 		id="voice-mic-button"
 		data-voice-mic
-		class="btn btn-circle btn-ghost btn-sm shrink-0"
+		class="btn btn-circle btn-ghost min-h-11 min-w-11 shrink-0"
 		aria-label="Record a message"
 		title="Record a message"
 	>
@@ -18,7 +18,8 @@ templ VoiceMic() {
 
 // VoiceStatus is the recording status region, mounted outside
 // #turn-composer so it survives that form's swap. It announces state
-// changes to screen readers.
+// changes to screen readers and holds the recording controls delegated
+// from the document.
 templ VoiceStatus(sessionID string) {
 	<div
 		id="voice-status"
@@ -27,17 +28,110 @@ templ VoiceStatus(sessionID string) {
 		aria-live="polite"
 		aria-atomic="true"
 		class="flex flex-wrap items-center gap-2 text-sm text-base-content/70"
-	></div>
+	>
+		<span data-voice-message></span>
+		<span data-voice-elapsed class="font-mono tabular-nums hidden" aria-hidden="true">0:00</span>
+		<button
+			type="button"
+			data-voice-stop
+			class="btn btn-error btn-outline min-h-11 hidden"
+			aria-label="Stop recording"
+		>Stop</button>
+		<button
+			type="button"
+			data-voice-cancel
+			class="btn btn-ghost min-h-11 hidden"
+			aria-label="Cancel recording"
+		>Cancel</button>
+	</div>
 	<script type="module">
-		import { createRecorder } from "/static/voice/recorder.js";
-		if (!window.__whagentRecorder) {
+		import { createRecorder, RECORDER_STATES } from "/static/voice/recorder.js";
+		(function() {
+			if (window.__whagentVoiceWired) { return; }
 			var region = document.getElementById("voice-status");
-			if (region) {
-				window.__whagentRecorder = createRecorder({
-					sessionId: region.getAttribute("data-voice-session") || "",
-				});
-			}
-		}
+			if (!region) { return; }
+			window.__whagentVoiceWired = true;
+
+			var messageEl = region.querySelector("[data-voice-message]");
+			var elapsedEl = region.querySelector("[data-voice-elapsed]");
+			var stopBtn = region.querySelector("[data-voice-stop]");
+			var cancelBtn = region.querySelector("[data-voice-cancel]");
+
+			var showElement = function(el, visible) {
+				if (!el) { return; }
+				el.hidden = !visible;
+				el.classList.toggle("hidden", !visible);
+			};
+			var formatElapsed = function(ms) {
+				var total = Math.max(0, Math.floor(ms / 1000));
+				var mins = Math.floor(total / 60);
+				var secs = total % 60;
+				return mins + ":" + (secs < 10 ? "0" : "") + secs;
+			};
+			var render = function(state) {
+				var text = "";
+				if (state.status === RECORDER_STATES.ASKING) {
+					text = "Waiting for microphone permission...";
+				} else if (state.status === RECORDER_STATES.RECORDING) {
+					text = "Recording...";
+				} else if (state.status === RECORDER_STATES.TRANSCRIBING) {
+					text = "Transcribing...";
+				}
+				if (state.message) {
+					text = text ? text + " " + state.message : state.message;
+				}
+				if (messageEl) { messageEl.textContent = text; }
+				if (elapsedEl) { elapsedEl.textContent = formatElapsed(state.elapsedMs); }
+				var recording = state.status === RECORDER_STATES.RECORDING;
+				showElement(elapsedEl, recording);
+				showElement(stopBtn, recording);
+				showElement(cancelBtn, recording);
+				var busy =
+					state.status === RECORDER_STATES.ASKING ||
+					state.status === RECORDER_STATES.RECORDING ||
+					state.status === RECORDER_STATES.TRANSCRIBING;
+				var mics = document.querySelectorAll("[data-voice-mic]");
+				for (var i = 0; i < mics.length; i++) {
+					mics[i].disabled = busy;
+				}
+			};
+
+			var recorder = createRecorder({
+				sessionId: region.getAttribute("data-voice-session") || "",
+				MediaRecorder: window.MediaRecorder,
+				navigator: window.navigator,
+				document: document,
+				fetch: function(url, options) { return window.fetch(url, options); },
+				now: function() { return Date.now(); },
+				setTimeout: function(fn, ms) { return window.setTimeout(fn, ms); },
+				clearTimeout: function(id) { return window.clearTimeout(id); },
+				onChange: render,
+			});
+			window.__whagentRecorder = recorder;
+			render(recorder.getState());
+
+			document.addEventListener("click", function(event) {
+				var target = event.target;
+				if (!target || typeof target.closest !== "function") { return; }
+				if (target.closest("[data-voice-mic]")) {
+					event.preventDefault();
+					recorder.start();
+				} else if (target.closest("[data-voice-stop]")) {
+					event.preventDefault();
+					recorder.stop();
+				} else if (target.closest("[data-voice-cancel]")) {
+					event.preventDefault();
+					recorder.cancel();
+				}
+			});
+			var refresh = function() { render(recorder.getState()); };
+			document.addEventListener("htmx:after:swap", refresh);
+			document.addEventListener("htmx:afterSwap", refresh);
+
+			var release = function() { recorder.dispose(); };
+			window.addEventListener("pagehide", release);
+			window.addEventListener("beforeunload", release);
+		})();
 	</script>
 }
 

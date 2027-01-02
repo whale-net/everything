@@ -133,7 +133,11 @@ Recording uses `MediaRecorder` with the first supported of
 `audio/webm;codecs=opus`, `audio/webm`, `audio/mp4` at 24,000 bits per
 second. The browser releases the microphone as soon as a recording ends,
 is cancelled, or the page is left. A recording stops by itself at 5
-minutes and the whole recording is uploaded.
+minutes, the page says the limit was reached, and the whole recording is
+uploaded. Elapsed time is visible while recording, and the status region
+announces waiting, recording, transcribing and result messages to screen
+readers. There is one voice service for everyone: no model, language,
+format or voice picker.
 
 The finished recording is uploaded to `POST /sessions/{id}/transcriptions`
 as the raw body with its audio content type. Success appends the text
