@@ -70,6 +70,13 @@ func TestSendTurnHostContext_LimitSignalAndPrivateSessionsOnWire(t *testing.T) {
 	assert.Len(t, temporal.signalsSnapshot(), 1, "an oversized host_context must signal nothing")
 	assert.Equal(t, before, transcriptCount(), "an oversized host_context must write nothing to the transcript")
 
+	// Omitted host_context signals an empty context, as before this change.
+	_, err = srv.SendTurn(caller, &pb.SendTurnRequest{SessionId: plainID, Input: "hi"})
+	require.NoError(t, err)
+	signals = temporal.signalsSnapshot()
+	require.Len(t, signals, 2)
+	assert.Empty(t, sendTurnHostContextOf(t, signals[1]))
+
 	// private_sessions is filled from the start-time snapshot on GetSession.
 	gotPrivate, err := srv.GetSession(privateOwnerCtx(), &pb.GetSessionRequest{SessionId: private.SessionID.String()})
 	require.NoError(t, err)
