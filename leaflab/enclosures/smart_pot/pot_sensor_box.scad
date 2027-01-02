@@ -5,33 +5,36 @@ include <mount.scad>
 include <sbox.scad>
 
 sbox_clip_angle = 0;      // Use the same angle as a mount_angles entry
+sbox_shell_gap = 0.3;     // Clearance to the fluted shell
+
+module sensor_box_part(angle = sbox_clip_angle) {
+    // Print orientation, flat on its floor, in the mount_at frame.
+    color("lightsteelblue")
+    difference() {
+        union() {
+            difference() {
+                translate([-10, -sbox_ow/2, 0])
+                    cube([sbox_front + 10, sbox_ow, sbox_h]);
+                sbox_cavity();
+                sbox_board_slots();
+                sbox_cable_exits();
+            }
+            sbox_holders();
+        }
+        // Mate to the fluted shell, seated and while sliding on from the rim.
+        for (up = [0, liner_h - mount_z0])
+            translate([0, 0, -up])
+                pot_in_mount_frame(angle)
+                    pot_outer_solid(sbox_shell_gap, liner_h + 2*sbox_h);
+        // Slide-on dovetail channel, open top and bottom.
+        mount_socket_cut(sbox_h);
+    }
+}
 
 module sensor_box(angle = sbox_clip_angle) {
-    a = angle;
-    r = r_crest(mount_z0);
-    vx = r * cos(a);
-    vy = r * sin(a);
-    mount_at(a)
-        color("lightsteelblue")
-        difference() {
-            union() {
-                difference() {
-                    translate([-10, -sbox_ow/2, 0])
-                        cube([sbox_front + 10, sbox_ow, sbox_h]);
-                    sbox_cavity();
-                    sbox_board_slots();
-                    sbox_cable_exits();
-                }
-                sbox_holders();
-            }
-            // Mate to the fluted shell with 0.3 mm print clearance.
-            rotate([0, 0, -a])
-                translate([-vx, -vy, -mount_z0])
-                    pot_outer_solid(0.3);
-            // Slide-on dovetail channel, open top and bottom.
-            mount_socket_cut(sbox_h);
-        }
+    // Seated on the rail at `angle`, parallel to the pot wall.
+    mount_at(angle) sensor_box_part(angle);
 }
 
 // Standalone render; scenario files set SMART_SENSOR_BOX_SCENARIO before including.
-if (is_undef(SMART_SENSOR_BOX_SCENARIO)) sensor_box();
+if (is_undef(SMART_SENSOR_BOX_SCENARIO)) sensor_box_part();

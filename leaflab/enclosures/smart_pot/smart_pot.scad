@@ -14,13 +14,13 @@ bottom_arch = 4.0;        // Center lift of the dished underside; prints support
 foot_sockets = true;      // 4 glue-in sockets for the printable feet
 foot_socket_d = 8.0;
 foot_socket_depth = 2.6;
-foot_ring_d = 60;
+foot_ring_d = liner_base_d * 2/3;  // Spreads with the base for stability
 
 /* [Drainage] */
 drain_d = 34;             // Bottom drain hole
 standoff_h = 6;           // Raises the liner above runoff
 standoff_d = 9;
-standoff_ring_d = 64;     // Diameter across opposite standoffs
+standoff_ring_d = liner_base_d * 32/45; // Diameter across opposite standoffs
 standoff_n = 4;
 
 /* [Mux bay — TCA9548A HW-617, side mounted] */
@@ -34,12 +34,12 @@ board_h = 31.5;           // TCA9548A PCB length (long edge)
 board_hole_inset = 4.5;   // M3 holes, diagonal corners
 screw_d = 2.8;            // M3 self-tapping pilot
 
-// Derived: the bay top meets the rail bottom and stop shelf with no gap, so the
-// bay and the rail wedge fuse into one solid piece; its underside is a 45°
-// chamfer from the shell out to the bay face.
-bay_top_z = mount_z0;
+// Derived, in the mount_at(0) frame so the bay lies parallel to the wall. The
+// bay top meets the rail bottom and stop shelf with no gap, so bay and rail
+// fuse into one solid piece.
+bay_top_z = 0;
 bay_z = bay_top_z - (bay_inner_h/2 + bay_wall);
-bay_x_back = r_crest(bay_top_z) + 2;
+bay_x_back = 2;
 bay_outer_x = bay_x_back + bay_inner_depth;
 bay_ow = bay_inner_w + 2*bay_wall;
 bay_oh = bay_inner_h + 2*bay_wall;
@@ -98,20 +98,18 @@ module standoffs() {
 }
 
 module bay_solid() {
-    // Starts deep inside the wall; the round cavity trims the inside later.
-    x0 = r_in(bay_z) - 2;
+    // Starts behind the flute valleys; the round cavity trims the inside later.
+    x0 = -10;
     x1 = bay_outer_x;
     ow = bay_ow;
     oh = bay_oh;
     translate([x0, -ow/2, bay_z - oh/2]) cube([x1 - x0, ow, oh]);
-    // 45° underside chamfer from the shell out to the bay face, so the bay
-    // prints upright without supports.
-    xc = r_mid(bay_bottom_z) - 1;
-    run = x1 - xc;
+    // Underside chamfer from the shell out to the bay face, 45° in print
+    // orientation so the bay needs no supports.
     translate([0, ow/2, bay_bottom_z])
         rotate([90, 0, 0])
             linear_extrude(height = ow)
-                polygon([[xc, -run], [x1, 0], [xc, 0]]);
+                polygon([[x0, -(x1 - x0)*chamfer_k], [x1, 0], [x0, 0]]);
     // Screw bosses around the four M3 holes.
     for (sy = [-1, 1], sz = [-1, 1])
         translate([bay_x_back, sy * (board_w/2 - board_hole_inset),
@@ -150,22 +148,35 @@ module bay_screw_holes() {
             rotate([0, 90, 0]) cylinder(d = screw_d, h = 6 + eps);
 }
 
+module side_features() {
+    // Everything standing on the outside wall. On short or steep pots the long
+    // chamfers reach the bed, so cut them level with the base.
+    intersection() {
+        union() {
+            mount_at(0) bay_solid();
+            for (a = mount_angles)
+                mount_at(a) mount_rail();
+        }
+        translate([-500, -500, 0]) cube([1000, 1000, 1000]);
+    }
+}
+
 module smart_pot() {
     color("burlywood") {
         difference() {
             union() {
                 pot_outer_solid();
-                bay_solid();
-                for (a = mount_angles)
-                    mount_at(a) mount_rail();
+                side_features();
             }
             inner_cavity();
             bottom_arch_cut();
             foot_socket_cuts();
             translate([0, 0, -eps]) cylinder(d = drain_d, h = floor_t + 2*eps);
-            bay_cavity();
-            bay_slots();
-            bay_screw_holes();
+            mount_at(0) {
+                bay_cavity();
+                bay_slots();
+                bay_screw_holes();
+            }
         }
         standoffs();
     }

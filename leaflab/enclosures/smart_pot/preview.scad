@@ -13,14 +13,16 @@ preview_part = "all";
 
 liner_z0 = floor_t + standoff_h;
 port_y = bay_inner_w/2 + bay_wall;
-box_x0 = r_crest(mount_z0);          // add-on sensor box back plane at mount_z0
 box_angle = sbox_clip_angle;
 
-function box_pt(x, y, z) = [
-    box_x0 * cos(box_angle) - y * sin(box_angle) + x * cos(box_angle),
-    box_x0 * sin(box_angle) + y * cos(box_angle) + x * sin(box_angle),
-    mount_z0 + z
-];
+// World position of a point given in the mount_at(a) frame.
+function mount_pt(x, y, z, a) =
+    let (r = r_crest(mount_z0) + x * cos(wall_tilt) + z * sin(wall_tilt))
+    [r * cos(a) - y * sin(a),
+     r * sin(a) + y * cos(a),
+     mount_z0 - x * sin(wall_tilt) + z * cos(wall_tilt)];
+function box_pt(x, y, z) = mount_pt(x, y, z, box_angle);
+function bay_pt(x, y, z) = mount_pt(x, y, z, 0);
 function around(z, ang, out = 4) =
     [ (r_crest(z) + out) * cos(ang),
       (r_crest(z) + out) * sin(ang), z ];
@@ -36,7 +38,7 @@ module wire(pts, d = 3.0, col = "#1b1b1b") {
 
 module mux_board() {
     // TCA9548A HW-617 on the bay's boss face, PCB parallel to the back wall.
-    translate([bay_cav0, 0, bay_z]) {
+    mount_at(0) translate([bay_cav0, 0, bay_z]) {
         color("#1f7a3d")
             translate([0, -board_w/2, -board_h/2])
                 cube([1.6, board_w, board_h]);
@@ -59,7 +61,7 @@ module mux_board() {
 module sensor_boards() {
     // SHT31-D (temperature/humidity) and BH1750 (light) seated on their holder
     // ledges after dropping in through the top slots.
-    translate([box_x0, 0, mount_z0]) rotate([0, 0, box_angle]) {
+    mount_at(box_angle) {
         x = sbox_board_x - sbox_pcb_t/2;
         z = sbox_floor + sbox_hold_h;
         color("#2a7ab0")
@@ -75,13 +77,13 @@ module sensor_boards() {
 }
 
 module sensor_lid_detached() {
-    translate([box_x0, 0, mount_z0]) rotate([0, 0, box_angle])
+    mount_at(box_angle)
         translate([sbox_front + 14, 0, sbox_h/2])
             rotate([0, 90, 0]) sbox_lid();
 }
 
 module sensor_lid_fitted() {
-    translate([box_x0, 0, mount_z0]) rotate([0, 0, box_angle])
+    mount_at(box_angle)
         translate([sbox_front, 0, sbox_h/2])
             rotate([0, 90, 0]) sbox_lid();
 }
@@ -128,11 +130,11 @@ module sensor_leads() {
     wire([box_pt(sbox_cable_x, sbox_sht_y, sbox_h - 1),
           box_pt(sbox_cable_x - 1, sbox_sht_y, sbox_h + 8),
           around(86, 25), around(70, 32), around(56, 36),
-          [port_x, port_y + 0.5, bay_z - 12.5]], 2.6, "#b03030");
+          bay_pt(port_x, port_y + 0.5, bay_z - 12.5)], 2.6, "#b03030");
     wire([box_pt(sbox_cable_x, sbox_light_y, sbox_h - 1),
           box_pt(sbox_cable_x - 1, sbox_light_y, sbox_h + 8),
           around(86, 18), around(70, 26), around(56, 30),
-          [port_x, port_y + 0.5, bay_z + 12.5]], 2.6, "#c8a020");
+          bay_pt(port_x, port_y + 0.5, bay_z + 12.5)], 2.6, "#c8a020");
 }
 
 module soil_lead() {
@@ -150,9 +152,9 @@ module soil_lead() {
 
 module power_lead() {
     // Main bus (VIN/GND/SDA/SCL) out the power slot to the distant board.
-    wire([[port_x, -port_y - 0.5, bay_z],
-          [port_x + 8, -30, bay_z - 6],
-          [port_x + 6, -60, 28],
+    wire([bay_pt(port_x, -port_y - 0.5, bay_z),
+          bay_pt(port_x + 8, -30, bay_z - 6),
+          [75, -60, 28],
           [42, -110, 12],
           [18, -158, 6]], 3.4, "#141414");
 }

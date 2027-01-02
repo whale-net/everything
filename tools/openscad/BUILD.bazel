@@ -1,10 +1,30 @@
+load(":openscad.bzl", "scad_library")
+
 package(default_visibility = ["//visibility:public"])
 
 exports_files([
+    "mesh_check.mjs",
     "node.BUILD",
     "openscad.bzl",
     "sim.bzl",
 ])
+
+# Helper modules for scad_sim_test scenarios.
+scad_library(
+    name = "checks",
+    srcs = ["checks.scad"],
+)
+
+sh_test(
+    name = "mesh_check_test",
+    size = "small",
+    srcs = ["mesh_check_test.sh"],
+    data = [
+        "mesh_check.mjs",
+        "mesh_check_test.mjs",
+        ":node_bin",
+    ],
+)
 
 alias(
     name = "openscad_js",

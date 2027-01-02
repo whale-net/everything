@@ -18,8 +18,8 @@ sensor box. Read it once before printing, then follow the steps in order.
 **Hardware:**
 
 - 90/120 mm tapered dark nursery pot liner, or one you measured: outside
-  bottom diameter (`liner_base_d`, 75–95 mm), outside top diameter
-  (`liner_top_d`, 105–145 mm) and outside height (`liner_h`, 80–130 mm)
+  bottom diameter (`liner_base_d`, 75–150 mm), outside top diameter
+  (`liner_top_d`, 105–200 mm) and outside height (`liner_h`, 80–130 mm)
 - TCA9548A I2C mux breakout (HW-617, 2×12 header) and 4 × M3 screws
 - SHT31-D temperature/humidity breakout
 - BH1750 light-sensor breakout
