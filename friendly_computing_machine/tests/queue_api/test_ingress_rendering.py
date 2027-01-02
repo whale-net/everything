@@ -131,11 +131,16 @@ def test_rendered_public_ingress_does_not_route_internal(
     )
 
 
+def _nginx_regex_matches(path: str, probe: str) -> bool:
+    # ingress-nginx emits a regex path as `location ~* "^<path>"`:
+    # anchored at the start and case-insensitive.
+    return re.match(path, probe, re.IGNORECASE) is not None
+
+
 def test_rendered_public_ingress_regex_excludes_internal(
     rendered_public_ingresses: list[dict],
 ) -> None:
-    # Prefix checks skip regex paths; match them directly.
-    # /internal must be refused while ordinary paths still route.
+    # Prefix checks skip regex paths; match them the way nginx does.
     regex_paths = [
         path
         for path_type, path in _ingress_paths(rendered_public_ingresses)
@@ -143,6 +148,7 @@ def test_rendered_public_ingress_regex_excludes_internal(
     ]
     assert regex_paths, "no regex route rendered for the web app"
     for path in regex_paths:
-        assert re.match(path, QUEUE_API_INTERNAL_PATH) is None, path
-        assert re.match(path, "/"), path
-        assert re.match(path, "/internalist/page"), path
+        for probe in (QUEUE_API_INTERNAL_PATH, "/internal", "/INTERNAL/queue/v1/probe"):
+            assert not _nginx_regex_matches(path, probe), f"{path} routes {probe}"
+        for probe in ("/", "/internalist/page", "/queue/internal/x"):
+            assert _nginx_regex_matches(path, probe), f"{path} refuses {probe}"
