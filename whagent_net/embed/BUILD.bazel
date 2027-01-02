@@ -3,8 +3,12 @@ load("//tools:templ.bzl", "templ_library")
 
 templ_library(
     name = "embed",
-    srcs = ["orb.templ"],
+    srcs = [
+        "conversation_panel.templ",
+        "orb.templ",
+    ],
     go_srcs = [
+        "conversation_panel.go",
         "embed.go",
         "guard.go",
         "mount.go",

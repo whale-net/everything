@@ -1,0 +1,11 @@
+package embed
+
+// conversationFragment is the panel's conversation body. Messages are escaped
+// text; reply markup is rendered by the render package in a later step.
+templ conversationFragment(view conversationView) {
+	<div id="wa-orb-messages">
+		for _, m := range view.Messages {
+			<p class="wa-orb-msg" data-role={ m.Role }>{ m.Text }</p>
+		}
+	</div>
+}

@@ -23,6 +23,7 @@ func Mount(mux *http.ServeMux, opts Options) (*Assistant, error) {
 	a := &Assistant{opts: opts}
 	mux.HandleFunc("GET "+opts.PathPrefix+"/panel", a.handlePanel)
 	mux.HandleFunc("GET "+opts.PathPrefix+"/panel/close", a.handleClose)
+	a.mountConversationRoutes(mux)
 	return a, nil
 }
 
