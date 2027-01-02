@@ -558,6 +558,78 @@ func (c *LeafLabClient) ListShares(ctx context.Context) (*leaflabapipb.ListShare
 	return resp, nil
 }
 
+// CreateHousehold creates a household managed by the signed-in user (M17-02
+// web sign-in only).
+func (c *LeafLabClient) CreateHousehold(ctx context.Context) (*leaflabapipb.CreateHouseholdResponse, error) {
+	resp, err := c.api.CreateHousehold(ctx, &leaflabapipb.CreateHouseholdRequest{})
+	if err != nil {
+		return nil, fmt.Errorf("failed to create household: %w", err)
+	}
+	return resp, nil
+}
+
+// InviteToHousehold invites one user to the manager's household by their
+// exact verified sign-in email.
+func (c *LeafLabClient) InviteToHousehold(ctx context.Context, recipientEmail string) (*leaflabapipb.InviteToHouseholdResponse, error) {
+	resp, err := c.api.InviteToHousehold(ctx, &leaflabapipb.InviteToHouseholdRequest{RecipientEmail: recipientEmail})
+	if err != nil {
+		return nil, fmt.Errorf("failed to invite %q to household: %w", recipientEmail, err)
+	}
+	return resp, nil
+}
+
+// RespondToInvitation accepts or declines the caller's own pending household
+// invitation.
+func (c *LeafLabClient) RespondToInvitation(ctx context.Context, invitationID int64, accept bool) (*leaflabapipb.RespondToInvitationResponse, error) {
+	resp, err := c.api.RespondToInvitation(ctx, &leaflabapipb.RespondToInvitationRequest{
+		HouseholdInvitationId: invitationID,
+		Accept:                accept,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to respond to household invitation %d: %w", invitationID, err)
+	}
+	return resp, nil
+}
+
+// RemoveMember removes one member from the caller's managed household.
+func (c *LeafLabClient) RemoveMember(ctx context.Context, leaflabUserID int64) (*leaflabapipb.RemoveMemberResponse, error) {
+	resp, err := c.api.RemoveMember(ctx, &leaflabapipb.RemoveMemberRequest{LeaflabUserId: leaflabUserID})
+	if err != nil {
+		return nil, fmt.Errorf("failed to remove household member %d: %w", leaflabUserID, err)
+	}
+	return resp, nil
+}
+
+// CancelInvitation cancels one pending invitation to the caller's managed
+// household.
+func (c *LeafLabClient) CancelInvitation(ctx context.Context, invitationID int64) (*leaflabapipb.CancelInvitationResponse, error) {
+	resp, err := c.api.CancelInvitation(ctx, &leaflabapipb.CancelInvitationRequest{HouseholdInvitationId: invitationID})
+	if err != nil {
+		return nil, fmt.Errorf("failed to cancel household invitation %d: %w", invitationID, err)
+	}
+	return resp, nil
+}
+
+// LeaveHousehold leaves the caller's household; the manager leaving
+// dissolves it.
+func (c *LeafLabClient) LeaveHousehold(ctx context.Context) (*leaflabapipb.LeaveHouseholdResponse, error) {
+	resp, err := c.api.LeaveHousehold(ctx, &leaflabapipb.LeaveHouseholdRequest{})
+	if err != nil {
+		return nil, fmt.Errorf("failed to leave household: %w", err)
+	}
+	return resp, nil
+}
+
+// GetHousehold returns the caller's household, its members and manager, or
+// the caller's own pending invitation.
+func (c *LeafLabClient) GetHousehold(ctx context.Context) (*leaflabapipb.GetHouseholdResponse, error) {
+	resp, err := c.api.GetHousehold(ctx, &leaflabapipb.GetHouseholdRequest{})
+	if err != nil {
+		return nil, fmt.Errorf("failed to get household: %w", err)
+	}
+	return resp, nil
+}
+
 // ListSupportTrail lists the signed-in owner's own support accesses, newest
 // first, with what was viewed under each.
 func (c *LeafLabClient) ListSupportTrail(ctx context.Context) (*leaflabapipb.ListSupportTrailResponse, error) {

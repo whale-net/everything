@@ -67,6 +67,7 @@ go_library(
         "handlers_export.go",
         "handlers_firmware.go",
         "handlers_home.go",
+        "handlers_household.go",
         "handlers_live.go",
         "handlers_model_assets.go",
         "handlers_model_licences.go",

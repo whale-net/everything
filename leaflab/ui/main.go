@@ -502,6 +502,19 @@ func (app *App) setupRoutes(mux routeRegistrar) {
 	mux.HandleFunc("POST /boards/{board_id}/share", app.auth.RequireAuthFunc(app.withAccessToken(app.handleShareBoard)))
 	mux.HandleFunc("POST /shares/{share_id}/withdraw", app.auth.RequireAuthFunc(app.withAccessToken(app.handleWithdrawShare)))
 	mux.HandleFunc("POST /shares/{share_id}/remove", app.auth.RequireAuthFunc(app.withAccessToken(app.handleRemoveShare)))
+	// Households (M17-03, handlers_household.go): the /household page, the
+	// manager's create, invite, cancel-invitation and remove-member POST
+	// targets, the invitee's accept and decline, and leaving. Every write goes
+	// through the M17-02 web-sign-in-only household RPCs; this UI adds no
+	// access filtering.
+	mux.HandleFunc("GET /household", app.auth.RequireAuthFunc(app.withAccessToken(app.handleHousehold)))
+	mux.HandleFunc("POST /household/create", app.auth.RequireAuthFunc(app.withAccessToken(app.handleCreateHousehold)))
+	mux.HandleFunc("POST /household/invitations", app.auth.RequireAuthFunc(app.withAccessToken(app.handleInviteToHousehold)))
+	mux.HandleFunc("POST /household/invitations/{invitation_id}/accept", app.auth.RequireAuthFunc(app.withAccessToken(app.handleRespondToInvitation)))
+	mux.HandleFunc("POST /household/invitations/{invitation_id}/decline", app.auth.RequireAuthFunc(app.withAccessToken(app.handleRespondToInvitation)))
+	mux.HandleFunc("POST /household/invitations/{invitation_id}/cancel", app.auth.RequireAuthFunc(app.withAccessToken(app.handleCancelHouseholdInvitation)))
+	mux.HandleFunc("POST /household/members/{user_id}/remove", app.auth.RequireAuthFunc(app.withAccessToken(app.handleRemoveHouseholdMember)))
+	mux.HandleFunc("POST /household/leave", app.auth.RequireAuthFunc(app.withAccessToken(app.handleLeaveHousehold)))
 	// The event stream skips WithAccessToken: a stream cannot take a redirect,
 	// so the token is re-acquired on each delivery.
 	mux.HandleFunc("GET /boards/{board_id}/events", app.auth.RequireAuthFunc(app.handleBoardEvents))

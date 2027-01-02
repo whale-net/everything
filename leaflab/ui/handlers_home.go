@@ -22,7 +22,9 @@ func (app *App) handleHome(w http.ResponseWriter, r *http.Request) {
 		SupportNotice: app.supportNotice(r.Context()),
 	})
 
-	if err := RenderTempl(w, r, "LeafLab", pages.Home(layoutData)); err != nil {
+	// M17-03 Implementation lane: load the caller's own pending household
+	// invitation from GetHousehold and pass it as the home invitation banner.
+	if err := RenderTempl(w, r, "LeafLab", pages.Home(layoutData, nil)); err != nil {
 		app.log().Error("failed to render home page", "err", err)
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
 	}

@@ -1,0 +1,307 @@
+package pages
+
+import (
+	"fmt"
+
+	"github.com/whale-net/everything/leaflab/ui/components"
+)
+
+// HouseholdMemberRow is one member shown by name, with whether they manage
+// the household.
+type HouseholdMemberRow struct {
+	LeafLabUserID int64
+	DisplayName   string
+	IsManager     bool
+	Since         string
+}
+
+// HouseholdInvitationRow is one pending household invitation: the manager's
+// list of invitations they may cancel, or the signed-in user's own.
+type HouseholdInvitationRow struct {
+	HouseholdInvitationID int64
+	InviteeDisplayName    string
+	InviterDisplayName    string
+	Since                 string
+}
+
+// HouseholdData is the household page's state.
+type HouseholdData struct {
+	HasHousehold       bool
+	ManagerDisplayName string
+	CallerIsManager    bool
+	Members            []HouseholdMemberRow
+	Invitations        []HouseholdInvitationRow
+	// OwnInvitation is the signed-in user's own pending invitation, if they
+	// were invited to someone else's household.
+	OwnInvitation *HouseholdInvitationRow
+	LoadErr       error
+	ActionErr     string
+	ActionSuccess string
+}
+
+// Household is the /household page: create a household, see and change who
+// is in it, or respond to the signed-in user's own pending invitation.
+templ Household(data components.LayoutData, d HouseholdData) {
+	@components.Layout(data) {
+		<div class="space-y-4">
+			<h1 class="text-2xl font-bold">Household</h1>
+			if d.LoadErr != nil {
+				<div role="alert" class="alert alert-error">
+					<span>Could not load your household. Try again.</span>
+				</div>
+			}
+			if d.ActionErr != "" {
+				<div role="alert" class="alert alert-error">
+					<span>{ d.ActionErr }</span>
+				</div>
+			}
+			if d.ActionSuccess != "" {
+				<div role="status" class="alert alert-success">
+					<span>{ d.ActionSuccess }</span>
+				</div>
+			}
+			if d.HasHousehold {
+				@HouseholdMembersSection(d.Members, d.ManagerDisplayName, d.CallerIsManager, "")
+				if d.CallerIsManager {
+					@HouseholdInvitationsSection(d.Invitations, "")
+				}
+				@HouseholdLeaveSection(d.CallerIsManager, d.ManagerDisplayName)
+			} else {
+				if d.OwnInvitation != nil {
+					@HouseholdInvitationPanel(*d.OwnInvitation, "")
+				}
+				@HouseholdCreateSection()
+			}
+		</div>
+	}
+}
+
+// HouseholdCreateSection is the no-household state's create form.
+templ HouseholdCreateSection() {
+	<section id="household-create" class="card bg-base-100 border border-base-300 shadow-sm">
+		<div class="card-body">
+			<h2 class="card-title text-base">Start a household</h2>
+			<p class="text-sm text-base-content/70">
+				A household is a small group of LeafLab users who can share boards and locations with each other. Nothing of yours is shared until you choose to share it.
+			</p>
+			<form method="post" action="/household/create" hx-post="/household/create" hx-target="#household-create" hx-swap="outerHTML">
+				<button type="submit" class="btn btn-primary">Create household</button>
+			</form>
+		</div>
+	</section>
+}
+
+// HouseholdMembersSection lists the household's members by name and who
+// manages it, with the manager's remove control and invite form. It is also
+// the fragment a remove or invite swaps in place.
+templ HouseholdMembersSection(members []HouseholdMemberRow, managerDisplayName string, callerIsManager bool, actionErr string) {
+	<section id="household-members" class="card bg-base-100 border border-base-300 shadow-sm mb-4">
+		<div class="card-body">
+			<h2 class="card-title text-base">Members</h2>
+			<p class="text-sm text-base-content/70">Managed by { managerDisplayName }.</p>
+			if actionErr != "" {
+				<div role="alert" class="alert alert-error">
+					<span>{ actionErr }</span>
+				</div>
+			}
+			<div class="overflow-x-auto">
+				<table class="table table-zebra">
+					<thead>
+						<tr>
+							<th>Name</th>
+							<th>Role</th>
+							<th>Since</th>
+							<th></th>
+						</tr>
+					</thead>
+					<tbody>
+						for _, member := range members {
+							<tr>
+								<td>{ member.DisplayName }</td>
+								<td>
+									if member.IsManager {
+										<span class="badge badge-primary">Manager</span>
+									} else {
+										<span class="badge badge-neutral">Member</span>
+									}
+								</td>
+								<td>{ member.Since }</td>
+								<td class="text-right">
+									if callerIsManager && !member.IsManager {
+										<form
+											method="post"
+											action={ templ.URL(fmt.Sprintf("/household/members/%d/remove", member.LeafLabUserID)) }
+											hx-post={ fmt.Sprintf("/household/members/%d/remove", member.LeafLabUserID) }
+											hx-target="#household-members"
+											hx-swap="outerHTML"
+											hx-confirm={ fmt.Sprintf("Remove %s from your household? They lose access immediately.", member.DisplayName) }
+										>
+											<button type="submit" class="btn btn-ghost btn-sm text-error">Remove</button>
+										</form>
+									}
+								</td>
+							</tr>
+						}
+					</tbody>
+				</table>
+			</div>
+			if callerIsManager {
+				<form
+					method="post"
+					action="/household/invitations"
+					hx-post="/household/invitations"
+					hx-target="#household-members"
+					hx-swap="outerHTML"
+					class="flex flex-col gap-2 mt-4"
+				>
+					<label class="label" for="household-invite-email">
+						<span class="label-text">Invite someone by their sign-in email</span>
+					</label>
+					<div class="flex flex-wrap gap-2">
+						<input
+							id="household-invite-email"
+							name="recipient_email"
+							type="email"
+							required
+							placeholder="name@example.com"
+							class="input input-bordered max-w-md flex-1"
+						/>
+						<button type="submit" class="btn btn-primary">Invite</button>
+					</div>
+					<p class="text-sm text-base-content/70">Use the exact email they sign in to LeafLab with.</p>
+				</form>
+			}
+		</div>
+	</section>
+}
+
+// HouseholdInvitationsSection lists the manager's pending invitations, also
+// the fragment a cancel swaps in place.
+templ HouseholdInvitationsSection(invitations []HouseholdInvitationRow, actionErr string) {
+	<section id="household-invitations" class="card bg-base-100 border border-base-300 shadow-sm mb-4">
+		<div class="card-body">
+			<h2 class="card-title text-base">Pending invitations</h2>
+			if actionErr != "" {
+				<div role="alert" class="alert alert-error">
+					<span>{ actionErr }</span>
+				</div>
+			}
+			if len(invitations) == 0 {
+				<p class="text-base-content/70">No pending invitations. Invite someone by their sign-in email above.</p>
+			} else {
+				<div class="overflow-x-auto">
+					<table class="table table-zebra">
+						<thead>
+							<tr>
+								<th>Invited</th>
+								<th>Since</th>
+								<th></th>
+							</tr>
+						</thead>
+						<tbody>
+							for _, inv := range invitations {
+								<tr>
+									<td>{ inv.InviteeDisplayName }</td>
+									<td>{ inv.Since }</td>
+									<td class="text-right">
+										<form
+											method="post"
+											action={ templ.URL(fmt.Sprintf("/household/invitations/%d/cancel", inv.HouseholdInvitationID)) }
+											hx-post={ fmt.Sprintf("/household/invitations/%d/cancel", inv.HouseholdInvitationID) }
+											hx-target="#household-invitations"
+											hx-swap="outerHTML"
+											hx-confirm={ fmt.Sprintf("Cancel the invitation to %s?", inv.InviteeDisplayName) }
+										>
+											<button type="submit" class="btn btn-ghost btn-sm text-error">Cancel invitation</button>
+										</form>
+									</td>
+								</tr>
+							}
+						</tbody>
+					</table>
+				</div>
+			}
+		</div>
+	</section>
+}
+
+// HouseholdInvitationPanel shows the signed-in invitee who invited them,
+// what accepting means, and the accept and decline controls.
+templ HouseholdInvitationPanel(inv HouseholdInvitationRow, actionErr string) {
+	<section id="household-invitation" class="card bg-base-100 border border-base-300 shadow-sm mb-4">
+		<div class="card-body">
+			<h2 class="card-title text-base">{ inv.InviterDisplayName } invited you to their household</h2>
+			<p class="text-sm text-base-content/70">
+				If you accept, you see what others in the household choose to share and may help run shared boards. Nothing of yours is shared unless you share it.
+			</p>
+			if actionErr != "" {
+				<div role="alert" class="alert alert-error">
+					<span>{ actionErr }</span>
+				</div>
+			}
+			<div class="card-actions">
+				<form
+					method="post"
+					action={ templ.URL(fmt.Sprintf("/household/invitations/%d/accept", inv.HouseholdInvitationID)) }
+					hx-post={ fmt.Sprintf("/household/invitations/%d/accept", inv.HouseholdInvitationID) }
+					hx-target="#household-invitation"
+					hx-swap="outerHTML"
+				>
+					<button type="submit" class="btn btn-primary">Accept invitation</button>
+				</form>
+				<form
+					method="post"
+					action={ templ.URL(fmt.Sprintf("/household/invitations/%d/decline", inv.HouseholdInvitationID)) }
+					hx-post={ fmt.Sprintf("/household/invitations/%d/decline", inv.HouseholdInvitationID) }
+					hx-target="#household-invitation"
+					hx-swap="outerHTML"
+					hx-confirm="Decline this invitation? You will not join the household."
+				>
+					<button type="submit" class="btn btn-ghost">Decline</button>
+				</form>
+			</div>
+		</div>
+	</section>
+}
+
+// HouseholdLeaveSection is the page's danger zone: leave the household, with
+// the manager warned before confirming that leaving dissolves it.
+templ HouseholdLeaveSection(callerIsManager bool, managerDisplayName string) {
+	<section id="household-leave" class="card bg-base-100 border border-base-300 shadow-sm">
+		<div class="card-body">
+			<h2 class="card-title text-base">Leave household</h2>
+			if callerIsManager {
+				<p class="text-sm text-base-content/70">
+					You are the household's manager. Leaving dissolves the household for everyone.
+				</p>
+			} else {
+				<p class="text-sm text-base-content/70">
+					Leaving ends your access to what this household has shared.
+				</p>
+			}
+			if callerIsManager {
+				<form
+					method="post"
+					action="/household/leave"
+					hx-post="/household/leave"
+					hx-target="#household-leave"
+					hx-swap="outerHTML"
+					hx-confirm="You manage this household. Leaving dissolves it and removes every member. Leave and dissolve the household?"
+				>
+					<button type="submit" class="btn btn-error">Leave and dissolve household</button>
+				</form>
+			} else {
+				<form
+					method="post"
+					action="/household/leave"
+					hx-post="/household/leave"
+					hx-target="#household-leave"
+					hx-swap="outerHTML"
+					hx-confirm="Leave this household? You lose access to what it has shared immediately."
+				>
+					<button type="submit" class="btn btn-error">Leave household</button>
+				</form>
+			}
+		</div>
+	</section>
+}
