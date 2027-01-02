@@ -217,3 +217,20 @@ HTML.
 The recorder state machine lives in
 `whagent_net/ui/voiceassets/recorder.js`, with browser APIs, the clock and
 fetch injected so Node tests can drive it.
+
+A finished recording is written to the browser's audio store (IndexedDB,
+kind `recording`, one entry per session) before its upload starts, so
+reloading during an upload loses nothing. The entry is removed when a
+transcription returns text or the operator discards it, and it disappears on
+its own after 24 hours, on sign-out (in this or another tab), or when the
+browser evicts it.
+
+When a transcription fails, returns no words or does not answer within 60
+seconds, the page says which happened, leaves the message box unchanged and
+sends nothing, and keeps the recording so Retry and Discard are offered.
+Reloading the session page shows the same Retry and Discard for a kept
+recording, and only that session's page shows it. Starting a new recording
+while one is kept asks the operator to retry or discard it first. Retry
+sends the same recording to the provider again, which is a new request and
+is charged again. With the audio store unavailable, Retry still works until
+the page is left.

@@ -117,6 +117,28 @@ func TestVoiceMicAndStatusAccessibilityMarkup(t *testing.T) {
 	}
 }
 
+func TestVoiceStatusRetryAndDiscardControls(t *testing.T) {
+	status := renderVoiceStatus(t, "sess-1")
+	for _, want := range []string{
+		`data-voice-retry`,
+		`aria-label="Retry transcription"`,
+		`data-voice-discard`,
+		`aria-label="Discard recording"`,
+		`/static/voice/audio_store.js`,
+		`openAudioStore`,
+		`audioStore: audioStore`,
+		`state.canRetry`,
+		`target.closest("[data-voice-retry]")`,
+		`target.closest("[data-voice-discard]")`,
+		`recorder.retry()`,
+		`recorder.discard()`,
+	} {
+		if !strings.Contains(status, want) {
+			t.Errorf("VoiceStatus missing %q", want)
+		}
+	}
+}
+
 func TestOwnerControlsPlaceVoiceStatusOutsideComposerForm(t *testing.T) {
 	body := renderOwnerVoiceControls(t, "running")
 
