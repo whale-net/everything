@@ -24,6 +24,20 @@ py_test(
     ],
 )
 
+# Join and decline tools, answers and the queue message redraw (Go tool + Python queue API).
+py_test(
+    name = "test_answer_queue",
+    size = "small",
+    srcs = [
+        "conftest.py",
+        "queue_fixtures.py",
+        "test_answer_queue.py",
+    ],
+    deps = [
+        "//friendly_computing_machine/src:fcm_lib",
+    ],
+)
+
 # Listing the queues a person could join (Go tool + Python queue API).
 py_test(
     name = "test_list_queues",

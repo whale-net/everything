@@ -34,6 +34,9 @@ from friendly_computing_machine.src.friendly_computing_machine.ping.answer_limit
     MAX_NOTE_LENGTH,
     MIN_ARRIVAL_MINUTES,
 )
+from friendly_computing_machine.src.friendly_computing_machine.ping.queue_full_reply import (
+    post_queue_full_reply,
+)
 from friendly_computing_machine.src.friendly_computing_machine.ping.queue_message_edits import (
     redraw_queue_message,
 )
@@ -48,7 +51,6 @@ from friendly_computing_machine.src.friendly_computing_machine.ping.queue_render
     PING_QUEUE_LATE_INTEREST_ACTION,
     PING_QUEUE_LEAVE_ACTION,
     PING_QUEUE_REPING_ACTION,
-    render_full_thread_message,
     render_reping_message,
 )
 
@@ -539,12 +541,8 @@ def handle_queue_join(ack: Ack, body, client: SlackWebClientFCM, respond: Respon
     )
     if outcome == JoinOutcome.JOINED:
         if snapshot is not None:
-            if just_filled and snapshot.queue.slack_message_ts is not None:
-                client.chat_postMessage(
-                    channel=snapshot.queue.slack_channel_id,
-                    thread_ts=snapshot.queue.slack_message_ts,
-                    text=render_full_thread_message(snapshot),
-                )
+            if just_filled:
+                post_queue_full_reply(client, snapshot)
             _redraw(queue_id, client, now)
         else:
             logger.warning("join for unknown queue %s", queue_id)
@@ -704,12 +702,8 @@ def handle_queue_join_option_submit(ack: Ack, body, view, client: SlackWebClient
         return
     ack()
     if snapshot is not None:
-        if just_filled and snapshot.queue.slack_message_ts is not None:
-            client.chat_postMessage(
-                channel=snapshot.queue.slack_channel_id,
-                thread_ts=snapshot.queue.slack_message_ts,
-                text=render_full_thread_message(snapshot),
-            )
+        if just_filled:
+            post_queue_full_reply(client, snapshot)
         _redraw(queue_id, client, now)
     else:
         logger.warning("delayed join for unknown queue %s", queue_id)

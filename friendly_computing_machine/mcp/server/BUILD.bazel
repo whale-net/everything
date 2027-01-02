@@ -6,6 +6,7 @@ go_library(
         "auth.go",
         "config.go",
         "queue.go",
+        "queue_answer_tools.go",
         "queue_tools.go",
         "tools.go",
     ],

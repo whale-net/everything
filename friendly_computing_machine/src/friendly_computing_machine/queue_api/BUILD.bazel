@@ -12,6 +12,7 @@ py_library(
         "//friendly_computing_machine/src/friendly_computing_machine/ping",
         "@pypi//:fastapi",
         "@pypi//:opentelemetry-api",
+        "@pypi//:pydantic",
         "@pypi//:sqlmodel",
     ],
 )
