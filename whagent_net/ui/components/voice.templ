@@ -43,9 +43,22 @@ templ VoiceStatus(sessionID string) {
 			class="btn btn-ghost min-h-11 hidden"
 			aria-label="Cancel recording"
 		>Cancel</button>
+		<button
+			type="button"
+			data-voice-retry
+			class="btn btn-primary min-h-11 hidden"
+			aria-label="Retry transcription"
+		>Retry</button>
+		<button
+			type="button"
+			data-voice-discard
+			class="btn btn-ghost min-h-11 hidden"
+			aria-label="Discard recording"
+		>Discard</button>
 	</div>
 	<script type="module">
 		import { createRecorder, RECORDER_STATES } from "/static/voice/recorder.js";
+		import { openAudioStore } from "/static/voice/audio_store.js";
 		(function() {
 			if (window.__whagentVoiceWired) { return; }
 			var region = document.getElementById("voice-status");
@@ -56,6 +69,8 @@ templ VoiceStatus(sessionID string) {
 			var elapsedEl = region.querySelector("[data-voice-elapsed]");
 			var stopBtn = region.querySelector("[data-voice-stop]");
 			var cancelBtn = region.querySelector("[data-voice-cancel]");
+			var retryBtn = region.querySelector("[data-voice-retry]");
+			var discardBtn = region.querySelector("[data-voice-discard]");
 
 			var showElement = function(el, visible) {
 				if (!el) { return; }
@@ -90,14 +105,32 @@ templ VoiceStatus(sessionID string) {
 					state.status === RECORDER_STATES.ASKING ||
 					state.status === RECORDER_STATES.RECORDING ||
 					state.status === RECORDER_STATES.TRANSCRIBING;
+				var showKept = !!state.canRetry && !busy;
+				showElement(retryBtn, showKept);
+				showElement(discardBtn, showKept);
 				var mics = document.querySelectorAll("[data-voice-mic]");
 				for (var i = 0; i < mics.length; i++) {
 					mics[i].disabled = busy;
 				}
 			};
 
+			var userKeyEl = document.getElementById("voice-user-key");
+			var userKey =
+				userKeyEl && typeof userKeyEl.getAttribute === "function"
+					? userKeyEl.getAttribute("data-voice-user-key") || ""
+					: "";
+			var audioStore = null;
+			if (userKey) {
+				try {
+					audioStore = openAudioStore({ userKey: userKey });
+				} catch (e) {
+					audioStore = null;
+				}
+			}
+
 			var recorder = createRecorder({
 				sessionId: region.getAttribute("data-voice-session") || "",
+				audioStore: audioStore,
 				MediaRecorder: window.MediaRecorder,
 				navigator: window.navigator,
 				document: document,
@@ -122,6 +155,12 @@ templ VoiceStatus(sessionID string) {
 				} else if (target.closest("[data-voice-cancel]")) {
 					event.preventDefault();
 					recorder.cancel();
+				} else if (target.closest("[data-voice-retry]")) {
+					event.preventDefault();
+					recorder.retry();
+				} else if (target.closest("[data-voice-discard]")) {
+					event.preventDefault();
+					recorder.discard();
 				}
 			});
 			var refresh = function() { render(recorder.getState()); };

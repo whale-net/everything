@@ -2,6 +2,8 @@
 // All browser APIs, the clock and fetch are injected so Node tests can
 // drive every state without a DOM or microphone.
 
+import { AUDIO_TTL_MS } from "./audio_store.js";
+
 export const RECORDER_STATES = Object.freeze({
   IDLE: "idle",
   ASKING: "asking",
@@ -38,6 +40,11 @@ const SIGNIN_MESSAGE =
   "You were redirected to sign in. Sign in again, then try again.";
 const LIMIT_MESSAGE = "Recording stopped at the 5-minute limit.";
 const ADDED_MESSAGE = "Transcription added.";
+const KEPT_WAITING_MESSAGE = "A saved recording is waiting to be transcribed.";
+const KEPT_FIRST_MESSAGE =
+  "A saved recording is waiting. Retry or discard it before recording again.";
+const RECORDING_KIND = "recording";
+const AUDIO_CLEAR_EVENT = "voice:audio-clear";
 
 function hasOwn(object, key) {
   return Object.prototype.hasOwnProperty.call(object, key);
@@ -139,6 +146,8 @@ export function createRecorder(deps = {}) {
   const setTimer = resolveDep(deps, "setTimeout", "setTimeout");
   const clearTimer = resolveDep(deps, "clearTimeout", "clearTimeout");
   const nowMs = typeof deps.now === "function" ? deps.now : () => Date.now();
+  const audioStore = deps.audioStore || null;
+  let audioStoreUsable = Boolean(audioStore);
 
   let state = {
     status: RECORDER_STATES.IDLE,
@@ -147,6 +156,7 @@ export function createRecorder(deps = {}) {
     message: "",
     elapsedMs: 0,
     limitReached: false,
+    canRetry: false,
   };
 
   const listeners = [];
@@ -160,6 +170,10 @@ export function createRecorder(deps = {}) {
   let limitTimer = null;
   let activeTake = null;
   let activeUpload = null;
+  let keptRecording = null;
+  let keptExpiryTimer = null;
+  let disposed = false;
+  let initialLoad = null;
 
   function getState() {
     return { ...state };
@@ -262,6 +276,142 @@ export function createRecorder(deps = {}) {
     } catch {
       return null;
     }
+  }
+
+  function clearKeptExpiryTimer() {
+    if (keptExpiryTimer != null && typeof clearTimer === "function") {
+      try {
+        clearTimer(keptExpiryTimer);
+      } catch {
+        // ignore
+      }
+    }
+    keptExpiryTimer = null;
+  }
+
+  function removeKeptFromStore() {
+    if (!audioStoreUsable || !audioStore || !state.sessionId) {
+      return Promise.resolve();
+    }
+    if (typeof audioStore.remove !== "function") return Promise.resolve();
+    try {
+      return Promise.resolve(audioStore.remove(RECORDING_KIND, state.sessionId)).catch(
+        () => {},
+      );
+    } catch {
+      return Promise.resolve();
+    }
+  }
+
+  function scheduleKeptExpiry(record) {
+    clearKeptExpiryTimer();
+    if (!record || typeof record.createdAt !== "number") return;
+    const remaining = record.createdAt + AUDIO_TTL_MS - nowMs();
+    keptExpiryTimer = scheduleTimer(() => expireKept(), Math.max(0, remaining));
+  }
+
+  function expireKept() {
+    keptExpiryTimer = null;
+    const hadKept = keptRecording != null || state.canRetry;
+    keptRecording = null;
+    if (!hadKept) return;
+    removeKeptFromStore();
+    if (
+      state.status === RECORDER_STATES.ASKING ||
+      state.status === RECORDER_STATES.RECORDING ||
+      state.status === RECORDER_STATES.TRANSCRIBING
+    ) {
+      patchState({ canRetry: false });
+      return;
+    }
+    setStatus(RECORDER_STATES.IDLE, {
+      error: "",
+      message: "",
+      elapsedMs: 0,
+      limitReached: false,
+      canRetry: false,
+    });
+  }
+
+  function handleAudioClear() {
+    const hadKept = keptRecording != null || state.canRetry;
+    keptRecording = null;
+    clearKeptExpiryTimer();
+    if (hadKept) removeKeptFromStore();
+    if (!hadKept) return;
+    if (
+      state.status === RECORDER_STATES.ASKING ||
+      state.status === RECORDER_STATES.RECORDING ||
+      state.status === RECORDER_STATES.TRANSCRIBING
+    ) {
+      patchState({ canRetry: false });
+      return;
+    }
+    setStatus(RECORDER_STATES.IDLE, {
+      error: "",
+      message: "",
+      elapsedMs: 0,
+      limitReached: false,
+      canRetry: false,
+    });
+  }
+
+  function loadKeptRecording() {
+    if (!audioStoreUsable || !audioStore || !state.sessionId) {
+      return Promise.resolve();
+    }
+    if (typeof audioStore.list !== "function") {
+      audioStoreUsable = false;
+      return Promise.resolve();
+    }
+    let listing;
+    try {
+      listing = audioStore.list(RECORDING_KIND, state.sessionId);
+    } catch {
+      audioStoreUsable = false;
+      return Promise.resolve();
+    }
+    return Promise.resolve(listing).then(
+      (entries) => {
+        if (disposed) return;
+        if (!Array.isArray(entries) || entries.length === 0) return;
+        const entry = entries[entries.length - 1];
+        if (!entry || !entry.blob) return;
+        keptRecording = {
+          blob: entry.blob,
+          mimeType: entry.mimeType || (entry.blob && entry.blob.type) || "",
+          createdAt:
+            typeof entry.createdAt === "number" ? entry.createdAt : nowMs(),
+        };
+        scheduleKeptExpiry(keptRecording);
+        if (state.status === RECORDER_STATES.IDLE) {
+          setStatus(RECORDER_STATES.MESSAGE_SHOWN, {
+            error: "kept-recording",
+            message: KEPT_WAITING_MESSAGE,
+            canRetry: true,
+          });
+        } else {
+          patchState({ canRetry: true });
+        }
+      },
+      () => {
+        audioStoreUsable = false;
+      },
+    );
+  }
+
+  function removeKeptMemory() {
+    keptRecording = null;
+    clearKeptExpiryTimer();
+  }
+
+  function persistKeptRecording(blob, mimeType) {
+    keptRecording = {
+      blob,
+      mimeType,
+      createdAt: nowMs(),
+    };
+    scheduleKeptExpiry(keptRecording);
   }
 
   function scheduleRecordingTimers(take) {
@@ -400,16 +550,28 @@ export function createRecorder(deps = {}) {
       error: code,
       message: joinMessages(upload.limitMessage, message),
       limitReached: upload.limitReached,
+      canRetry: keptRecording != null,
     });
   }
 
   function finishUploadSuccess(upload) {
     finishUpload(upload);
-    setStatus(RECORDER_STATES.MESSAGE_SHOWN, {
-      error: "",
-      message: joinMessages(upload.limitMessage, ADDED_MESSAGE),
-      limitReached: upload.limitReached,
-    });
+    removeKeptMemory();
+    const message = joinMessages(upload.limitMessage, ADDED_MESSAGE);
+    const finalize = () => {
+      if (disposed) return;
+      setStatus(RECORDER_STATES.MESSAGE_SHOWN, {
+        error: "",
+        message,
+        limitReached: upload.limitReached,
+        canRetry: false,
+      });
+    };
+    if (!audioStoreUsable || !audioStore) {
+      finalize();
+      return;
+    }
+    Promise.resolve(removeKeptFromStore()).then(finalize, finalize);
   }
 
   function handleUploadTimeout(upload) {
@@ -430,6 +592,7 @@ export function createRecorder(deps = {}) {
       error: "timeout",
       message: joinMessages(upload.limitMessage, TIMEOUT_MESSAGE),
       limitReached: upload.limitReached,
+      canRetry: keptRecording != null,
     });
   }
 
@@ -488,7 +651,48 @@ export function createRecorder(deps = {}) {
     finishUploadSuccess(upload);
   }
 
-  function beginUpload(blob, mimeType, take) {
+  function markTranscribing(take) {
+    const limitReached = !!(take && take.limitReached);
+    const limitMessage = limitReached ? LIMIT_MESSAGE : "";
+    setStatus(RECORDER_STATES.TRANSCRIBING, {
+      error: "",
+      message: limitMessage,
+      limitReached,
+      elapsedMs: limitReached ? RECORDING_MAX_MS : state.elapsedMs,
+    });
+  }
+
+  function queueUpload(blob, mimeType, take) {
+    persistKeptRecording(blob, mimeType);
+    if (!audioStoreUsable || !audioStore) {
+      beginUpload(blob, mimeType, take, false);
+      return;
+    }
+    markTranscribing(take);
+    let put;
+    try {
+      put = audioStore.put({
+        kind: RECORDING_KIND,
+        key: state.sessionId,
+        sessionId: state.sessionId,
+        blob,
+        mimeType,
+      });
+    } catch {
+      audioStoreUsable = false;
+      beginUpload(blob, mimeType, take, true);
+      return;
+    }
+    Promise.resolve(put).then(
+      () => beginUpload(blob, mimeType, take, true),
+      () => {
+        audioStoreUsable = false;
+        beginUpload(blob, mimeType, take, true);
+      },
+    );
+  }
+
+  function beginUpload(blob, mimeType, take, statusAlreadySet) {
     const limitReached = !!(take && take.limitReached);
     const limitMessage = limitReached ? LIMIT_MESSAGE : "";
     const upload = {
@@ -500,12 +704,7 @@ export function createRecorder(deps = {}) {
     };
     activeUpload = upload;
 
-    setStatus(RECORDER_STATES.TRANSCRIBING, {
-      error: "",
-      message: limitMessage,
-      limitReached,
-      elapsedMs: limitReached ? RECORDING_MAX_MS : state.elapsedMs,
-    });
+    if (!statusAlreadySet) markTranscribing(take);
 
     if (typeof AbortControllerCtor === "function") {
       try {
@@ -571,7 +770,7 @@ export function createRecorder(deps = {}) {
     dispatchRecordingEnd(take);
     if (take.cancelled || take.failed) return;
     const blob = makeBlob(recordedChunks, take.mimeType);
-    beginUpload(blob, take.mimeType, take);
+    queueUpload(blob, take.mimeType, take);
   }
 
   function handleRecorderError(take) {
@@ -630,6 +829,24 @@ export function createRecorder(deps = {}) {
       state.status === RECORDER_STATES.RECORDING ||
       state.status === RECORDER_STATES.TRANSCRIBING
     ) {
+      return getState();
+    }
+    if (initialLoad) {
+      await initialLoad;
+      if (
+        state.status === RECORDER_STATES.ASKING ||
+        state.status === RECORDER_STATES.RECORDING ||
+        state.status === RECORDER_STATES.TRANSCRIBING
+      ) {
+        return getState();
+      }
+    }
+    if (keptRecording) {
+      setStatus(RECORDER_STATES.MESSAGE_SHOWN, {
+        error: "kept-recording",
+        message: KEPT_FIRST_MESSAGE,
+        canRetry: true,
+      });
       return getState();
     }
     patchState({
@@ -795,8 +1012,62 @@ export function createRecorder(deps = {}) {
     return getState();
   }
 
+  async function retry() {
+    if (
+      state.status === RECORDER_STATES.ASKING ||
+      state.status === RECORDER_STATES.RECORDING ||
+      state.status === RECORDER_STATES.TRANSCRIBING
+    ) {
+      return getState();
+    }
+    if (!keptRecording) return getState();
+    beginUpload(
+      keptRecording.blob,
+      keptRecording.mimeType,
+      { limitReached: false },
+      false,
+    );
+    return waitForSettle();
+  }
+
+  async function discard() {
+    if (
+      state.status === RECORDER_STATES.ASKING ||
+      state.status === RECORDER_STATES.RECORDING ||
+      state.status === RECORDER_STATES.TRANSCRIBING
+    ) {
+      return getState();
+    }
+    const hadKept = keptRecording != null || state.canRetry;
+    removeKeptMemory();
+    if (hadKept || audioStoreUsable) {
+      try {
+        await removeKeptFromStore();
+      } catch {
+        // discard must still clear the page state
+      }
+    }
+    setStatus(RECORDER_STATES.IDLE, {
+      error: "",
+      message: "",
+      elapsedMs: 0,
+      limitReached: false,
+      canRetry: false,
+    });
+    return getState();
+  }
+
   function dispose() {
+    disposed = true;
     clearTimers();
+    clearKeptExpiryTimer();
+    if (doc && typeof doc.removeEventListener === "function") {
+      try {
+        doc.removeEventListener(AUDIO_CLEAR_EVENT, handleAudioClear);
+      } catch {
+        // ignore
+      }
+    }
     if (activeUpload) {
       const upload = activeUpload;
       upload.done = true;
@@ -850,11 +1121,22 @@ export function createRecorder(deps = {}) {
     };
   }
 
+  if (doc && typeof doc.addEventListener === "function") {
+    try {
+      doc.addEventListener(AUDIO_CLEAR_EVENT, handleAudioClear);
+    } catch {
+      // Sign-out notifications are best-effort.
+    }
+  }
+  initialLoad = loadKeptRecording();
+
   return {
     getState,
     start,
     stop,
     cancel,
+    retry,
+    discard,
     dispose,
     subscribe,
   };
