@@ -1,0 +1,16 @@
+load("@rules_go//go:def.bzl", "go_library")
+
+# Follow and end calls: Twilio callbacks, voicemail hang-up, EndCall, stop-all,
+# ending a tester, charges and the server's periodic sweep.
+go_library(
+    name = "callend",
+    srcs = ["callend.go"],
+    importpath = "github.com/whale-net/everything/calling/callend",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//calling/agentsession",
+        "//calling/store",
+        "//calling/twilio",
+        "@com_github_google_uuid//:uuid",
+    ],
+)

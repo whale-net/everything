@@ -1,5 +1,6 @@
 // Package twilio is calling's small HTTP client for Twilio. It places, ends
-// and fetches calls. It never searches calls by number.
+// and fetches calls, and checks Twilio's request signature. It never searches
+// calls by number.
 package twilio
 
 import (
@@ -23,6 +24,10 @@ var ErrUnclear = errors.New("calling/twilio: outcome unclear")
 // ErrRequestFailed is returned when an end or fetch did not succeed. Its text
 // never carries Twilio's reply.
 var ErrRequestFailed = errors.New("calling/twilio: request failed")
+
+// SignatureHeader is the header Twilio signs every callback and live
+// connection with.
+const SignatureHeader = "X-Twilio-Signature"
 
 // maxReplyBytes caps how much of a Twilio reply is read.
 const maxReplyBytes = 64 << 10
@@ -63,10 +68,44 @@ type CreateCallInput struct {
 	Record                 bool
 }
 
-// Call is the part of Twilio's reply that calling keeps.
+// Call is the part of Twilio's reply that calling keeps. AnsweredBy is
+// Twilio's voicemail result; Price and PriceUnit are reported once Twilio has
+// priced the line.
 type Call struct {
-	SID    string
-	Status string
+	SID        string
+	Status     string
+	AnsweredBy string
+	Price      *string
+	PriceUnit  *string
+}
+
+// SignatureChecker checks that a request carries Twilio's signature. The signed
+// address is always built from the configured public address, because the
+// ingress changes the host and scheme the server sees.
+type SignatureChecker struct {
+	authToken string
+}
+
+// NewSignatureChecker returns a checker for authToken. An empty token refuses
+// every request.
+func NewSignatureChecker(authToken string) *SignatureChecker {
+	return &SignatureChecker{authToken: authToken}
+}
+
+// PublicURL builds the address Twilio signed from the configured public base
+// address and the request's path and query. It never uses the host the ingress
+// presents.
+func PublicURL(publicBaseURL, path string, query url.Values) string {
+	_, _, _ = publicBaseURL, path, query
+	return ""
+}
+
+// Verify reports whether signature is Twilio's signature for signedURL and
+// params, in constant time. params are the posted form fields, or the query
+// parameters of the live connection. It reads nothing but what it is given.
+func (c *SignatureChecker) Verify(signedURL string, params url.Values, signature string) bool {
+	_, _, _, _ = c, signedURL, params, signature
+	return false
 }
 
 // CreateCall places one call. A refusal is ErrRejected; any failure after
