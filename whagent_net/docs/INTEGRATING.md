@@ -223,7 +223,7 @@ linked identity as `on_behalf_of`
 (`friendly_computing_machine/docs/whagent_integration.md`); its production
 allowlist entry is standing only after the supervised run in
 `friendly_computing_machine/docs/oidc_link_e2e_verification.md` passes. As a
-domain MCP server, its `queue-mcp` tool server serves `fcm-queue-helper`: a
+domain MCP server, its `mcp` tool server serves `fcm-queue-helper`: a
 signed-in person starts it directly from whagent-net's web page, so it needs
 no on-behalf-of delegation and its acting person comes from the session token
 (`friendly_computing_machine/ENV.md`).

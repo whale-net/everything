@@ -2,7 +2,7 @@
 
 This runbook sets up the queue agent, `fcm-queue-helper`, so a friend can sign in to
 whagent-net's web page, start it and ask which open game queues they could join. It covers
-FCM's Go queue tool server (`queue-mcp`), the queue API on FCM's `web` app, and the agent
+FCM's Go queue tool server (`mcp`), the queue API on FCM's `web` app, and the agent
 definition in whagent-net.
 
 The agent can only list queues today; joining and declining use the buttons on the queue's
@@ -109,7 +109,7 @@ flow is not working yet, follow
 posted.
 
 Choose the way that works in this workspace and put it in **`FCM_MCP_LINK_HELP`** as one
-sentence, on **both** `queue-mcp` and `web`. It is appended to the "Your Slack account is not
+sentence, on **both** `mcp` and `web`. It is appended to the "Your Slack account is not
 linked." answer. The local Tiltfile default sentence refers to the FCM web page, which cannot
 start a link; do not copy it unchanged.
 
@@ -143,9 +143,9 @@ failed (<reason>)` for that queue. The parenthesised reason is the exception cla
 
 ## 5. Deploy FCM with the queue tool server
 
-FCM gains a new release app, `queue-mcp` (Go, internal-api, port 8000, health at `/health`).
+FCM gains a new release app, `mcp` (Go, internal-api, port 8000, health at `/health`).
 FCM's `web` app now mounts a queue API under `/internal/queue/v1/` when enabled, behind a
-service credential; the shared chart's public ingress keeps `/internal/` off. `queue-mcp` is
+service credential; the shared chart's public ingress keeps `/internal/` off. `mcp` is
 stateless, so any replica can answer any request; it has no database or Slack access, reads
 queue data only through `web`'s queue API, and refuses to start naming any missing required
 setting. Its health check never depends on Slack or whagent-net's signing keys.
@@ -155,14 +155,14 @@ Set these on **`web`** (in addition to its existing settings in [ENV.md](../ENV.
 | Setting | Value |
 |---|---|
 | `FCM_QUEUE_API_ENABLED` | `true` — mount the queue API. If left off, the tool server's calls get 404. |
-| `FCM_QUEUE_API_TOKEN` | A shared secret, the same value as on `queue-mcp`. Empty while enabled: `web` refuses to start and names it. |
+| `FCM_QUEUE_API_TOKEN` | A shared secret, the same value as on `mcp`. Empty while enabled: `web` refuses to start and names it. |
 | `FCM_MCP_LINK_HELP` | The one-sentence linking help chosen in step 3 (read by `web` for the `not_linked` answer). |
 
-Set these on **`queue-mcp`**:
+Set these on **`mcp`**:
 
 | Setting | Value |
 |---|---|
-| `FCM_MCP_AUDIENCE` | This server's address exactly as callers use it, trailing slash included: `http://friendly-computing-machine-queue-mcp-<env>-service.<namespace>.svc.cluster.local:8000/`. The chart names the Service `<repo_name>-<env>-service`; in dev that is `friendly-computing-machine-queue-mcp-dev-service`. Tokens must carry this as `aud`. |
+| `FCM_MCP_AUDIENCE` | This server's address exactly as callers use it, trailing slash included: `http://friendly-computing-machine-mcp-<env>-service.<namespace>.svc.cluster.local:8000/`. The chart names the Service `<repo_name>-<env>-service`; in dev that is `friendly-computing-machine-mcp-dev-service`. Tokens must carry this as `aud`. |
 | `FCM_MCP_WHAGENT_JWKS_URL` | whagent-net `api`'s `/.well-known/jwks.json`. The JWKS listener is `WHAGENT_JWKS_ADDR`, default `:8090`; use this environment's exact Service address (check first the workload/Service name, e.g. `http://<whagent-net-api-service>:8090/.well-known/jwks.json`). Keys are cached and refetched once on an unknown `kid`. |
 | `FCM_MCP_WHAGENT_ISSUER` | The `iss` every whagent-net token carries: whagent-net's `WHAGENT_ISSUER` (default `whagent-net`). This is **not** the Keycloak realm issuer. |
 | `FCM_MCP_LINK_HELP` | The same one-sentence linking help as on `web`. |
@@ -173,7 +173,7 @@ Set these on **`queue-mcp`**:
 Deploy the FCM release with the new app and these settings (the release itself goes through
 the repository's normal release path — see [RELEASE.md](../../docs/RELEASE.md) and
 [microservices-architecture.md](microservices-architecture.md); environment deployment names
-are environment-specific, check first). In local Tilt, `queue-mcp` is in the FCM Tiltfile app
+are environment-specific, check first). In local Tilt, `mcp` is in the FCM Tiltfile app
 list and starts by default (`FCM_ENABLE_MCP`), with local defaults for the audience, JWKS URL,
 issuer, link help, queue API URL and token. Note: the checked-in Tiltfile shares one
 environment map across FCM apps and does not set `FCM_QUEUE_API_ENABLED`, so the local `web`
@@ -181,10 +181,10 @@ does not mount the queue API until that is set for it — check first if proving
 
 **Check:**
 
-- Startup: `queue-mcp` logs `fcm queue mcp listening addr=:8000`. If a required setting is
+- Startup: `mcp` logs `fcm queue mcp listening addr=:8000`. If a required setting is
   missing, it exits and the log names every missing setting.
-- Health: port-forward the `queue-mcp` Deployment
-  (`friendly-computing-machine-queue-mcp-<env>`) and run:
+- Health: port-forward the `mcp` Deployment
+  (`friendly-computing-machine-mcp-<env>`) and run:
 
   ```bash
   curl -i http://localhost:8000/health
@@ -201,7 +201,7 @@ does not mount the queue API until that is set for it — check first if proving
     -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
   ```
 
-  It returns `401 Unauthorized` with the body `unauthenticated`. The `queue-mcp` log has a
+  It returns `401 Unauthorized` with the body `unauthenticated`. The `mcp` log has a
   WARNING `request refused` with `reason=no_bearer_token`.
 - The `web` queue API is mounted and gated: a request to `/internal/queue/v1/queues` without
   the service credential gets `401` and body `unauthenticated`; the `web` log warns
@@ -215,7 +215,7 @@ does not mount the queue API until that is set for it — check first if proving
 whagent-net's migrate job registers entries in `whagent_net/config/agents.yaml` only when that
 `agent_id` has never existed. The merged file defines `fcm-queue-helper` with the local
 development `server_url`
-(`http://friendly-computing-machine-queue-mcp-dev-service.fcm-local-dev.svc.cluster.local:8000/`),
+(`http://friendly-computing-machine-mcp-dev-service.fcm-local-dev.svc.cluster.local:8000/`),
 `allowed_tools: [list_queues]`, `required_role: whagent-fcm-queue-helper`,
 `private_sessions: true`, `web_search: false`, `max_turns: 40`, `max_cost_usd: 0.5`,
 `max_tool_iterations: 6`, the default model and its system prompt. Later edits to
@@ -256,7 +256,7 @@ Existing sessions keep the definition they were started with; new sessions use t
 slash), `allowed_tools` containing only `list_queues`, `required_role` equal to
 `whagent-fcm-queue-helper`, `private_sessions` true, `max_turns` 40, `max_cost_usd` 0.5,
 `max_tool_iterations` 6, `web_search` false and no `scope`. A tool call from step 7 then
-reaches `queue-mcp` (see step 8 for finding it in Grafana).
+reaches `mcp` (see step 8 for finding it in Grafana).
 
 ## 7. Prove it (web-page checklist)
 
@@ -325,12 +325,12 @@ the token to refresh.
   Existing sessions keep their pinned definition and keep running and answering until they
   end. **Check:** a new start is refused (`agent "fcm-queue-helper" not found`),
   `list_agents` no longer lists it, and an admin's `get_agent` shows `retired: true`.
-- **Or scale FCM's `queue-mcp` to zero replicas** (reversible; in Tilt set `FCM_ENABLE_MCP`
+- **Or scale FCM's `mcp` to zero replicas** (reversible; in Tilt set `FCM_ENABLE_MCP`
   false). Every tool call then fails, so a question about queues fails instead of being
   answered (the whagent-net turn ends failed once its retries are used up); sessions can
   still start. This also leaves Slack commands, buttons, threads, scheduled jobs and account
-  linking working, because they use FCM's bot/web and database, not `queue-mcp`. **Check:**
-  scale the `queue-mcp` Deployment to 0 and ask on the web page — the turn fails and no
+  linking working, because they use FCM's bot/web and database, not `mcp`. **Check:**
+  scale the `mcp` Deployment to 0 and ask on the web page — the turn fails and no
   queue data is read; press a queue button in Slack — its message still updates.
 
 ### Find a call in Grafana
@@ -346,7 +346,7 @@ note text never appear in spans or logs.
 FCM's `web` app also records a span `queue_api GET /internal/queue/v1/queues` (service
 `friendly-computing-machine-web`), carrying `http.route`, `http.response.status_code` and
 `fcm.outcome` (the outcome code from the response body, `ok` or `not_linked` today). Today
-that span is a **separate root trace**, not a child of `mcp.tool/list_queues`: `queue-mcp`
+that span is a **separate root trace**, not a child of `mcp.tool/list_queues`: `mcp`
 sends its call to the queue API with a plain HTTP client that does not propagate the W3C
 `traceparent` header (a known code gap, tracked in a scope note). Correlate the two traces by
 time and the session's turn, not by trace id, until that gap is closed; when it is fixed, the
@@ -377,15 +377,15 @@ On SIGTERM the server stops accepting new requests, lets in-flight calls finish,
 its buffered spans and logs before exiting; allow time for a graceful stop when restarting or
 scaling the Deployment.
 
-### Turning signing keys needs no restart of `queue-mcp`
+### Turning signing keys needs no restart of `mcp`
 
 Rotate whagent-net's persona signing key (`WHAGENT_SIGNING_KEY` / `WHAGENT_SIGNING_KEY_ID` on
 whagent-net `api` and `worker`; keep the previous key in `WHAGENT_SIGNING_KEYS_ADDITIONAL` on
 `api` until every token it signed has expired — see
-[whagent_net/ENV.md](../../whagent_net/ENV.md)). `queue-mcp` caches the keys from
+[whagent_net/ENV.md](../../whagent_net/ENV.md)). `mcp` caches the keys from
 `FCM_MCP_WHAGENT_JWKS_URL` and refetches them once when it sees an unknown `kid`, so it picks
 up the new key without a restart. **Check:** after the rotation, a new web-page question
-reaches `queue-mcp` and logs no `request refused` warning; calls signed with the old key keep
+reaches `mcp` and logs no `request refused` warning; calls signed with the old key keep
 verifying while that key remains published.
 
 ## 9. Troubleshooting
@@ -393,9 +393,9 @@ verifying while that key remains published.
 | Symptom | Likely cause | How to check and fix |
 |---|---|---|
 | Everyone looks unlinked: every queue question says "Your Slack account is not linked." | The issuer text differs between FCM's login, stored link rows and whagent-net; or the person has not linked; or old link rows carry an old issuer | Compare `FCM_OIDC_ISSUER_URL`, the `DISTINCT keycloak_iss` query and `WHAGENT_OIDC_ISSUER` character by character (step 1). Fix the setting, then relink if old rows carry the old issuer. Confirm the person's row with the check in step 3 and set `FCM_MCP_LINK_HELP` to the way that works in this workspace. |
-| Every request refused (HTTP 401 `unauthenticated`; WARN `request refused`) | Address or issuer mismatch, wrong JWKS, or a bad/missing token | Read `reason=` in the `queue-mcp` log and use the table in step 8. For `wrong_audience`, make the definition's `server_url` equal `FCM_MCP_AUDIENCE` exactly via `GetAgent` + `UpdateAgent` (step 6). For `unknown_issuer`, make `FCM_MCP_WHAGENT_ISSUER` equal whagent-net's `WHAGENT_ISSUER`. For `invalid_signature`, check `FCM_MCP_WHAGENT_JWKS_URL` points at whagent-net `api`'s `/.well-known/jwks.json`. |
+| Every request refused (HTTP 401 `unauthenticated`; WARN `request refused`) | Address or issuer mismatch, wrong JWKS, or a bad/missing token | Read `reason=` in the `mcp` log and use the table in step 8. For `wrong_audience`, make the definition's `server_url` equal `FCM_MCP_AUDIENCE` exactly via `GetAgent` + `UpdateAgent` (step 6). For `unknown_issuer`, make `FCM_MCP_WHAGENT_ISSUER` equal whagent-net's `WHAGENT_ISSUER`. For `invalid_signature`, check `FCM_MCP_WHAGENT_JWKS_URL` points at whagent-net `api`'s `/.well-known/jwks.json`. |
 | "may be incomplete" every time | Missing `channels:read` / `groups:read`, scopes added without reinstalling the Slack app, or the bot is not in a private channel | Follow step 4. In `web` logs, look for `ping queue <id>: slack membership check failed (<reason>)`; the reason names a timeout, `no slack client`, or the Slack error class. Reinstall the app after scope changes and invite the bot to each private channel. |
 | The role is missing | The friend is not in the group, the role is a client role instead of a realm role, or a just-granted role is not in their token yet; or trying from Slack where FCM's service account is the caller | Add the friend to `whagent-fcm-queue-friends` (step 2). Without the role a web-page start shows `caller lacks required role "whagent-fcm-queue-helper" for agent "fcm-queue-helper"`. Check Keycloak's effective roles and decode the token's `realm_access.roles`; sign out and in. For Slack use, grant the role to FCM's service account (and see [oidc_link_e2e_verification.md](oidc_link_e2e_verification.md) for the delegation permission). |
 | The Agents page has no Edit button, or an update is refused | Missing or mismatched agent admin roles | Set `WHAGENT_API_ADMIN_ROLE` on `api` and the same value in `WHAGENT_AGENT_ADMIN_ROLE` on `ui`, and grant that realm role to the operator (see [whagent_net/README.md](../../whagent_net/README.md), "Keycloak role"). |
-| Answers say the queues could not be read | `queue-mcp` cannot reach `web`'s queue API, the queue API is not enabled, or the service credentials differ | Check `FCM_QUEUE_API_ENABLED=true` and `FCM_QUEUE_API_URL` on `queue-mcp`; compare `FCM_QUEUE_API_TOKEN` on `web` and `queue-mcp`; `web` logs warn `queue api refused: service credential missing` or `wrong` on a mismatch, and `queue-mcp` logs the tool failure. |
+| Answers say the queues could not be read | `mcp` cannot reach `web`'s queue API, the queue API is not enabled, or the service credentials differ | Check `FCM_QUEUE_API_ENABLED=true` and `FCM_QUEUE_API_URL` on `mcp`; compare `FCM_QUEUE_API_TOKEN` on `web` and `mcp`; `web` logs warn `queue api refused: service credential missing` or `wrong` on a mismatch, and `mcp` logs the tool failure. |
 | Starting the agent says it was not found | whagent-net's migrate job has not run since this release, or the agent was retired | Check `get_agent` and `list_agents`; deploy whagent-net so the migrate job registers `fcm-queue-helper` (step 6). A retired agent cannot be revived; its id is never reused. |

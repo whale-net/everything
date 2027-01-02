@@ -13,8 +13,8 @@ def _go_entrypoint_test_impl(ctx):
     # Binary from a subpackage keeps its relative directory in the layer.
     asserts.equals(
         env,
-        "/app/mcp/queue_mcp_/queue_mcp",
-        go_entrypoint("//friendly_computing_machine/mcp:queue_mcp", "friendly_computing_machine"),
+        "/app/mcp/mcp_/mcp",
+        go_entrypoint("//friendly_computing_machine/mcp:mcp", "friendly_computing_machine"),
     )
     asserts.equals(env, "/app/a/b/c_/c", go_entrypoint("@@//x/a/b:c", "x"))
 

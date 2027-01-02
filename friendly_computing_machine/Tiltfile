@@ -87,10 +87,10 @@ APPS = {
         'image_name': _FCM_IMAGE_NAME,
     },
     # Go queue MCP tool server: its own image, not the fcm_cli one.
-    'queue-mcp': {
+    'mcp': {
         'enabled_env': 'FCM_ENABLE_MCP',
-        'bazel_target': '//friendly_computing_machine:queue-mcp_image_load',
-        'image_name': 'friendly-computing-machine-queue-mcp',
+        'bazel_target': '//friendly_computing_machine:mcp_image_load',
+        'image_name': 'friendly-computing-machine-mcp',
     },
 }
 
@@ -127,7 +127,7 @@ whagent_client_secret = os.environ.get('WHAGENT_CLIENT_SECRET', '')
 # (FCM_QUEUE_API_TOKEN) and must be set in .env outside local dev.
 fcm_mcp_audience = os.environ.get(
     'FCM_MCP_AUDIENCE',
-    'http://friendly-computing-machine-queue-mcp-dev-service.{}.svc.cluster.local:8000/'.format(namespace),
+    'http://friendly-computing-machine-mcp-dev-service.{}.svc.cluster.local:8000/'.format(namespace),
 )
 fcm_mcp_whagent_jwks_url = os.environ.get(
     'FCM_MCP_WHAGENT_JWKS_URL',

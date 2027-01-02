@@ -28,10 +28,10 @@ func queueMCPReadRunfile(t *testing.T, name string) string {
 	return ""
 }
 
-// The release metadata must keep the chart's queue-mcp deployment shape: an
+// The release metadata must keep the chart's mcp deployment shape: an
 // internal-api on port 8000 with the /health probe and OTLP/tracing flags.
 func TestQueueMCPReleaseMetadataDeploysStaticService(t *testing.T) {
-	raw := queueMCPReadRunfile(t, "friendly_computing_machine/queue-mcp_metadata_metadata.json")
+	raw := queueMCPReadRunfile(t, "friendly_computing_machine/mcp_metadata_metadata.json")
 	var meta struct {
 		Name        string   `json:"name"`
 		AppType     string   `json:"app_type"`
@@ -45,10 +45,10 @@ func TestQueueMCPReleaseMetadataDeploysStaticService(t *testing.T) {
 		} `json:"health_check"`
 	}
 	if err := json.Unmarshal([]byte(raw), &meta); err != nil {
-		t.Fatalf("decode queue-mcp metadata: %v\n%s", err, raw)
+		t.Fatalf("decode mcp metadata: %v\n%s", err, raw)
 	}
-	if meta.Name != "queue-mcp" || meta.RepoName != "friendly-computing-machine-queue-mcp" {
-		t.Errorf("name/repo_name = %q/%q, want queue-mcp/friendly-computing-machine-queue-mcp", meta.Name, meta.RepoName)
+	if meta.Name != "mcp" || meta.RepoName != "friendly-computing-machine-mcp" {
+		t.Errorf("name/repo_name = %q/%q, want mcp/friendly-computing-machine-mcp", meta.Name, meta.RepoName)
 	}
 	if meta.AppType != "internal-api" {
 		t.Errorf("app_type = %q, want internal-api", meta.AppType)
@@ -78,7 +78,7 @@ func TestQueueMCPReleaseMetadataDeploysStaticService(t *testing.T) {
 // The chart renders an internal-api Service as <repo_name>-<env>-service, so
 // the Tilt default and the docs must use that exact dev address.
 func TestQueueMCPAudienceMatchesRenderedServiceName(t *testing.T) {
-	const service = "friendly-computing-machine-queue-mcp-dev-service"
+	const service = "friendly-computing-machine-mcp-dev-service"
 	const address = "http://" + service + "."
 
 	for _, path := range []string{

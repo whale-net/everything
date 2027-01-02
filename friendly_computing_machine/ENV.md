@@ -38,26 +38,26 @@ Read by every app. These are the ones to set first.
 the model used for answer generation. Set it only if you are deliberately
 pinning a different model.
 
-## Queue MCP tool server (`queue-mcp`, Go)
+## Queue MCP tool server (`mcp`, Go)
 
-The Go tool server at `friendly_computing_machine/mcp`, released as `queue-mcp`
+The Go tool server at `friendly_computing_machine/mcp`, released as `mcp`
 (internal-api, port 8000). The chart names its Service `<app>-<env>-service`, so
-in dev it is `friendly-computing-machine-queue-mcp-dev-service`; `FCM_MCP_AUDIENCE`
+in dev it is `friendly-computing-machine-mcp-dev-service`; `FCM_MCP_AUDIENCE`
 must be that Service's address, trailing slash included (dev:
-`http://friendly-computing-machine-queue-mcp-dev-service.<namespace>.svc.cluster.local:8000/`).
+`http://friendly-computing-machine-mcp-dev-service.<namespace>.svc.cluster.local:8000/`).
 It verifies whagent-net tokens and reads queue data only through FCM's Python
 queue API (`FCM_QUEUE_API_URL`), for the verified person. It has no database or
 Slack access. It refuses to start and names any missing required setting.
 
 | Variable | Required | Purpose | Must match |
 |---|---|---|---|
-| `FCM_MCP_AUDIENCE` | yes | This server's address: `http://friendly-computing-machine-queue-mcp-<env>-service.<namespace>.svc.cluster.local:8000/`, exactly as callers use it (trailing slash included). Tokens must carry it as `aud`. | The agent definition's `server_url` in whagent-net, character for character. |
+| `FCM_MCP_AUDIENCE` | yes | This server's address: `http://friendly-computing-machine-mcp-<env>-service.<namespace>.svc.cluster.local:8000/`, exactly as callers use it (trailing slash included). Tokens must carry it as `aud`. | The agent definition's `server_url` in whagent-net, character for character. |
 | `FCM_MCP_WHAGENT_JWKS_URL` | yes | whagent-net api's `/.well-known/jwks.json`. Keys are cached and refetched once on an unknown `kid`. | whagent-net api's JWKS address. |
 | `FCM_MCP_WHAGENT_ISSUER` | yes | The `iss` every whagent-net token carries. Default in local dev: `whagent-net`. | whagent-net's `WHAGENT_ISSUER`. |
 | `FCM_MCP_LINK_HELP` | yes | One sentence telling a person how to link their Slack account in this workspace, shown in refusals. Also read by `web` for the queue API's `not_linked` answer. | The FCM web app's link flow. |
 | `FCM_QUEUE_API_URL` | yes | In-cluster base URL of FCM's queue API (the web app, no path). | The web app's Service. |
 | `FCM_QUEUE_API_TOKEN` | yes | Service credential sent as `Authorization: Bearer` to the queue API. | The same value as `FCM_QUEUE_API_TOKEN` on the FCM web app. |
-| `FCM_MCP_PORT` | no | Listen port. Default `8000`. | The `queue-mcp` release `port` and the Service port. |
+| `FCM_MCP_PORT` | no | Listen port. Default `8000`. | The `mcp` release `port` and the Service port. |
 
 Behavior that depends on these:
 
