@@ -56,6 +56,9 @@ type UsageSummary struct {
 type UsageStore interface {
 	// RecordTurn inserts one turn's usage row.
 	RecordTurn(ctx context.Context, usage TurnUsage) error
+	// RecordModelCall records one model response's cost (model_call_usage,
+	// model_call_usage.go), keyed by CallID; a repeat is a no-op.
+	RecordModelCall(ctx context.Context, call ModelCallUsage) error
 	// SumCost returns the total cost_usd across every turn_usage row for
 	// sessionID, including rows with CostEstimated true.
 	SumCost(ctx context.Context, sessionID uuid.UUID) (float64, error)

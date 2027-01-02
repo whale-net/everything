@@ -414,6 +414,9 @@ type CallModelResult struct {
 	// effective cost cap before generating another attempt.
 	Capped  bool
 	CapKind session.CapKind
+	// UsageRecorded reports that this response's cost was already written to
+	// model_call_usage on arrival, so the turn commits must not add it again.
+	UsageRecorded bool
 }
 
 // CallModel is per-turn activity #3 (ARCHITECTURE.md "Session workflow"):

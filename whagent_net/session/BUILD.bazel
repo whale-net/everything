@@ -14,6 +14,7 @@ go_library(
         "idletimeout.go",
         "maxcost.go",
         "maxturns.go",
+        "model_call_usage.go",
         "modeldef.go",
         "response_outcome.go",
         "response_settings.go",
