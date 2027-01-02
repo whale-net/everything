@@ -699,13 +699,38 @@ py_test(
 # and DAL scoping on SlackChannel, SlackCommand, and MusicPoll queries.
 py_test(
     name = "test_slack_team_scoping",
-    size = "small",
+    # The orphan test migrates a fresh Postgres database to head (about 9s).
+    size = "medium",
     srcs = [
         "conftest.py",
+        "postgres_support.py",
         "db/test_slack_team_scoping.py",
     ],
     data = ["//friendly_computing_machine/src/migrations:migration_versions"],
-    deps = ["//friendly_computing_machine/src:fcm_lib"],
+    tags = ["fcm-postgres"],
+    deps = [
+        "//friendly_computing_machine/src:fcm_lib",
+        "//friendly_computing_machine/src/migrations:migrations",
+    ],
+)
+
+# Real-Postgres helpers (pg_engine, migrated_engine, run_concurrently). Skips
+# without FCM_TEST_POSTGRES_URL; the fcm-postgres tag lets CI find it.
+py_test(
+    name = "test_postgres_support",
+    # Each database test migrates a fresh database to head (about 9s here).
+    size = "medium",
+    srcs = [
+        "conftest.py",
+        "postgres_support.py",
+        "db/test_postgres_support.py",
+    ],
+    data = ["//friendly_computing_machine/src/migrations:migration_versions"],
+    tags = ["fcm-postgres"],
+    deps = [
+        "//friendly_computing_machine/src:fcm_lib",
+        "//friendly_computing_machine/src/migrations:migrations",
+    ],
 )
 
 # Background workers and utilities resolving Slack client by team_id and
