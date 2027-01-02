@@ -20,10 +20,14 @@ const (
 )
 
 // sharedLeftOutNotice says shared content exists but was not included.
-const sharedLeftOutNotice = "Shared content was left out; set include_shared to true to include boards, sensors and readings shared with you."
+const sharedLeftOutNotice = "Shared content was left out; set include_shared to true to include boards, sensors, locations and readings shared with you."
 
 // sharedAvailableNotice tells a user who owns nothing that shared content is available.
 const sharedAvailableNotice = "You own nothing matching this request; shared content is available. Ask again with include_shared set to true."
+
+// belongsToOwnerHint is appended to write tool help so agents tell the user
+// whose item it is and ask before changing anything.
+const belongsToOwnerHint = "Say whose item it is and ask the user before changing anything. An action that stays with the owner is refused with 'belongs to the owner'."
 
 // OwnerItem names one owner whose content a result covers and the caller's access level.
 type OwnerItem struct {
@@ -73,8 +77,9 @@ func sharedNotices(sharedLeftOut, includedEmpty bool) []string {
 
 // FindLocationsInput is the input schema for find_locations.
 type FindLocationsInput struct {
-	RootRegionID int64  `json:"root_region_id,omitempty"`
-	NameQuery    string `json:"name_query,omitempty"`
+	RootRegionID  int64  `json:"root_region_id,omitempty"`
+	NameQuery     string `json:"name_query,omitempty"`
+	IncludeShared bool   `json:"include_shared,omitempty" jsonschema:"also include locations shared with your household, their subtrees and the owner's sensors placed in them; default false covers your own only"`
 }
 
 // LocationItem is one location returned by find_locations. It carries only
@@ -86,11 +91,15 @@ type LocationItem struct {
 	OwnerDisplayName     string `json:"owner_display_name"`
 	SensorCount          int64  `json:"sensor_count"`
 	InclusiveSensorCount int64  `json:"inclusive_sensor_count"`
+	AccessLevel          string `json:"access_level,omitempty" jsonschema:"change for your own content, view for shared content"`
 }
 
 // FindLocationsOutput is the output schema for find_locations.
 type FindLocationsOutput struct {
-	Locations []LocationItem `json:"locations"`
+	Locations     []LocationItem `json:"locations"`
+	SharedLeftOut bool           `json:"shared_left_out,omitempty"`
+	Owners        []OwnerItem    `json:"owners,omitempty"`
+	Notices       []string       `json:"notices,omitempty"`
 }
 
 // FindSensorsInput is the input schema for find_sensors.
@@ -99,7 +108,7 @@ type FindSensorsInput struct {
 	BoardID       *int64  `json:"board_id,omitempty"`
 	SensorType    *string `json:"sensor_type,omitempty"`
 	NameQuery     *string `json:"name_query,omitempty"`
-	IncludeShared bool    `json:"include_shared,omitempty" jsonschema:"also include sensors on boards shared view-only with you; default false covers your own only"`
+	IncludeShared bool    `json:"include_shared,omitempty" jsonschema:"also include sensors on boards and in locations shared with you; default false covers your own only"`
 }
 
 // SensorItem is one sensor returned by find_sensors.
@@ -136,7 +145,7 @@ type ReadingSummaryInput struct {
 	To            string   `json:"to,omitempty"`
 	Period        string   `json:"period,omitempty"`
 	TimeZone      string   `json:"time_zone,omitempty"`
-	IncludeShared bool     `json:"include_shared,omitempty" jsonschema:"also cover sensors on boards shared view-only with you; default false covers your own only"`
+	IncludeShared bool     `json:"include_shared,omitempty" jsonschema:"also cover sensors on boards and in locations shared with you; default false covers your own only"`
 }
 
 // Extremum describes a highest or lowest reading value with its time and sensor.
@@ -193,7 +202,7 @@ type ReadingSeriesInput struct {
 	TimeZone      string   `json:"time_zone,omitempty"`
 	MaxPoints     uint32   `json:"max_points,omitempty"`
 	Grouping      string   `json:"grouping,omitempty"`
-	IncludeShared bool     `json:"include_shared,omitempty" jsonschema:"also cover sensors on boards shared view-only with you; default false covers your own only"`
+	IncludeShared bool     `json:"include_shared,omitempty" jsonschema:"also cover sensors on boards and in locations shared with you; default false covers your own only"`
 }
 
 // SeriesPointItem is one point in a reading_series response.
@@ -247,11 +256,11 @@ const supportAccessScopeNote = "Support access is available in the web UI only: 
 
 // ownershipScopeNote is appended to tool descriptions whose results are owned
 // by default, so agents know shared content is opt-in and the history window applies.
-const ownershipScopeNote = "Covers only what you currently own unless the request names a shared item or sets include_shared; history may start at the start of your ownership. Shared content names its owner. " + supportAccessScopeNote
+const ownershipScopeNote = "Covers only what you currently own unless the request names a shared item or sets include_shared; history may start at the start of your ownership. Shared content names its owner and says whether you can view or change it, and a shared location shows only the owner's readings taken there. " + supportAccessScopeNote
 
-// writeScopeNote is appended to write tool descriptions so agents know shared
-// items are refused and asked about before a change.
-const writeScopeNote = "Changes apply only to what you own; a shared item belongs to its owner and LeafLab refuses changes to it. Say whose item it is and ask the user before changing anything. " + supportAccessScopeNote
+// writeScopeNote is appended to write tool descriptions so agents know what a
+// household member may help run and what stays with the owner.
+const writeScopeNote = "Changes apply to what you own and to a board shared with your household that you help run; a shared item names its owner. Release, re-pair, firmware, sharing and the owner's locations stay with the owner: LeafLab refuses them with a message saying the action belongs to the owner. " + belongsToOwnerHint + " " + supportAccessScopeNote
 
 // ownershipScopedToolNames are the tools whose descriptions must carry ownershipScopeNote.
 var ownershipScopedToolNames = []string{
@@ -267,7 +276,7 @@ func registerTools(srv *mcp.Server, client LeafLabMCPClient) {
 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "find_locations",
-		Description: "Find locations (regions) with their id, full_path, owner display name, and current sensor counts. " + ownershipScopeNote,
+		Description: "Find locations (regions) with their id, full_path, owner display name, and current sensor counts. Set include_shared to also cover locations shared with your household and the owner's sensors placed in them. " + ownershipScopeNote,
 		Annotations: readOnly,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in FindLocationsInput) (*mcp.CallToolResult, FindLocationsOutput, error) {
 		out, err := handleFindLocations(ctx, client, in)
@@ -304,15 +313,25 @@ func registerTools(srv *mcp.Server, client LeafLabMCPClient) {
 
 func handleFindLocations(ctx context.Context, client LeafLabMCPClient, in FindLocationsInput) (FindLocationsOutput, error) {
 	resp, err := client.GetRegionTree(ctx, &leaflabapipb.GetRegionTreeRequest{
-		RootRegionId: in.RootRegionID,
-		NameQuery:    strings.TrimSpace(in.NameQuery),
+		RootRegionId:  in.RootRegionID,
+		NameQuery:     strings.TrimSpace(in.NameQuery),
+		IncludeShared: in.IncludeShared,
 	})
 	if err != nil {
 		return FindLocationsOutput{}, apiError("find_locations", err)
 	}
 	items := make([]LocationItem, 0)
 	flattenRegions(resp.GetRegions(), &items)
-	return FindLocationsOutput{Locations: items}, nil
+	ownerRows := make([]OwnerItem, 0, len(items))
+	for _, it := range items {
+		ownerRows = append(ownerRows, OwnerItem{OwnerDisplayName: it.OwnerDisplayName, AccessLevel: it.AccessLevel})
+	}
+	return FindLocationsOutput{
+		Locations:     items,
+		SharedLeftOut: resp.GetSharedLeftOut(),
+		Owners:        ownersFromRows(ownerRows),
+		Notices:       sharedNotices(resp.GetSharedLeftOut(), len(items) == 0),
+	}, nil
 }
 
 func flattenRegions(nodes []*leaflabapipb.RegionTreeNode, out *[]LocationItem) {
@@ -327,6 +346,7 @@ func flattenRegions(nodes []*leaflabapipb.RegionTreeNode, out *[]LocationItem) {
 			OwnerDisplayName:     n.GetOwnerDisplayName(),
 			SensorCount:          n.GetSensorCount(),
 			InclusiveSensorCount: n.GetInclusiveSensorCount(),
+			AccessLevel:          n.GetAccessLevel(),
 		})
 		flattenRegions(n.GetChildren(), out)
 	}

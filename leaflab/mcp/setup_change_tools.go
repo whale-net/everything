@@ -108,7 +108,7 @@ func registerSetupChangeTools(srv *mcp.Server, client LeafLabMCPClient) {
 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name: toolGetBoardConfiguration,
-		Description: "Describe a board you own: its name, location, sensors with chip, address, multiplexer position and location, " +
+		Description: "Describe a board you own, or a board shared with your household that you help run: its name, location, sensors with chip, address, multiplexer position and location, " +
 			"the changes the setup agent can propose, and the settings that can only be changed on the board itself. " +
 			"A board you cannot see is reported as not found. " + ownershipScopeNote,
 		Annotations: readOnly,
@@ -127,8 +127,8 @@ func registerSetupChangeTools(srv *mcp.Server, client LeafLabMCPClient) {
 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name: toolProposeBoardChange,
-		Description: "Propose one configuration change to a board you own. Nothing is applied: the owner must approve this specific change on the LeafLab page returned. " +
-			"The owner's setting allowing setup-agent changes is checked by LeafLab, and the refusal says where to allow it. " + ownershipScopeNote + " " + writeScopeNote,
+		Description: "Propose one configuration change to a board you own or a shared board you help run. Nothing is applied: the board's owner must approve this specific change on the LeafLab page returned. " +
+			"The owner's setting allowing setup-agent changes is checked by LeafLab, the change is recorded under the user it was proposed for, and the refusal says where to allow it. " + ownershipScopeNote + " " + writeScopeNote,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in ProposeBoardChangeInput) (*mcp.CallToolResult, ProposeBoardChangeOutput, error) {
 		var zero ProposeBoardChangeOutput
 		ctx, err := credentialContext(ctx)

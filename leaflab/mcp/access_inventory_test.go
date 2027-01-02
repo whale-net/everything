@@ -90,13 +90,13 @@ type toolAccessRule struct {
 // toolAccessRules is the access inventory for agent tools. Every registered
 // tool needs a rule and every rule a tool (TestAccessInventory_EveryToolHasOneRule).
 var toolAccessRules = map[string]toolAccessRule{
-	"find_locations":  {kind: accessInventoryRead, target: "OWN", shared: toolSharedCallerOwn, support: toolSupportUnchanged},
+	"find_locations":  {kind: accessInventoryRead, target: "own by default; include_shared adds shared locations, their subtrees and the owner's sensors in them with owner names", shared: toolSharedOptInRead, support: toolSupportUnchanged},
 	"find_sensors":    {kind: accessInventoryRead, target: "own by default; include_shared adds view-only shared with owner names", shared: toolSharedOptInRead, support: toolSupportUnchanged},
 	"reading_summary": {kind: accessInventoryRead, target: "own by default; include_shared adds view-only shared with owner names and owners", shared: toolSharedOptInRead, support: toolSupportUnchanged},
 	"reading_series":  {kind: accessInventoryRead, target: "own by default; include_shared adds view-only shared with owner names and owners", shared: toolSharedOptInRead, support: toolSupportUnchanged},
 
 	"list_boards":               {kind: accessInventoryRead, target: "own by default; include_shared adds view-only shared with owner names", shared: toolSharedOptInRead, support: toolSupportUnchanged},
-	"list_shares":               {kind: accessInventoryRead, target: "own board shares, both directions", shared: toolSharedShares, support: toolSupportUnchanged},
+	"list_shares":               {kind: accessInventoryRead, target: "own friend and household board and location shares, both directions", shared: toolSharedShares, support: toolSupportUnchanged},
 	"get_board":                 {kind: accessInventoryRead, target: "unchanged, own boards, history window", shared: toolSharedNamedRead, support: toolSupportUnchanged},
 	"list_sensor_changes":       {kind: accessInventoryRead, target: "unchanged, own boards, history window", shared: toolSharedOwnerOnly, support: toolSupportUnchanged},
 	"get_sensor_change":         {kind: accessInventoryRead, target: "unchanged, own boards, history window", shared: toolSharedOwnerOnly, support: toolSupportUnchanged},

@@ -32,7 +32,7 @@ type PlanMuxWiringOutput struct {
 // registerMuxPlanTools registers the multiplexer wiring planning read tool.
 func registerMuxPlanTools(srv *mcp.Server, client LeafLabMCPClient) {
 	addOwnerReadTool(srv, "plan_mux_wiring",
-		"Plan multiplexer wiring for parts to add around one of your boards: the multiplexer's connections and address, a channel or the main bus for every sensor with no two reachable together sharing an address, the mux position to configure, any sensor that would move or be retired and what happens to its reading history, and why a set cannot be fitted. Says to unplug first. A part with no wiring entry gets no pin assignments. "+helpStepGuidance+" "+ownershipScopeNote,
+		"Plan multiplexer wiring for parts to add around one of your boards or a board shared with your household (naming its owner and your access): the multiplexer's connections and address, a channel or the main bus for every sensor with no two reachable together sharing an address, the mux position to configure, any sensor that would move or be retired and what happens to its reading history, and why a set cannot be fitted. Says to unplug first. A part with no wiring entry gets no pin assignments. "+helpStepGuidance+" "+ownershipScopeNote,
 		func(ctx context.Context, in PlanMuxWiringInput) (PlanMuxWiringOutput, error) {
 			if in.BoardID == 0 {
 				return PlanMuxWiringOutput{}, errors.New("board_id is required: ask the user which of their boards they mean")
