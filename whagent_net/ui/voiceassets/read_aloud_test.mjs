@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 
 import {
+  AUDIO_UNLOCK_DATA_URL,
   PLAYBACK_OUTCOMES,
   PLAYER_STATES,
   RECORDING_END_EVENT,
@@ -9,6 +10,8 @@ import {
   createPlayer,
 } from "./player.js";
 import {
+  BLOCKED_PLAY_SELECTOR,
+  BLOCKED_SOUND_SELECTOR,
   READ_ALOUD_PREF,
   READ_ALOUD_TOGGLE_SELECTOR,
   createReadAloud,
@@ -27,6 +30,50 @@ function deferred() {
     reject = rej;
   });
   return { promise, resolve, reject };
+}
+
+function notAllowedError() {
+  const error = new Error("play() failed because the user did not interact with the document");
+  error.name = "NotAllowedError";
+  return error;
+}
+
+function makeFakeTimers() {
+  let now = 0;
+  let nextId = 1;
+  const timers = new Map();
+  return {
+    setTimeout(fn, ms) {
+      const id = nextId++;
+      timers.set(id, { at: now + Math.max(0, Number(ms) || 0), fn });
+      return id;
+    },
+    clearTimeout(id) {
+      timers.delete(id);
+    },
+    advance(ms) {
+      const target = now + ms;
+      for (;;) {
+        let foundId = null;
+        let found = null;
+        for (const [id, timer] of timers) {
+          if (timer.at > target) continue;
+          if (!found || timer.at < found.at) {
+            foundId = id;
+            found = timer;
+          }
+        }
+        if (!found) break;
+        timers.delete(foundId);
+        now = found.at;
+        found.fn();
+      }
+      now = target;
+    },
+    get now() {
+      return now;
+    },
+  };
 }
 
 async function settle() {
@@ -89,6 +136,7 @@ class FakeElement {
 
   removeAttribute(name) {
     delete this.attributes[name];
+    if (name === "hidden") this.hidden = false;
   }
 
   appendChild(child) {
@@ -206,6 +254,32 @@ function makeReplyFailureTemplate(doc) {
   return { content };
 }
 
+function makeBlockedRegion(doc) {
+  const root = new FakeElement(doc, "div", { "data-reply-blocked": "", hidden: "" });
+  const notice = new FakeElement(doc, "span", { role: "alert" });
+  notice.textContent = "Your browser blocked sound";
+  const button = new FakeElement(doc, "button", {
+    type: "button",
+    "data-reply-blocked-play": "",
+  });
+  button.textContent = "Play waiting replies";
+  root.appendChild(notice);
+  root.appendChild(button);
+  return root;
+}
+
+function failureNodesIn(doc) {
+  const found = [];
+  for (const button of doc.replies) {
+    const parent = button.parentNode;
+    if (!parent) continue;
+    for (const child of parent.children) {
+      if (child.hasAttribute("data-reply-failure")) found.push(child);
+    }
+  }
+  return found;
+}
+
 function makeReplyButton(doc, eventId) {
   const row = new FakeElement(doc, "div");
   const button = new FakeElement(doc, "button", {
@@ -232,10 +306,12 @@ function makeFakeDocument() {
     statusEl: null,
     toggleEl: null,
     failureTemplate: null,
+    blockedEl: null,
     querySelector(selector) {
       if (selector === "[data-reply-player-message]") return this.statusEl;
       if (selector === "[data-reply-failure-template]") return this.failureTemplate;
       if (selector === READ_ALOUD_TOGGLE_SELECTOR) return this.toggleEl;
+      if (selector === BLOCKED_SOUND_SELECTOR) return this.blockedEl;
       return null;
     },
     querySelectorAll(selector) {
@@ -274,20 +350,28 @@ function makeFakeDocument() {
     "data-reply-read-aloud": "",
   });
   doc.failureTemplate = makeReplyFailureTemplate(doc);
+  doc.blockedEl = makeBlockedRegion(doc);
   return doc;
 }
 
-function makeFakeAudio() {
+function makeFakeAudio(options = {}) {
   const listeners = new Map();
   return {
     _src: "",
+    srcHistory: [],
+    plays: [],
     pauseCalls: 0,
     playCalls: 0,
+    requireTap: Boolean(options.requireTap),
+    granted: !options.requireTap,
+    tapActive: false,
+    playOverride: null,
     get src() {
       return this._src;
     },
     set src(value) {
       this._src = value;
+      if (value) this.srcHistory.push(value);
     },
     addEventListener(type, fn) {
       if (!listeners.has(type)) listeners.set(type, new Set());
@@ -306,6 +390,13 @@ function makeFakeAudio() {
     load() {},
     play() {
       this.playCalls += 1;
+      this.plays.push({ src: this._src, inTap: this.tapActive, granted: this.granted });
+      const override = typeof this.playOverride === "function" ? this.playOverride(this) : null;
+      if (override) return Promise.reject(override);
+      if (this.requireTap && !this.granted && !this.tapActive) {
+        return Promise.reject(notAllowedError());
+      }
+      this.granted = true;
       return Promise.resolve();
     },
     emit(type) {
@@ -367,7 +458,8 @@ function buildReadAloudHarness(options = {}) {
     replies: options.initialReplies || [],
     tools: options.initialTools || [],
   });
-  const audio = makeFakeAudio();
+  const audio = options.audio || makeFakeAudio({ requireTap: options.requireTap });
+  const timers = options.timers || null;
   const prefMemory = new Map(Object.entries(options.prefs || {}));
   const getPref =
     typeof options.getPref === "function"
@@ -422,12 +514,12 @@ function buildReadAloudHarness(options = {}) {
   }
 
   const outcomes = [];
-  const player = createPlayer({
+  const playerDeps = {
     audio,
     sessionId: options.sessionId || "sess-1",
     document: doc,
     fetch: fetchFn,
-    clock: () => 1_000_000,
+    clock: timers ? () => timers.now : () => 1_000_000,
     AbortController: FakeAbortController,
     audioStore: null,
     userKey: "",
@@ -436,7 +528,12 @@ function buildReadAloudHarness(options = {}) {
       return `blob:read-aloud-${urlSeq}`;
     },
     revokeObjectURL() {},
-  });
+  };
+  if (timers) {
+    playerDeps.setTimeout = timers.setTimeout;
+    playerDeps.clearTimeout = timers.clearTimeout;
+  }
+  const player = createPlayer(playerDeps);
   player.onOutcome((event) => outcomes.push(event));
 
   const readAloud = createReadAloud({
@@ -466,6 +563,35 @@ function buildReadAloudHarness(options = {}) {
     setToggle(value) {
       doc.toggleEl.checked = Boolean(value);
       doc.toggleEl.dispatchEvent("change");
+    },
+    // tap runs fn as a user gesture: the browser lets a play call inside it
+    // succeed on an element that refuses sound outside a gesture.
+    tap(fn) {
+      audio.tapActive = true;
+      try {
+        fn();
+      } finally {
+        audio.tapActive = false;
+      }
+    },
+    tapToggle(value) {
+      this.tap(() => this.setToggle(value));
+    },
+    tapPlay(eventId) {
+      this.tap(() => this.clickPlay(eventId));
+    },
+    blockedShown() {
+      return !doc.blockedEl.hidden && !doc.blockedEl.hasAttribute("hidden");
+    },
+    blockedButtons() {
+      return doc.blockedEl.querySelectorAll(BLOCKED_PLAY_SELECTOR);
+    },
+    tapBlockedButton() {
+      const button = this.blockedButtons()[0];
+      assert.ok(button, "the blocked-sound button is on the page");
+      this.tap(() => {
+        doc.dispatch("click", { target: button, preventDefault() {} });
+      });
     },
     button(eventId) {
       return (
@@ -1012,6 +1138,267 @@ test("pressing play on a waiting reply plays it now; pressing play on another in
   assert.deepEqual(other.requested(), ["e1", "e-old", "e2"]);
   await finishActiveReply(other);
   other.dispose();
+});
+
+test("a page reloaded with the toggle on shows the blocked message and one button, and requests no speech, when the browser refuses sound", async () => {
+  const h = buildReadAloudHarness({
+    prefs: { "read-aloud": true },
+    requireTap: true,
+    initialReplies: ["e-old"],
+  });
+  assert.equal(h.readAloud.isEnabled(), true);
+  assert.equal(h.blockedShown(), false, "nothing is blocked before a reply is due");
+
+  h.updateTranscript({ replies: ["e-old", "e1"] });
+  await settle();
+
+  assert.deepEqual(
+    h.requested(),
+    [],
+    "no speech is requested while nobody can hear it",
+  );
+  assert.equal(h.blockedShown(), true, "the status region says sound is blocked");
+  assert.match(h.doc.blockedEl.textContent, /Your browser blocked sound/);
+  const buttons = h.blockedButtons();
+  assert.equal(buttons.length, 1, "exactly one button is offered");
+  assert.match(buttons[0].textContent, /Play waiting replies/);
+  assert.equal(h.player.getMessage(), "", "blocked sound is not a failure message");
+  assert.equal(h.player.getReplyFailure("e1"), null, "blocked sound records no failure");
+  assert.deepEqual(h.readAloud.getQueue(), ["e1"], "the reply waits for the tap");
+  h.dispose();
+});
+
+test("waiting replies gather behind one blocked button; one tap plays all three in order and a fourth needs no tap", async () => {
+  const h = buildReadAloudHarness({ prefs: { "read-aloud": true }, requireTap: true });
+  h.updateTranscript({ replies: ["e1"] });
+  await settle();
+  assert.equal(h.blockedShown(), true);
+
+  h.updateTranscript({ replies: ["e1", "e2"] });
+  h.updateTranscript({ replies: ["e1", "e2", "e3"] });
+  await settle();
+  assert.deepEqual(h.requested(), [], "no speech is requested while blocked");
+  assert.equal(h.blockedShown(), true);
+  assert.equal(
+    h.blockedButtons().length,
+    1,
+    "still one button however many replies wait",
+  );
+  assert.deepEqual(h.readAloud.getQueue(), ["e1", "e2", "e3"]);
+
+  h.tapBlockedButton();
+  await settle();
+  assert.equal(h.blockedShown(), false, "the message goes away after the tap");
+  assert.deepEqual(h.requested(), ["e1"], "the first waiting reply starts");
+
+  await finishActiveReply(h);
+  assert.deepEqual(h.requested(), ["e1", "e2"]);
+  await finishActiveReply(h);
+  assert.deepEqual(h.requested(), ["e1", "e2", "e3"], "all three play in order");
+  await finishActiveReply(h);
+
+  h.updateTranscript({ replies: ["e1", "e2", "e3", "e4"] });
+  await settle();
+  assert.deepEqual(
+    h.requested(),
+    ["e1", "e2", "e3", "e4"],
+    "a later reply plays with no tap",
+  );
+  assert.equal(h.blockedShown(), false, "the message never returns");
+  await finishActiveReply(h);
+  h.dispose();
+});
+
+test("the tap calls play on the page's audio element with the embedded silent clip before any awaited work", async () => {
+  const h = buildReadAloudHarness({ prefs: { "read-aloud": true }, requireTap: true });
+  h.updateTranscript({ replies: ["e1"] });
+  await settle();
+  assert.equal(h.blockedShown(), true);
+
+  const playsBefore = h.audio.plays.length;
+  h.tapBlockedButton();
+  const plays = h.audio.plays.slice(playsBefore);
+  assert.equal(plays.length, 1, "exactly one play call came from the tap");
+  assert.equal(plays[0].inTap, true, "play was called inside the tap's event handler");
+  assert.equal(plays[0].src, AUDIO_UNLOCK_DATA_URL, "the tap plays the embedded silent clip");
+  assert.equal(h.calls.length, 0, "no speech request started before the tap returned");
+  assert.equal(h.audio.src, AUDIO_UNLOCK_DATA_URL);
+
+  await settle();
+  assert.deepEqual(h.requested(), ["e1"]);
+  h.dispose();
+});
+
+test("turning the toggle on by hand unlocks the element so the message never appears", async () => {
+  const h = buildReadAloudHarness({ requireTap: true, initialReplies: ["e-old"] });
+  assert.equal(h.readAloud.isEnabled(), false);
+
+  h.tapToggle(true);
+  await settle();
+  assert.equal(h.readAloud.isEnabled(), true);
+  assert.equal(h.audio.granted, true, "the hand toggle unlocked the audio element");
+  assert.equal(h.blockedShown(), false, "the hand toggle never shows the message");
+  assert.ok(
+    h.audio.plays.some((p) => p.inTap && p.src === AUDIO_UNLOCK_DATA_URL),
+    "the hand toggle played the silent clip inside the change handler",
+  );
+
+  h.updateTranscript({ replies: ["e-old", "e1"] });
+  await settle();
+  assert.deepEqual(h.requested(), ["e1"], "the reply plays with no tap");
+  assert.equal(h.blockedShown(), false);
+  await finishActiveReply(h);
+  h.dispose();
+});
+
+test("pressing a play control while the message shows unlocks, clears the message, and the waiting replies follow the pressed one", async () => {
+  const h = buildReadAloudHarness({ prefs: { "read-aloud": true }, requireTap: true });
+  h.updateTranscript({ replies: ["e1", "e2"] });
+  await settle();
+  assert.equal(h.blockedShown(), true);
+  assert.deepEqual(h.requested(), []);
+
+  h.tapPlay("e2");
+  await settle();
+  assert.equal(h.blockedShown(), false, "pressing a play control clears the message");
+  assert.equal(h.audio.granted, true, "the play control unlocked the element");
+  assert.deepEqual(h.requested(), ["e2"], "the pressed reply plays first");
+  assert.deepEqual(h.readAloud.getQueue(), ["e1"], "the other waiting reply stays queued");
+
+  await finishActiveReply(h);
+  assert.deepEqual(
+    h.requested(),
+    ["e2", "e1"],
+    "the waiting reply follows the pressed one",
+  );
+  await finishActiveReply(h);
+  h.dispose();
+});
+
+test("waiting for the tap never becomes a failure after more than 60 seconds, and turning the toggle off clears the message and queue", async () => {
+  const timers = makeFakeTimers();
+  const h = buildReadAloudHarness({
+    prefs: { "read-aloud": true },
+    requireTap: true,
+    timers,
+  });
+  h.updateTranscript({ replies: ["e1", "e2"] });
+  await settle();
+  assert.equal(h.blockedShown(), true);
+
+  timers.advance(61_000);
+  await settle();
+  assert.deepEqual(h.requested(), [], "still nothing is requested while blocked");
+  assert.equal(h.player.getMessage(), "", "no failure message appears");
+  assert.equal(h.player.getReplyFailure("e1"), null, "no failure is recorded");
+  assert.equal(failureNodesIn(h.doc).length, 0, "no Retry control appears");
+  assert.equal(h.blockedShown(), true, "the message stays after 60 seconds of waiting");
+
+  h.setToggle(false);
+  await settle();
+  assert.equal(h.blockedShown(), false, "turning the toggle off removes the message");
+  assert.deepEqual(h.readAloud.getQueue(), [], "turning the toggle off empties the queue");
+  assert.deepEqual(h.requested(), [], "nothing was requested");
+  h.dispose();
+});
+
+test("the blocked message survives transcript updates and a non-gesture error still takes the failure path", async () => {
+  const h = buildReadAloudHarness({ prefs: { "read-aloud": true }, requireTap: true });
+  h.updateTranscript({ replies: ["e1"] });
+  await settle();
+  assert.equal(h.blockedShown(), true);
+
+  for (let i = 0; i < 5; i++) {
+    h.reRenderWithBothSwapEvents({ replies: ["e1"] });
+    await settle();
+    assert.equal(h.blockedShown(), true, "the message survives a transcript update");
+    assert.equal(h.blockedButtons().length, 1, "still one button after updates");
+  }
+  assert.deepEqual(h.requested(), [], "no speech is requested across updates");
+  h.dispose();
+
+  const generic = buildReadAloudHarness({ prefs: { "read-aloud": true } });
+  generic.audio.playOverride = (audio) =>
+    audio.src === AUDIO_UNLOCK_DATA_URL ? null : new Error("decode failed");
+  generic.updateTranscript({ replies: ["e1"] });
+  await settle();
+  assert.equal(generic.blockedShown(), false, "a generic playback error never shows the blocked message");
+  assert.equal(generic.calls.length, 1, "the speech request was made");
+  generic.calls[0].resolve(speechResponse({ nextOffset: 10, done: true }));
+  await settle();
+  assert.equal(generic.player.getMessage(), "Could not be read aloud.", "a generic playback error is a failure");
+  assert.ok(generic.player.getReplyFailure("e1"), "the failure keeps its Retry");
+  assert.equal(failureNodesIn(generic.doc).length, 1, "the Retry control appears");
+  assert.equal(generic.blockedShown(), false, "blocked sound is not shown for a generic error");
+  generic.dispose();
+});
+
+test("if the browser refuses sound again later, the blocked message and one button return and a second tap plays the reply", async () => {
+  const h = buildReadAloudHarness({ prefs: { "read-aloud": true }, requireTap: true });
+  h.updateTranscript({ replies: ["e1"] });
+  await settle();
+  h.tapBlockedButton();
+  await settle();
+  assert.deepEqual(h.requested(), ["e1"]);
+  await finishActiveReply(h);
+  assert.equal(h.blockedShown(), false);
+
+  // The element's sound permission is lost and the next reply is refused.
+  h.audio.granted = false;
+  h.updateTranscript({ replies: ["e1", "e2"] });
+  await settle();
+  assert.equal(h.calls.length, 2, "the second reply's speech was requested");
+  h.calls[1].resolve(speechResponse({ nextOffset: 10, done: true }));
+  await settle();
+
+  assert.equal(h.blockedShown(), true, "the tap is offered again");
+  assert.equal(h.blockedButtons().length, 1);
+  assert.deepEqual(h.readAloud.getQueue(), ["e2"], "the refused reply waits for the tap");
+  assert.equal(h.player.getActiveEventId(), "", "nothing is playing");
+
+  h.tapBlockedButton();
+  await settle();
+  assert.equal(h.blockedShown(), false);
+  assert.equal(h.calls.length, 3, "the waiting reply's speech is requested for playback");
+  h.calls[2].resolve(speechResponse({ nextOffset: 10, done: true }));
+  await settle();
+  assert.equal(h.player.getState(), PLAYER_STATES.PLAYING);
+  h.audio.emit("ended");
+  await settle();
+  assert.equal(h.player.getState(), PLAYER_STATES.IDLE);
+  h.dispose();
+});
+
+test("the blocked button is disabled during a recording and works again after it", async () => {
+  const h = buildReadAloudHarness({ prefs: { "read-aloud": true }, requireTap: true });
+  h.updateTranscript({ replies: ["e1"] });
+  await settle();
+  const button = h.blockedButtons()[0];
+  assert.ok(button, "the blocked-sound button is on the page");
+  assert.equal(button.disabled, false);
+
+  h.doc.dispatch(RECORDING_START_EVENT, {});
+  await settle();
+  assert.equal(button.disabled, true, "the blocked button is disabled during a recording");
+  assert.equal(h.blockedShown(), true, "the message stays while recording");
+
+  // A disabled button does not play anything even inside a tap.
+  h.tapBlockedButton();
+  await settle();
+  assert.deepEqual(h.requested(), [], "a disabled button starts nothing");
+  assert.equal(h.blockedShown(), true);
+
+  h.doc.dispatch(RECORDING_END_EVENT, {});
+  await settle();
+  assert.equal(button.disabled, false, "the blocked button works again after the recording");
+  assert.deepEqual(h.requested(), [], "waiting replies still wait for the tap");
+  assert.equal(h.blockedShown(), true);
+
+  h.tapBlockedButton();
+  await settle();
+  assert.deepEqual(h.requested(), ["e1"], "the tap plays the waiting reply after the recording");
+  assert.equal(h.blockedShown(), false);
+  h.dispose();
 });
 
 let failed = 0;
