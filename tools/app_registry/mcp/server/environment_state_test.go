@@ -41,8 +41,6 @@ func newEnvStateTestRegistry(t *testing.T) (*discoveryFakeRegistry, *RegistryCli
 	notObserved := &pb.LatestSyncStatus{Applicability: pb.SyncApplicability_SYNC_APPLICABILITY_NOT_OBSERVED}
 
 	chart := envStateEntry("p-dev-chart", "dev", "", "c-both", "art-chart-2", "v2.0.0", notObserved)
-	chart.Drift = []*pb.DriftEntry{{AppId: "a-both", AppFullName: "manmanv2-worker",
-		ChartPinnedDigest: "sha256:pin", PromotedDigest: "sha256:override", PromotionId: "p-dev-worker-img"}}
 	stagingAPI := envStateEntry("p-stg-api", "staging", "a-api", "", "art-api-1", "v1.1.0", envStateObserved("OutOfSync", "Degraded"))
 	stagingAPI.Promotion.IsOverride = true
 
@@ -88,7 +86,7 @@ func TestEnvStateEnvironmentModeMirrorsRegistry(t *testing.T) {
 	got := envStateByPromotion(out)
 
 	want := EnvironmentStateEntryOut{Environment: "dev", Name: "manmanv2-api", Kind: "image", Domain: "manmanv2",
-		Version: "v1.2.0", ArtifactID: "art-api-2", PromotionID: "p-dev-api", Outcome: "active", Drift: []EnvironmentDrift{},
+		Version: "v1.2.0", ArtifactID: "art-api-2", PromotionID: "p-dev-api", Outcome: "active",
 		SyncApplicability: "observed", SyncStatus: "Synced", HealthStatus: "Healthy", OperationPhase: "Succeeded", ObservedAt: 1700}
 	if api := got["p-dev-api"]; fmt.Sprintf("%+v", api) != fmt.Sprintf("%+v", want) {
 		t.Fatalf("api entry\n got %+v\nwant %+v", api, want)
@@ -104,11 +102,6 @@ func TestEnvStateEnvironmentModeMirrorsRegistry(t *testing.T) {
 	if ch.Kind != "chart" || ch.Name != "manmanv2-worker" || ch.Version != "v2.0.0" ||
 		ch.SyncStatus != "not_observed" || ch.HealthStatus != "not_observed" {
 		t.Fatalf("chart entry = %+v", ch)
-	}
-	wantDrift := []EnvironmentDrift{{AppFullName: "manmanv2-worker", ChartPinnedDigest: "sha256:pin",
-		PromotedDigest: "sha256:override", PromotionID: "p-dev-worker-img"}}
-	if !slices.Equal(ch.Drift, wantDrift) {
-		t.Fatalf("drift = %+v, want %+v", ch.Drift, wantDrift)
 	}
 	if n := f.CallCount("GetEnvironmentState"); n != 1 {
 		t.Fatalf("GetEnvironmentState called %d times, want 1", n)
@@ -153,6 +146,19 @@ func TestEnvStateUnknownEnvironmentAndDomain(t *testing.T) {
 	resolveTestUnknown(t, err, "domain", "nope", []string{"fcm", "leaflab", "manmanv2", "retired"})
 }
 
+// An override is reported by is_override alone; the entry's JSON carries no
+// drift list.
+func TestEnvStateEntryJSONHasNoDriftField(t *testing.T) {
+	b, err := json.Marshal(EnvironmentStateEntryOut{Environment: "dev", Name: "manmanv2-api", Kind: "image",
+		PromotionID: "p-dev-api", IsOverride: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := string(b); strings.Contains(s, "drift") || !strings.Contains(s, `"is_override":true`) {
+		t.Fatalf("entry JSON = %s, want is_override and no drift", s)
+	}
+}
+
 func TestEnvStateTargetModeRankOrderAndNeverPromoted(t *testing.T) {
 	_, reg := newEnvStateTestRegistry(t)
 	out := envStateRead(t, reg, getEnvironmentStateIn{Name: "manmanv2-api"})
@@ -166,34 +172,33 @@ func TestEnvStateTargetModeRankOrderAndNeverPromoted(t *testing.T) {
 			t.Fatalf("entry identity = %+v", e)
 		}
 	}
-	if !slices.Equal(envs, []string{"dev", "staging", "prod"}) {
-		t.Fatalf("environments = %v, want rank order without archived", envs)
+	// prod has no promotion of this target, so it has no entry at all.
+	if !slices.Equal(envs, []string{"dev", "staging"}) {
+		t.Fatalf("environments = %v, want rank order with no prod entry", envs)
 	}
-	dev, stg, prod := out.Entries[0], out.Entries[1], out.Entries[2]
-	if dev.NeverPromoted || dev.Version != "v1.2.0" || dev.PromotionID != "p-dev-api" || dev.SyncStatus != "Synced" {
+	dev, stg := out.Entries[0], out.Entries[1]
+	if dev.Version != "v1.2.0" || dev.PromotionID != "p-dev-api" || dev.SyncStatus != "Synced" {
 		t.Fatalf("dev = %+v", dev)
 	}
-	if stg.NeverPromoted || stg.Version != "v1.1.0" || stg.HealthStatus != "Degraded" {
+	if stg.Version != "v1.1.0" || stg.HealthStatus != "Degraded" {
 		t.Fatalf("staging = %+v", stg)
-	}
-	if !prod.NeverPromoted || prod.Version != "" || prod.PromotionID != "" || prod.ArtifactID != "" {
-		t.Fatalf("prod = %+v, want never_promoted", prod)
 	}
 }
 
 func TestEnvStateTargetModeFirmwareNotApplicable(t *testing.T) {
 	_, reg := newEnvStateTestRegistry(t)
 	out := envStateRead(t, reg, getEnvironmentStateIn{Name: "leaflab-sensor"})
-	if len(out.Entries) != 3 {
-		t.Fatalf("entries = %+v", out.Entries)
+	if len(out.Entries) != 2 {
+		t.Fatalf("entries = %+v, want dev and prod only", out.Entries)
 	}
 	for _, e := range out.Entries {
 		if e.Kind != "firmware" || e.SyncStatus != "not_applicable" || e.HealthStatus != "not_applicable" {
 			t.Fatalf("firmware %s entry = %+v", e.Environment, e)
 		}
 	}
-	if !out.Entries[1].NeverPromoted || out.Entries[0].Version != "v0.7.0" || out.Entries[2].Version != "v0.6.0" {
-		t.Fatalf("firmware versions/never_promoted = %+v", out.Entries)
+	if out.Entries[0].Environment != "dev" || out.Entries[0].Version != "v0.7.0" ||
+		out.Entries[1].Environment != "prod" || out.Entries[1].Version != "v0.6.0" {
+		t.Fatalf("firmware entries = %+v, want dev v0.7.0 and prod v0.6.0", out.Entries)
 	}
 }
 
@@ -207,15 +212,12 @@ func TestEnvStateTargetModeAmbiguousAndUnknownNames(t *testing.T) {
 	}
 
 	out := envStateRead(t, reg, getEnvironmentStateIn{Name: "manmanv2-worker", Kind: "chart"})
-	if out.Entries[0].PromotionID != "p-dev-chart" || out.Entries[0].Kind != "chart" ||
-		!out.Entries[1].NeverPromoted || !out.Entries[2].NeverPromoted {
-		t.Fatalf("chart across envs = %+v", out.Entries)
+	if len(out.Entries) != 1 || out.Entries[0].Environment != "dev" || out.Entries[0].PromotionID != "p-dev-chart" || out.Entries[0].Kind != "chart" {
+		t.Fatalf("chart across envs = %+v, want only the dev entry", out.Entries)
 	}
 	img := envStateRead(t, reg, getEnvironmentStateIn{Name: "manmanv2-worker", Kind: "image"})
-	for _, e := range img.Entries {
-		if !e.NeverPromoted || e.Kind != "image" {
-			t.Fatalf("worker image entry = %+v, want never promoted", e)
-		}
+	if len(img.Entries) != 0 {
+		t.Fatalf("worker image has no promotion, want no entries: %+v", img.Entries)
 	}
 
 	_, err = ReadEnvironmentState(ctx, reg, getEnvironmentStateIn{Name: "nope"})
@@ -369,7 +371,7 @@ func TestEnvStateToolOverMCP(t *testing.T) {
 	if err := json.Unmarshal(raw, &out); err != nil {
 		t.Fatalf("decode %s: %v", raw, err)
 	}
-	if out.Mode != "target" || len(out.Entries) != 3 || out.More || !strings.Contains(string(raw), `"next_cursor":""`) {
+	if out.Mode != "target" || len(out.Entries) != 2 || out.More || !strings.Contains(string(raw), `"next_cursor":""`) {
 		t.Fatalf("out = %s", raw)
 	}
 	for _, c := range f.Calls() {

@@ -138,6 +138,31 @@ func TestPromotionHistoryFirmwareRollbackShowsAcknowledger(t *testing.T) {
 	}
 }
 
+// A promotion with a retire event is labelled retire with that event's actor
+// and time; every promotion keeps exactly one entry in order.
+func TestPromotionHistoryRetireReportsRetireEvent(t *testing.T) {
+	f, reg := promoHistFixture(t)
+	promoHistAdd(f, &pb.Promotion{PromotionId: "ph-ret-1", EnvironmentKey: "dev", AppId: "app-ph-api", ArtifactId: "art-ph-ret-1",
+		Version: "v3.0.0", State: pb.PromotionState_PROMOTION_STATE_SUPERSEDED, ValidFrom: 1000, ValidTo: 2000},
+		&pb.PromotionEvent{Action: pb.PromotionAction_PROMOTION_ACTION_PROMOTE, Actor: "alice", OccurredAt: 1000})
+	f.PromotionEvents = append(f.PromotionEvents, &pb.PromotionEvent{EventId: "ev-ph-ret-1-retire", PromotionId: "ph-ret-1",
+		Action: pb.PromotionAction_PROMOTION_ACTION_RETIRE, Actor: "frank", OccurredAt: 1500})
+	promoHistAdd(f, &pb.Promotion{PromotionId: "ph-ret-2", EnvironmentKey: "dev", AppId: "app-ph-api", ArtifactId: "art-ph-ret-2",
+		Version: "v3.1.0", State: pb.PromotionState_PROMOTION_STATE_ACTIVE, ValidFrom: 2000},
+		&pb.PromotionEvent{Action: pb.PromotionAction_PROMOTION_ACTION_PROMOTE, Actor: "bob", OccurredAt: 2000})
+
+	out := promoHistRead(t, reg, getPromotionHistoryIn{Name: "phdemo-api", Kind: "image", Environment: "dev"})
+	if len(out.Entries) != 2 {
+		t.Fatalf("entries = %+v, want one per promotion", out.Entries)
+	}
+	if e := out.Entries[0]; e.PromotionID != "ph-ret-2" || e.Action != "promote" || e.Actor != "bob" {
+		t.Errorf("newest = %+v", e)
+	}
+	if e := out.Entries[1]; e.PromotionID != "ph-ret-1" || e.Action != "retire" || e.Actor != "frank" || e.Time != "1970-01-01T00:25:00Z" {
+		t.Errorf("retired = %+v, want retire by frank at 00:25:00Z", e)
+	}
+}
+
 func TestPromotionHistoryRejectsUnknownAndAmbiguousNames(t *testing.T) {
 	_, reg := promoHistFixture(t)
 	ctx := discoveryCallerCtx(promoHistTok)
