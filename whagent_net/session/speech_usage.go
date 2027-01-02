@@ -57,6 +57,13 @@ type SpeechUsageReport struct {
 	Totals []SpeechUsageReportRow
 }
 
+// SpeechUsageCursor is the keyset position for ListUnknownCosts: the last
+// (requested_at, id) of the previous page. Nil starts at the oldest record.
+type SpeechUsageCursor struct {
+	RequestedAt time.Time
+	ID          uuid.UUID
+}
+
 // SpeechUsageStore is the `speech_usage` table's repository interface.
 type SpeechUsageStore interface {
 	// BeginRequest inserts a row before the provider call with a NULL cost,
@@ -79,6 +86,10 @@ type SpeechUsageStore interface {
 	// FlagStaleUnknown reports each unflagged stale NULL-cost row once and
 	// sets unknown_cost_flagged_at. Ignores visibility.
 	FlagStaleUnknown(ctx context.Context, olderThan time.Duration, limit int, report func(SpeechUsage) error) (int, error)
+	// ListUnknownCosts returns NULL-cost rows that have a generation id,
+	// oldest first, starting after the cursor when non-nil. Ignores
+	// visibility.
+	ListUnknownCosts(ctx context.Context, after *SpeechUsageCursor, limit int) ([]SpeechUsage, error)
 }
 
 // speechUsageStore is the Postgres-backed SpeechUsageStore implementation.
@@ -302,4 +313,43 @@ func (s speechUsageStore) FlagStaleUnknown(ctx context.Context, olderThan time.D
 		return 0, fmt.Errorf("flag stale speech usage: commit: %w", err)
 	}
 	return flagged, nil
+}
+
+// ListUnknownCosts returns up to limit NULL-cost rows that carry a generation
+// id, ordered oldest first, after the given cursor. Visibility is ignored:
+// cost fill is a system job across every session.
+func (s speechUsageStore) ListUnknownCosts(ctx context.Context, after *SpeechUsageCursor, limit int) ([]SpeechUsage, error) {
+	args := []any{}
+	query := `SELECT id, session_id, agent_definition_id, payer_iss, payer_sub, direction, model, requested_at, generation_id, cost_usd, unknown_cost_flagged_at
+		FROM speech_usage
+		WHERE cost_usd IS NULL AND generation_id IS NOT NULL AND generation_id <> ''`
+	if after != nil {
+		args = append(args, after.RequestedAt, after.ID)
+		query += fmt.Sprintf(" AND (requested_at, id) > ($%d, $%d)", len(args)-1, len(args))
+	}
+	query += ` ORDER BY requested_at, id`
+	if limit > 0 {
+		args = append(args, limit)
+		query += fmt.Sprintf(" LIMIT $%d", len(args))
+	}
+	rows, err := s.pool.Query(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list unknown speech usage: %w", err)
+	}
+	defer rows.Close()
+
+	var out []SpeechUsage
+	for rows.Next() {
+		var u SpeechUsage
+		var dir string
+		if err := rows.Scan(&u.ID, &u.SessionID, &u.AgentDefinitionID, &u.PayerIss, &u.PayerSub, &dir, &u.Model, &u.RequestedAt, &u.GenerationID, &u.CostUSD, &u.UnknownCostFlaggedAt); err != nil {
+			return nil, fmt.Errorf("list unknown speech usage: scan: %w", err)
+		}
+		u.Direction = SpeechDirection(dir)
+		out = append(out, u)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list unknown speech usage: %w", err)
+	}
+	return out, nil
 }

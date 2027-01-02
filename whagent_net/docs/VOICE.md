@@ -73,6 +73,19 @@ Search the worker log for the message `speech cost still unknown after 24 hours`
 Each matching entry carries `record_id`, `session_id`, `model`, `direction`,
 `requested_at`, and `generation_id` when the record has one.
 
+Before flagging, each run fills costs that became available since the last
+check. On the same schedule the worker lists every `speech_usage` record
+whose `cost_usd` is still `NULL` and that has a `generation_id`, whatever its
+age, asks OpenRouter's generation endpoint (`GET /generation?id=<id>`) for
+`total_cost`, and stores a reported cost (including `0`) on the same row.
+Nothing is ever estimated. A record whose cost is not available yet (404, or
+no `total_cost`) stays `NULL` and is tried again on the next run. Records
+without a generation id cannot be filled this way and remain unknown. Rate
+limits are waited out with the server's `Retry-After`, and one record's
+failure does not stop the others. Each run logs at INFO with the filled and
+still-unknown counts; failed lookups log at WARNING without the response
+body.
+
 ### Cost page
 
 The cost page's "/cost" Speech section comes from `GetSpeechReport` and
@@ -175,3 +188,32 @@ records" and "Unknown cost log"). A 4xx from the provider removes the row;
 a 5xx, timeout or dropped caller keeps one NULL-cost row. Provider failures
 map to FAILED_PRECONDITION (no qualifying provider), DEADLINE_EXCEEDED or
 UNAVAILABLE, and logs carry no audio or reply text.
+
+## Recording
+
+On the session page the session's owner can record a spoken prompt from
+the microphone button inside the composer pill beside Send. The button
+and its status region are absent for non-owners and ended sessions.
+
+Recording uses `MediaRecorder` with the first supported of
+`audio/webm;codecs=opus`, `audio/webm`, `audio/mp4` at 24,000 bits per
+second. The browser releases the microphone as soon as a recording ends,
+is cancelled, or the page is left. A recording stops by itself at 5
+minutes, the page says the limit was reached, and the whole recording is
+uploaded. Elapsed time is visible while recording, and the status region
+announces waiting, recording, transcribing and result messages to screen
+readers. There is one voice service for everyone: no model, language,
+format or voice picker.
+
+The finished recording is uploaded to `POST /sessions/{id}/transcriptions`
+as the raw body with its audio content type. Success appends the text
+after whatever is already in the message box and sends nothing. A denied
+permission, missing microphone or unsupported browser each get their own
+message, and pressing the button again retries. Failures, empty results
+and uploads not finished within 60 seconds leave the message box
+unchanged. A redirect to sign-in is reported as such, never shown as
+HTML.
+
+The recorder state machine lives in
+`whagent_net/ui/voiceassets/recorder.js`, with browser APIs, the clock and
+fetch injected so Node tests can drive it.

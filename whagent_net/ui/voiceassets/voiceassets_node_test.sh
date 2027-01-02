@@ -14,11 +14,12 @@ fi
 
 work="$TEST_TMPDIR/flat"
 mkdir -p "$work"
-for f in audio_store.js signout.js audio_store_test.mjs signout_test.mjs fake_indexeddb.mjs; do
+for f in audio_store.js recorder.js signout.js audio_store_test.mjs recorder_test.mjs signout_test.mjs fake_indexeddb.mjs; do
   cp "$pkg/$f" "$work/$f"
 done
 printf '{"type":"module"}\n' > "$work/package.json"
 
 cd "$work"
 "$node" audio_store_test.mjs
+"$node" recorder_test.mjs
 "$node" signout_test.mjs

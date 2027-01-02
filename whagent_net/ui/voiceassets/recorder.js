@@ -1,0 +1,861 @@
+// Browser speech recording state machine for the session composer.
+// All browser APIs, the clock and fetch are injected so Node tests can
+// drive every state without a DOM or microphone.
+
+export const RECORDER_STATES = Object.freeze({
+  IDLE: "idle",
+  ASKING: "asking",
+  RECORDING: "recording",
+  TRANSCRIBING: "transcribing",
+  MESSAGE_SHOWN: "message-shown",
+});
+
+export const RECORDING_MAX_MS = 5 * 60 * 1000;
+export const TRANSCRIPTION_TIMEOUT_MS = 60 * 1000;
+export const AUDIO_BITS_PER_SECOND = 24000;
+export const MIME_PREFERENCES = Object.freeze([
+  "audio/webm;codecs=opus",
+  "audio/webm",
+  "audio/mp4",
+]);
+export const RECORDING_START_EVENT = "voice:recording-start";
+export const RECORDING_END_EVENT = "voice:recording-end";
+
+const PERMISSION_DENIED_MESSAGE =
+  "Microphone access is blocked. Allow it in your browser's site settings, then press the microphone to try again.";
+const NO_MICROPHONE_MESSAGE =
+  "No microphone was found. Connect a microphone, then try again.";
+const UNSUPPORTED_MESSAGE =
+  "This browser cannot record audio here. Use a supported browser over HTTPS.";
+const MICROPHONE_UNAVAILABLE_MESSAGE =
+  "The microphone could not be opened. Check that it is connected and not in use, then try again.";
+const RECORDING_FAILED_MESSAGE = "Recording failed. Try again.";
+const FAILED_MESSAGE = "Transcription failed. Nothing was added.";
+const TIMEOUT_MESSAGE =
+  "Transcription failed: no answer within 60 seconds. Nothing was added.";
+const NO_SPEECH_MESSAGE = "No speech was heard. Nothing was added.";
+const SIGNIN_MESSAGE =
+  "You were redirected to sign in. Sign in again, then try again.";
+const LIMIT_MESSAGE = "Recording stopped at the 5-minute limit.";
+const ADDED_MESSAGE = "Transcription added.";
+
+function hasOwn(object, key) {
+  return Object.prototype.hasOwnProperty.call(object, key);
+}
+
+function resolveDep(deps, key, globalName) {
+  if (hasOwn(deps, key)) return deps[key];
+  const raw = globalThis[globalName];
+  return typeof raw === "undefined" ? undefined : raw;
+}
+
+function joinMessages(first, second) {
+  if (!first) return second || "";
+  if (!second) return first;
+  return `${first} ${second}`;
+}
+
+function isSignInRedirect(response) {
+  if (!response) return false;
+  const headers = response.headers;
+  let contentType = "";
+  if (headers && typeof headers.get === "function") {
+    contentType = headers.get("content-type") || "";
+  } else if (headers && typeof headers === "object") {
+    contentType = headers["content-type"] || headers["Content-Type"] || "";
+  }
+  if (/text\/html/i.test(String(contentType))) return true;
+  const url = String(response.url || "");
+  if (!url) return false;
+  return /(^|\/)(auth\/)?(login|signin|sign-in)(\/|\?|$)/i.test(url);
+}
+
+function responseIsOk(response) {
+  if (!response) return false;
+  if (typeof response.ok === "boolean") return response.ok;
+  if (typeof response.status === "number") {
+    return response.status >= 200 && response.status < 300;
+  }
+  return true;
+}
+
+async function readResponseJSON(response) {
+  if (!response) return null;
+  if (typeof response.json === "function") return await response.json();
+  if (typeof response.text === "function") return JSON.parse(await response.text());
+  return null;
+}
+
+function preferredMimeType(MediaRecorderCtor) {
+  if (!MediaRecorderCtor) return "";
+  if (typeof MediaRecorderCtor.isTypeSupported !== "function") {
+    return MIME_PREFERENCES[0];
+  }
+  for (const mimeType of MIME_PREFERENCES) {
+    try {
+      if (MediaRecorderCtor.isTypeSupported(mimeType)) return mimeType;
+    } catch {
+      // Treat a throwing feature check as unsupported for that format.
+    }
+  }
+  return "";
+}
+
+function stopStreamTracks(stream) {
+  if (!stream) return;
+  let tracks = [];
+  if (typeof stream.getTracks === "function") {
+    tracks = stream.getTracks() || [];
+  } else if (Array.isArray(stream.tracks)) {
+    tracks = stream.tracks;
+  }
+  for (const track of tracks) {
+    try {
+      if (track && typeof track.stop === "function") track.stop();
+    } catch {
+      // Releasing a microphone track is best-effort.
+    }
+  }
+}
+
+/**
+ * Creates the recorder state machine.
+ *
+ * Dependencies are injected: sessionId, MediaRecorder, navigator (for
+ * getUserMedia/mediaDevices), document (for dispatching DOM events),
+ * fetch, now, setTimeout, clearTimeout. Optional getTextarea resolves the
+ * current composer textarea (looked up on every insertion so a composer
+ * swap keeps working); onChange receives state updates.
+ */
+export function createRecorder(deps = {}) {
+  const doc = resolveDep(deps, "document", "document");
+  const nav = resolveDep(deps, "navigator", "navigator");
+  const MediaRecorderCtor = resolveDep(deps, "MediaRecorder", "MediaRecorder");
+  const fetchFn = resolveDep(deps, "fetch", "fetch");
+  const AbortControllerCtor = resolveDep(deps, "AbortController", "AbortController");
+  const BlobCtor = resolveDep(deps, "Blob", "Blob");
+  const CustomEventCtor = resolveDep(deps, "CustomEvent", "CustomEvent");
+  const EventCtor = resolveDep(deps, "Event", "Event");
+  const setTimer = resolveDep(deps, "setTimeout", "setTimeout");
+  const clearTimer = resolveDep(deps, "clearTimeout", "clearTimeout");
+  const nowMs = typeof deps.now === "function" ? deps.now : () => Date.now();
+
+  let state = {
+    status: RECORDER_STATES.IDLE,
+    sessionId: deps.sessionId || "",
+    error: "",
+    message: "",
+    elapsedMs: 0,
+    limitReached: false,
+  };
+
+  const listeners = [];
+  if (typeof deps.onChange === "function") listeners.push(deps.onChange);
+  let settleWaiters = [];
+
+  let stream = null;
+  let mediaRecorder = null;
+  let chunks = [];
+  let tickTimer = null;
+  let limitTimer = null;
+  let activeTake = null;
+  let activeUpload = null;
+
+  function getState() {
+    return { ...state };
+  }
+
+  function notifyListeners() {
+    const snapshot = getState();
+    for (const listener of listeners) {
+      try {
+        listener(snapshot);
+      } catch {
+        // A broken listener must not break the recorder.
+      }
+    }
+  }
+
+  function settleWaitersNow() {
+    const waiters = settleWaiters;
+    settleWaiters = [];
+    const snapshot = getState();
+    for (const resolve of waiters) resolve(snapshot);
+  }
+
+  function setStatus(status, patch = {}) {
+    state = { ...state, ...patch, status };
+    notifyListeners();
+    if (status === RECORDER_STATES.IDLE || status === RECORDER_STATES.MESSAGE_SHOWN) {
+      settleWaitersNow();
+    }
+  }
+
+  function patchState(patch) {
+    state = { ...state, ...patch };
+    notifyListeners();
+  }
+
+  function waitForSettle() {
+    if (
+      state.status === RECORDER_STATES.IDLE ||
+      state.status === RECORDER_STATES.MESSAGE_SHOWN
+    ) {
+      return Promise.resolve(getState());
+    }
+    return new Promise((resolve) => settleWaiters.push(resolve));
+  }
+
+  function dispatchDomEvent(name) {
+    let event;
+    try {
+      if (typeof CustomEventCtor === "function") {
+        event = new CustomEventCtor(name, { detail: { sessionId: state.sessionId } });
+      } else if (typeof EventCtor === "function") {
+        event = new EventCtor(name);
+      } else {
+        event = { type: name, detail: { sessionId: state.sessionId } };
+      }
+    } catch {
+      event = { type: name, detail: { sessionId: state.sessionId } };
+    }
+    try {
+      if (typeof deps.dispatchEvent === "function") {
+        deps.dispatchEvent(event);
+      } else if (doc && typeof doc.dispatchEvent === "function") {
+        doc.dispatchEvent(event);
+      }
+    } catch {
+      // DOM event delivery is best-effort.
+    }
+  }
+
+  function dispatchRecordingEnd(take) {
+    if (!take || !take.started || take.endDispatched) return;
+    take.endDispatched = true;
+    dispatchDomEvent(RECORDING_END_EVENT);
+  }
+
+  function clearTimers() {
+    if (tickTimer != null && typeof clearTimer === "function") {
+      try {
+        clearTimer(tickTimer);
+      } catch {
+        // ignore
+      }
+    }
+    tickTimer = null;
+    if (limitTimer != null && typeof clearTimer === "function") {
+      try {
+        clearTimer(limitTimer);
+      } catch {
+        // ignore
+      }
+    }
+    limitTimer = null;
+  }
+
+  function scheduleTimer(fn, ms) {
+    if (typeof setTimer !== "function") return null;
+    try {
+      return setTimer(fn, ms);
+    } catch {
+      return null;
+    }
+  }
+
+  function scheduleRecordingTimers(take) {
+    const tick = () => {
+      if (activeTake !== take || take.cancelled || take.failed) return;
+      const elapsed = Math.max(0, nowMs() - take.startedAt);
+      if (elapsed >= RECORDING_MAX_MS) {
+        triggerLimit(take);
+        return;
+      }
+      patchState({ elapsedMs: elapsed });
+      tickTimer = scheduleTimer(tick, 1000);
+    };
+    tickTimer = scheduleTimer(tick, 1000);
+    limitTimer = scheduleTimer(() => triggerLimit(take), RECORDING_MAX_MS);
+  }
+
+  function triggerLimit(take) {
+    if (activeTake !== take || take.cancelled || take.failed || take.limitReached) {
+      return;
+    }
+    take.limitReached = true;
+    patchState({
+      limitReached: true,
+      elapsedMs: RECORDING_MAX_MS,
+      message: LIMIT_MESSAGE,
+    });
+    stopRecording(take);
+  }
+
+  function stopRecording(take) {
+    clearTimers();
+    if (!mediaRecorder) {
+      handleRecorderStop(take);
+      return;
+    }
+    const recorder = mediaRecorder;
+    try {
+      if (typeof recorder.state === "string" && recorder.state === "inactive") {
+        handleRecorderStop(take);
+        return;
+      }
+      if (typeof recorder.stop === "function") {
+        recorder.stop();
+        return;
+      }
+    } catch {
+      // Fall through to finalizing with the chunks we already have.
+    }
+    handleRecorderStop(take);
+  }
+
+  function findTextarea() {
+    if (typeof deps.getTextarea === "function") return deps.getTextarea();
+    if (!doc) return null;
+    try {
+      if (typeof doc.querySelector === "function") {
+        const found = doc.querySelector('#turn-composer textarea[name="input"]');
+        if (found) return found;
+      }
+      if (typeof doc.getElementById === "function") {
+        const form = doc.getElementById("turn-composer");
+        if (form && typeof form.querySelector === "function") {
+          const found = form.querySelector('textarea[name="input"]');
+          if (found) return found;
+        }
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
+  function insertText(textarea, text) {
+    const existing = typeof textarea.value === "string" ? textarea.value : "";
+    let combined;
+    if (existing === "") {
+      combined = text;
+    } else if (/\s$/.test(existing) || /^\s/.test(text)) {
+      combined = existing + text;
+    } else {
+      combined = `${existing} ${text}`;
+    }
+    textarea.value = combined;
+    try {
+      const inputEvent =
+        typeof EventCtor === "function"
+          ? new EventCtor("input", { bubbles: true })
+          : { type: "input", bubbles: true };
+      if (typeof textarea.dispatchEvent === "function") {
+        textarea.dispatchEvent(inputEvent);
+      } else if (typeof deps.dispatchEvent === "function") {
+        deps.dispatchEvent(inputEvent);
+      }
+    } catch {
+      // The resize handler is best-effort.
+    }
+  }
+
+  function makeBlob(recordedChunks, mimeType) {
+    if (typeof BlobCtor === "function") {
+      try {
+        return new BlobCtor(recordedChunks, { type: mimeType });
+      } catch {
+        // Fall through to a plain chunk list for test doubles.
+      }
+    }
+    return { chunks: recordedChunks, type: mimeType };
+  }
+
+  function finishUpload(upload) {
+    if (upload.timer != null && typeof clearTimer === "function") {
+      try {
+        clearTimer(upload.timer);
+      } catch {
+        // ignore
+      }
+    }
+    upload.timer = null;
+    upload.done = true;
+    if (activeUpload === upload) activeUpload = null;
+  }
+
+  function abortUpload(upload) {
+    if (!upload.controller) return;
+    try {
+      upload.controller.abort();
+    } catch {
+      // ignore
+    }
+  }
+
+  function finishUploadError(upload, code, message) {
+    finishUpload(upload);
+    setStatus(RECORDER_STATES.MESSAGE_SHOWN, {
+      error: code,
+      message: joinMessages(upload.limitMessage, message),
+      limitReached: upload.limitReached,
+    });
+  }
+
+  function finishUploadSuccess(upload) {
+    finishUpload(upload);
+    setStatus(RECORDER_STATES.MESSAGE_SHOWN, {
+      error: "",
+      message: joinMessages(upload.limitMessage, ADDED_MESSAGE),
+      limitReached: upload.limitReached,
+    });
+  }
+
+  function handleUploadTimeout(upload) {
+    if (activeUpload !== upload || upload.done) return;
+    upload.done = true;
+    activeUpload = null;
+    clearTimers();
+    if (upload.timer != null && typeof clearTimer === "function") {
+      try {
+        clearTimer(upload.timer);
+      } catch {
+        // ignore
+      }
+    }
+    upload.timer = null;
+    abortUpload(upload);
+    setStatus(RECORDER_STATES.MESSAGE_SHOWN, {
+      error: "timeout",
+      message: joinMessages(upload.limitMessage, TIMEOUT_MESSAGE),
+      limitReached: upload.limitReached,
+    });
+  }
+
+  function handleUploadFailure(upload) {
+    if (activeUpload !== upload || upload.done) return;
+    finishUploadError(upload, "failed", FAILED_MESSAGE);
+  }
+
+  async function handleUploadResponse(upload, response) {
+    if (activeUpload !== upload || upload.done) return;
+    if (isSignInRedirect(response)) {
+      finishUploadError(upload, "signin", SIGNIN_MESSAGE);
+      return;
+    }
+    if (!responseIsOk(response)) {
+      let serverMessage = "";
+      try {
+        const data = await readResponseJSON(response);
+        if (data && typeof data.error === "string") {
+          serverMessage = data.error.trim();
+        }
+      } catch {
+        serverMessage = "";
+      }
+      if (activeUpload !== upload || upload.done) return;
+      const message = serverMessage
+        ? `Transcription failed: ${serverMessage}`
+        : FAILED_MESSAGE;
+      finishUploadError(upload, "failed", message);
+      return;
+    }
+    let data;
+    try {
+      data = await readResponseJSON(response);
+    } catch {
+      if (activeUpload !== upload || upload.done) return;
+      finishUploadError(upload, "failed", FAILED_MESSAGE);
+      return;
+    }
+    if (activeUpload !== upload || upload.done) return;
+    const text = data && typeof data.text === "string" ? data.text : "";
+    if (text.trim() === "") {
+      finishUploadError(upload, "no-speech", NO_SPEECH_MESSAGE);
+      return;
+    }
+    const textarea = findTextarea();
+    if (!textarea) {
+      finishUploadError(
+        upload,
+        "failed",
+        "Transcription finished, but the message box is not on the page. Nothing was added.",
+      );
+      return;
+    }
+    insertText(textarea, text);
+    finishUploadSuccess(upload);
+  }
+
+  function beginUpload(blob, mimeType, take) {
+    const limitReached = !!(take && take.limitReached);
+    const limitMessage = limitReached ? LIMIT_MESSAGE : "";
+    const upload = {
+      done: false,
+      controller: null,
+      timer: null,
+      limitReached,
+      limitMessage,
+    };
+    activeUpload = upload;
+
+    setStatus(RECORDER_STATES.TRANSCRIBING, {
+      error: "",
+      message: limitMessage,
+      limitReached,
+      elapsedMs: limitReached ? RECORDING_MAX_MS : state.elapsedMs,
+    });
+
+    if (typeof AbortControllerCtor === "function") {
+      try {
+        upload.controller = new AbortControllerCtor();
+      } catch {
+        upload.controller = null;
+      }
+    }
+    upload.timer = scheduleTimer(
+      () => handleUploadTimeout(upload),
+      TRANSCRIPTION_TIMEOUT_MS,
+    );
+
+    if (typeof fetchFn !== "function") {
+      finishUploadError(upload, "failed", FAILED_MESSAGE);
+      return;
+    }
+    const url = `/sessions/${encodeURIComponent(state.sessionId)}/transcriptions`;
+    const options = {
+      method: "POST",
+      headers: { "Content-Type": mimeType },
+      body: blob,
+      credentials: "same-origin",
+    };
+    if (upload.controller && upload.controller.signal) {
+      options.signal = upload.controller.signal;
+    }
+    let request;
+    try {
+      request = fetchFn(url, options);
+    } catch {
+      handleUploadFailure(upload);
+      return;
+    }
+    Promise.resolve(request).then(
+      (response) => handleUploadResponse(upload, response),
+      () => handleUploadFailure(upload),
+    );
+  }
+
+  function handleRecorderStop(take) {
+    if (activeTake !== take) return;
+    activeTake = null;
+    clearTimers();
+    stopStreamTracks(stream);
+    stream = null;
+    const recorder = mediaRecorder;
+    mediaRecorder = null;
+    if (recorder) {
+      try {
+        recorder.ondataavailable = null;
+        recorder.onstop = null;
+        recorder.onerror = null;
+      } catch {
+        // Test doubles may not allow clearing handlers.
+      }
+    }
+    const recordedChunks = chunks;
+    chunks = [];
+    const elapsed = take.limitReached
+      ? RECORDING_MAX_MS
+      : Math.min(Math.max(0, nowMs() - take.startedAt), RECORDING_MAX_MS);
+    dispatchRecordingEnd(take);
+    if (take.cancelled || take.failed) return;
+    const blob = makeBlob(recordedChunks, take.mimeType);
+    beginUpload(blob, take.mimeType, take);
+  }
+
+  function handleRecorderError(take) {
+    if (activeTake !== take) return;
+    take.failed = true;
+    activeTake = null;
+    clearTimers();
+    stopStreamTracks(stream);
+    stream = null;
+    const recorder = mediaRecorder;
+    mediaRecorder = null;
+    if (recorder) {
+      try {
+        if (recorder.state !== "inactive" && typeof recorder.stop === "function") {
+          recorder.stop();
+        }
+      } catch {
+        // ignore
+      }
+    }
+    chunks = [];
+    dispatchRecordingEnd(take);
+    setStatus(RECORDER_STATES.MESSAGE_SHOWN, {
+      error: "recording-failed",
+      message: RECORDING_FAILED_MESSAGE,
+      elapsedMs: 0,
+      limitReached: false,
+    });
+  }
+
+  function mapMicrophoneError(error) {
+    const name = error && error.name ? String(error.name) : "";
+    if (
+      name === "NotAllowedError" ||
+      name === "PermissionDeniedError" ||
+      name === "SecurityError"
+    ) {
+      return { code: "permission-denied", message: PERMISSION_DENIED_MESSAGE };
+    }
+    if (
+      name === "NotFoundError" ||
+      name === "DevicesNotFoundError" ||
+      name === "OverconstrainedError"
+    ) {
+      return { code: "no-microphone", message: NO_MICROPHONE_MESSAGE };
+    }
+    return {
+      code: "microphone-unavailable",
+      message: MICROPHONE_UNAVAILABLE_MESSAGE,
+    };
+  }
+
+  async function start() {
+    if (
+      state.status === RECORDER_STATES.ASKING ||
+      state.status === RECORDER_STATES.RECORDING ||
+      state.status === RECORDER_STATES.TRANSCRIBING
+    ) {
+      return getState();
+    }
+    patchState({
+      error: "",
+      message: "",
+      elapsedMs: 0,
+      limitReached: false,
+    });
+
+    const mediaDevices = nav && nav.mediaDevices;
+    const getUserMedia =
+      mediaDevices && typeof mediaDevices.getUserMedia === "function"
+        ? mediaDevices.getUserMedia.bind(mediaDevices)
+        : null;
+    if (!MediaRecorderCtor || !getUserMedia) {
+      setStatus(RECORDER_STATES.MESSAGE_SHOWN, {
+        error: "unsupported",
+        message: UNSUPPORTED_MESSAGE,
+      });
+      return getState();
+    }
+    const mimeType = preferredMimeType(MediaRecorderCtor);
+    if (!mimeType) {
+      setStatus(RECORDER_STATES.MESSAGE_SHOWN, {
+        error: "unsupported",
+        message: UNSUPPORTED_MESSAGE,
+      });
+      return getState();
+    }
+
+    const take = {
+      cancelled: false,
+      failed: false,
+      started: false,
+      endDispatched: false,
+      limitReached: false,
+      mimeType,
+      startedAt: 0,
+    };
+    activeTake = take;
+    setStatus(RECORDER_STATES.ASKING, { error: "", message: "" });
+
+    let mediaStream;
+    try {
+      mediaStream = await getUserMedia({ audio: true });
+    } catch (error) {
+      if (activeTake !== take || take.cancelled) return getState();
+      activeTake = null;
+      const mapped = mapMicrophoneError(error);
+      setStatus(RECORDER_STATES.MESSAGE_SHOWN, {
+        error: mapped.code,
+        message: mapped.message,
+      });
+      return getState();
+    }
+    if (activeTake !== take || take.cancelled) {
+      stopStreamTracks(mediaStream);
+      return getState();
+    }
+    stream = mediaStream;
+
+    try {
+      mediaRecorder = new MediaRecorderCtor(mediaStream, {
+        mimeType,
+        audioBitsPerSecond: AUDIO_BITS_PER_SECOND,
+      });
+    } catch {
+      stopStreamTracks(stream);
+      stream = null;
+      activeTake = null;
+      setStatus(RECORDER_STATES.MESSAGE_SHOWN, {
+        error: "unsupported",
+        message: UNSUPPORTED_MESSAGE,
+      });
+      return getState();
+    }
+
+    chunks = [];
+    mediaRecorder.ondataavailable = (event) => {
+      if (event && event.data != null) chunks.push(event.data);
+    };
+    mediaRecorder.onstop = () => handleRecorderStop(take);
+    mediaRecorder.onerror = () => handleRecorderError(take);
+
+    take.startedAt = nowMs();
+    try {
+      if (typeof mediaRecorder.start === "function") mediaRecorder.start();
+    } catch {
+      stopStreamTracks(stream);
+      stream = null;
+      mediaRecorder = null;
+      activeTake = null;
+      setStatus(RECORDER_STATES.MESSAGE_SHOWN, {
+        error: "recording-failed",
+        message: RECORDING_FAILED_MESSAGE,
+      });
+      return getState();
+    }
+
+    take.started = true;
+    setStatus(RECORDER_STATES.RECORDING, {
+      error: "",
+      message: "",
+      elapsedMs: 0,
+      limitReached: false,
+    });
+    dispatchDomEvent(RECORDING_START_EVENT);
+    scheduleRecordingTimers(take);
+    return getState();
+  }
+
+  async function stop() {
+    if (state.status !== RECORDER_STATES.RECORDING || !activeTake) {
+      return waitForSettle();
+    }
+    const take = activeTake;
+    stopRecording(take);
+    return waitForSettle();
+  }
+
+  async function cancel() {
+    if (state.status === RECORDER_STATES.ASKING) {
+      if (activeTake) {
+        activeTake.cancelled = true;
+        activeTake = null;
+      }
+      setStatus(RECORDER_STATES.IDLE, {
+        error: "",
+        message: "",
+        elapsedMs: 0,
+        limitReached: false,
+      });
+      return getState();
+    }
+    if (state.status !== RECORDER_STATES.RECORDING || !activeTake) {
+      return getState();
+    }
+    const take = activeTake;
+    take.cancelled = true;
+    activeTake = null;
+    clearTimers();
+    stopStreamTracks(stream);
+    stream = null;
+    const recorder = mediaRecorder;
+    mediaRecorder = null;
+    chunks = [];
+    if (recorder) {
+      try {
+        if (recorder.state !== "inactive" && typeof recorder.stop === "function") {
+          recorder.stop();
+        }
+      } catch {
+        // ignore
+      }
+    }
+    dispatchRecordingEnd(take);
+    setStatus(RECORDER_STATES.IDLE, {
+      error: "",
+      message: "",
+      elapsedMs: 0,
+      limitReached: false,
+    });
+    return getState();
+  }
+
+  function dispose() {
+    clearTimers();
+    if (activeUpload) {
+      const upload = activeUpload;
+      upload.done = true;
+      activeUpload = null;
+      if (upload.timer != null && typeof clearTimer === "function") {
+        try {
+          clearTimer(upload.timer);
+        } catch {
+          // ignore
+        }
+      }
+      abortUpload(upload);
+    }
+    if (activeTake) {
+      const take = activeTake;
+      take.cancelled = true;
+      activeTake = null;
+      stopStreamTracks(stream);
+      stream = null;
+      const recorder = mediaRecorder;
+      mediaRecorder = null;
+      chunks = [];
+      if (recorder) {
+        try {
+          if (recorder.state !== "inactive" && typeof recorder.stop === "function") {
+            recorder.stop();
+          }
+        } catch {
+          // ignore
+        }
+      }
+      dispatchRecordingEnd(take);
+      setStatus(RECORDER_STATES.IDLE, {
+        error: "",
+        message: "",
+        elapsedMs: 0,
+        limitReached: false,
+      });
+      return;
+    }
+    stopStreamTracks(stream);
+    stream = null;
+  }
+
+  function subscribe(listener) {
+    if (typeof listener !== "function") return () => {};
+    listeners.push(listener);
+    return () => {
+      const index = listeners.indexOf(listener);
+      if (index >= 0) listeners.splice(index, 1);
+    };
+  }
+
+  return {
+    getState,
+    start,
+    stop,
+    cancel,
+    dispose,
+    subscribe,
+  };
+}

@@ -240,6 +240,7 @@ func run() error {
 	// Speech cost follow-up (speech_cost.go) does not depend on S3, so it is
 	// always registered and scheduled.
 	w.RegisterWorkflow(SpeechCostWorkflow)
+	w.RegisterActivityWithOptions(acts.RunSpeechCostFill, activity.RegisterOptions{Name: ActivityRunSpeechCostFill})
 	w.RegisterActivityWithOptions(acts.RunSpeechCostCheck, activity.RegisterOptions{Name: ActivityRunSpeechCostCheck})
 	if err := ensureSpeechCostSchedule(ctx, temporalClient.ScheduleClient(), speechCostInterval); err != nil {
 		logger.Warn("failed to ensure speech cost schedule at startup", "error", err)
