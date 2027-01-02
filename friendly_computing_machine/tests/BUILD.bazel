@@ -796,3 +796,22 @@ py_test(
         "@pypi//:pyyaml",
     ],
 )
+
+# Ordered, rate-aware queue message edits: one edit at a time, unknown edit
+# corrected, final redraw after closing (real Postgres).
+py_test(
+    name = "test_queue_message_edits",
+    size = "medium",
+    srcs = [
+        "conftest.py",
+        "postgres_support.py",
+        "ping/fake_slack_edits.py",
+        "ping/test_queue_message_edits.py",
+    ],
+    data = ["//friendly_computing_machine/src/migrations:migration_versions"],
+    tags = ["fcm-postgres"],
+    deps = [
+        "//friendly_computing_machine/src:fcm_lib",
+        "//friendly_computing_machine/src/migrations:migrations",
+    ],
+)
