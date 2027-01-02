@@ -6,6 +6,7 @@ go_library(
         "client.go",
         "conversation.go",
         "fake.go",
+        "follow.go",
         "read.go",
         "send_path.go",
         "store.go",
@@ -28,6 +29,7 @@ go_test(
     size = "small",
     srcs = [
         "conversation_test.go",
+        "follow_test.go",
         "read_test.go",
     ],
     embed = [":conversation"],

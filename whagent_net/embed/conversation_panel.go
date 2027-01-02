@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/a-h/templ"
+
 	"github.com/whale-net/everything/whagent_net/conversation"
 )
 
@@ -26,8 +28,20 @@ type conversationView struct {
 	Replaced bool
 	// Error is a plain-language line, or empty.
 	Error string
+	// Live is the route that holds the body until the pending turn ends, or
+	// empty when no turn is pending.
+	Live string
 	// reply renders assistant messages with the host's actions.
 	reply replyView
+}
+
+// liveAttrs makes a pending body ask for its reply as soon as it is shown.
+// The answer replaces the whole body, so the request re-arms while pending.
+func (v conversationView) liveAttrs() templ.Attributes {
+	if v.Live == "" {
+		return templ.Attributes{}
+	}
+	return templ.Attributes{"hx-get": v.Live, "hx-trigger": "load", "hx-swap": "outerHTML"}
 }
 
 // pending reports whether the latest turn is waiting for a reply.
@@ -110,6 +124,9 @@ func (a *Assistant) readConversation(r *http.Request, user conversation.User) co
 	view := conversationView{Messages: conv.Messages, Turn: conv.Turn, Replaced: conv.Replaced}
 	if view.Turn == conversation.TurnFailed {
 		view.Error = conversationTurnFailed
+	}
+	if view.pending() {
+		view.Live = a.opts.PathPrefix + "/conversation/live"
 	}
 	return view
 }

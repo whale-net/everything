@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/whale-net/everything/libs/go/grpcauth"
 	"github.com/whale-net/everything/libs/go/grpcclient"
@@ -34,6 +35,9 @@ type Client struct {
 	rpc  whagentpb.SessionServiceClient
 	cfg  Config
 	log  *slog.Logger
+	// pollEvery is how often Follow re-reads while the stream is unavailable.
+	// Zero means defaultFollowPoll.
+	pollEvery time.Duration
 }
 
 // NewClient dials whagent-net api with the host's service-account credentials.

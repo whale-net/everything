@@ -3,7 +3,7 @@ package embed
 // conversationFragment is the panel's conversation body. User messages are
 // escaped text; replies go through the inert render package.
 templ conversationFragment(view conversationView) {
-	<div id="wa-orb-messages" class="wa-orb-messages" aria-live="polite">
+	<div id="wa-orb-messages" class="wa-orb-messages" aria-live="polite" { view.liveAttrs()... }>
 		if view.Replaced {
 			<p class="wa-orb-status">Your earlier conversation ended, so this one starts fresh.</p>
 		}
