@@ -24,6 +24,7 @@ sh_test(
         "audio_store.js",
         "audio_store_test.mjs",
         "auto_stop.js",
+        "auto_stop_test.mjs",
         "level_source.js",
         "fake_indexeddb.mjs",
         "player.js",
