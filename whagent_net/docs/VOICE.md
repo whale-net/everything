@@ -279,6 +279,21 @@ control on each assistant reply. The page keeps one audio element for all
 playback, outside `#transcript`, so live transcript updates never interrupt
 it. Two tabs on one session may both play; that is accepted.
 
+Generated speech is kept in the browser's audio store (kind `reply`), one
+entry per part, keyed by the reply event id and its code-point offset, with a
+small metadata object holding the next offset and done flag. Each part lives
+24 hours after it was first stored; replaying a reply reads the kept parts
+without writing them again, so neither replaying nor storing the same part
+again extends that life. A replay starts from the beginning and uses every
+kept part, requesting and storing only a missing or expired part, which also
+covers a reply stopped part-way and played again. Kept reply audio follows
+the same per-user clearing and sign-out removal as recordings; another tab
+signing out stops playback and drops audio held in memory. A failed or full
+store never interrupts playback: that part is requested again next time, and
+with IndexedDB unavailable parts stay in memory for the life of the page.
+Changing the speech model or voice does not replace audio already kept; only
+parts generated after the change use the new settings.
+
 A reply cannot be read aloud when a speech request fails, the audio cannot
 be decoded, or no sound has started within 60 seconds of a part being needed.
 Only that reply shows "Could not be read aloud" and a Retry button beside its
