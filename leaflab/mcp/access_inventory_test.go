@@ -48,19 +48,29 @@ type toolSharedRule string
 
 const (
 	// toolSharedOptInRead: own-only by default with a left-out notice;
-	// include_shared adds view-limited shared content naming its owner.
-	toolSharedOptInRead toolSharedRule = "own-only default with left-out notice; include_shared adds view-limited shared content naming its owner"
-	// toolSharedNamedRead: naming a shared board gives a view-limited answer
-	// with the owner's name; a former grantee or unrelated caller gets NotFound.
-	toolSharedNamedRead toolSharedRule = "named shared board is view-limited with owner name; former grantee and unrelated get NotFound"
+	// include_shared adds shared content naming its owner: a household member
+	// gets a shared board as its owner does and shared locations with the
+	// owner's sensors in them, an active friend sees view-limited board
+	// content, a location viewer the shared locations and the owner's sensors
+	// in them; former member, former grantee and unrelated get nothing.
+	toolSharedOptInRead toolSharedRule = "own-only default with left-out notice; include_shared adds shared content naming its owner: household member gets a shared board as its owner does and shared locations, friend view-limited board content, location viewer shared locations and the owner's sensors in them; former member, former grantee and unrelated get nothing"
+	// toolSharedNamedRead: naming a shared board gives a household member the
+	// owner-level answer and an active friend the view-limited answer; a
+	// location viewer, former member, former grantee or unrelated caller gets
+	// NotFound.
+	toolSharedNamedRead toolSharedRule = "named shared board: household member reads it as its owner does, active friend gets the view-limited answer; location viewer, former member, former grantee and unrelated get NotFound"
 	// toolSharedShares: the caller's own share records in both directions.
-	toolSharedShares toolSharedRule = "caller's own share records in both directions; active friend sees shares with them"
+	toolSharedShares toolSharedRule = "caller's own friend and household board and location share records in both directions; member sees the household shares with them and by them, active friend sees shares with them, former member, former grantee and unrelated see none"
 	// toolSharedOwnerOnly: shared content gives no access to another owner's item.
-	toolSharedOwnerOnly toolSharedRule = "shared content gives no access; friend, former grantee or unrelated caller gets NotFound or a refusal"
-	// toolSharedOwnerWrite: a shared item cannot be changed; writes are refused.
-	toolSharedOwnerWrite toolSharedRule = "changes reach only owned items; a shared item is refused and nothing changes"
-	// toolSharedCallerOwn: the caller's own account data only; shared grants add nothing.
-	toolSharedCallerOwn toolSharedRule = "caller's own locations only; shared grants add nothing"
+	toolSharedOwnerOnly toolSharedRule = "shared content gives no access; household member, location viewer, friend, former member, former grantee and unrelated caller gets NotFound or a refusal"
+	// toolSharedMemberWrite: a current household member may change a named
+	// shared board and the change is attributed to the member.
+	toolSharedMemberWrite toolSharedRule = "named shared board: a current household member may change it and the change is attributed to the member; location viewer, friend, former member, former grantee and unrelated refused"
+	// toolSharedOwnerWrite: changes stay with the owner; a household member is
+	// told so and nothing changes.
+	toolSharedOwnerWrite toolSharedRule = "changes stay with the owner: a current household member is refused with the belongs-to-the-owner message and nothing changes; location viewer, friend, former member, former grantee and unrelated refused"
+	// toolSharedCallerOwn: the caller's own account or items only; shared grants add nothing.
+	toolSharedCallerOwn toolSharedRule = "caller's own account, locations or items only; shared grants add nothing"
 	// toolSharedPublic: the shared catalog every caller sees alike.
 	toolSharedPublic toolSharedRule = "shared catalog every caller sees alike"
 	// toolSharedLocal: built-in knowledge with no user data and no API call.
@@ -110,19 +120,19 @@ var toolAccessRules = map[string]toolAccessRule{
 	"get_wiring":                {kind: accessInventoryLocal, target: "built-in board knowledge, no user data", shared: toolSharedLocal, support: toolSupportUnchanged},
 	"troubleshoot_board":        {kind: accessInventoryLocal, target: "built-in board knowledge, no user data", shared: toolSharedLocal, support: toolSupportUnchanged},
 
-	"push_device_config":    {kind: accessInventoryWrite, target: "board owner, incl. CRED", shared: toolSharedOwnerWrite, support: toolSupportUnchanged},
-	"add_sensor_chip":       {kind: accessInventoryWrite, target: "board owner, incl. CRED", shared: toolSharedOwnerWrite, support: toolSupportUnchanged},
-	"rewire_chip":           {kind: accessInventoryWrite, target: "board owner, incl. CRED", shared: toolSharedOwnerWrite, support: toolSupportUnchanged},
-	"rename_board":          {kind: accessInventoryWrite, target: "board owner, incl. CRED", shared: toolSharedOwnerWrite, support: toolSupportUnchanged},
-	"rename_sensor":         {kind: accessInventoryWrite, target: "board owner, incl. CRED", shared: toolSharedOwnerWrite, support: toolSupportUnchanged},
-	"retire_sensor":         {kind: accessInventoryWrite, target: "board owner, incl. CRED", shared: toolSharedOwnerWrite, support: toolSupportUnchanged},
-	"place_sensor":          {kind: accessInventoryWrite, target: "board owner, into own location only", shared: toolSharedOwnerWrite, support: toolSupportUnchanged},
-	"set_board_region":      {kind: accessInventoryWrite, target: "owner only, own location", shared: toolSharedOwnerWrite, support: toolSupportUnchanged},
-	"create_location":       {kind: accessInventoryWrite, target: "any user, under own location only", shared: toolSharedCallerOwn, support: toolSupportUnchanged},
-	"rename_location":       {kind: accessInventoryWrite, target: "owner only, own location", shared: toolSharedOwnerWrite, support: toolSupportUnchanged},
-	"move_location":         {kind: accessInventoryWrite, target: "owner only, own parent", shared: toolSharedOwnerWrite, support: toolSupportUnchanged},
+	"push_device_config":    {kind: accessInventoryWrite, target: "board owner or current household member (incl. CRED); log under the caller", shared: toolSharedMemberWrite, support: toolSupportUnchanged},
+	"add_sensor_chip":       {kind: accessInventoryWrite, target: "board owner or current household member (incl. CRED)", shared: toolSharedMemberWrite, support: toolSupportUnchanged},
+	"rewire_chip":           {kind: accessInventoryWrite, target: "board owner or current household member (incl. CRED)", shared: toolSharedMemberWrite, support: toolSupportUnchanged},
+	"rename_board":          {kind: accessInventoryWrite, target: "board owner or current household member (incl. CRED)", shared: toolSharedMemberWrite, support: toolSupportUnchanged},
+	"rename_sensor":         {kind: accessInventoryWrite, target: "board owner or current household member (incl. CRED)", shared: toolSharedMemberWrite, support: toolSupportUnchanged},
+	"retire_sensor":         {kind: accessInventoryWrite, target: "board owner or current household member (incl. CRED)", shared: toolSharedMemberWrite, support: toolSupportUnchanged},
+	"place_sensor":          {kind: accessInventoryWrite, target: "board owner or current household member, into own or shared location only", shared: toolSharedMemberWrite, support: toolSupportUnchanged},
+	"set_board_region":      {kind: accessInventoryWrite, target: "board owner or current household member, into own or shared location only", shared: toolSharedMemberWrite, support: toolSupportUnchanged},
+	"create_location":       {kind: accessInventoryWrite, target: "any user, under own location only; a member under the owner's shared location gets the belongs-to-the-owner refusal", shared: toolSharedCallerOwn, support: toolSupportUnchanged},
+	"rename_location":       {kind: accessInventoryWrite, target: "owner only, own location; a member gets the belongs-to-the-owner refusal", shared: toolSharedOwnerWrite, support: toolSupportUnchanged},
+	"move_location":         {kind: accessInventoryWrite, target: "owner only, own parent; a member gets the belongs-to-the-owner refusal", shared: toolSharedOwnerWrite, support: toolSupportUnchanged},
 	"create_enrolment_code": {kind: accessInventoryWrite, target: "any user, incl. CRED", shared: toolSharedCallerOwn, support: toolSupportUnchanged},
-	"create_repair_code":    {kind: accessInventoryWrite, target: "board owner, incl. CRED", shared: toolSharedOwnerWrite, support: toolSupportUnchanged},
+	"create_repair_code":    {kind: accessInventoryWrite, target: "board owner, incl. CRED; a member gets the belongs-to-the-owner refusal", shared: toolSharedOwnerWrite, support: toolSupportUnchanged},
 }
 
 // accessInventoryAliceIDs are the item ids in the owner fixtures; alice owns them all.
@@ -288,8 +298,8 @@ func TestAccessInventory_EveryToolHasOneRule(t *testing.T) {
 		assert.Equal(t, rule.kind == accessInventoryWrite, isWrite, "tool %s: write flag disagrees with its rule", tool.Name)
 		assert.Contains(t, map[toolSharedRule]bool{
 			toolSharedOptInRead: true, toolSharedNamedRead: true, toolSharedShares: true,
-			toolSharedOwnerOnly: true, toolSharedOwnerWrite: true, toolSharedCallerOwn: true,
-			toolSharedPublic: true, toolSharedLocal: true,
+			toolSharedOwnerOnly: true, toolSharedMemberWrite: true, toolSharedOwnerWrite: true,
+			toolSharedCallerOwn: true, toolSharedPublic: true, toolSharedLocal: true,
 		}, rule.shared, "tool %s has no declared shared-content rule", tool.Name)
 		assert.Contains(t, map[toolSupportRule]bool{
 			toolSupportUnchanged: true,

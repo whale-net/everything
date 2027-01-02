@@ -167,4 +167,28 @@ func TestTwoOwner_BrokerIngestionUnaffectedByShare_Integration(t *testing.T) {
 	var validTo *time.Time
 	require.NoError(t, pool.QueryRow(ctx, `SELECT valid_to FROM board_share WHERE board_share_id = $1`, shareID).Scan(&validTo))
 	assert.Nil(t, validTo, "the open share is untouched")
+
+	// An open household board share and location share also leave ingestion
+	// alone: the reading still lands and neither household share is disturbed.
+	var householdID int64
+	require.NoError(t, pool.QueryRow(ctx, `INSERT INTO household (created_by_leaflab_user_id) VALUES ($1) RETURNING household_id`, ownerID).Scan(&householdID))
+	_, err = pool.Exec(ctx, `INSERT INTO household_membership (household_id, leaflab_user_id, is_manager, created_by_leaflab_user_id)
+		VALUES ($1, $2, TRUE, $2)`, householdID, ownerID)
+	require.NoError(t, err)
+	var regionID int64
+	require.NoError(t, pool.QueryRow(ctx, `INSERT INTO region (name, owner_leaflab_user_id) VALUES ('share-ingest-room', $1) RETURNING region_id`, ownerID).Scan(&regionID))
+	var householdBoardShareID, householdLocationShareID int64
+	require.NoError(t, pool.QueryRow(ctx, `INSERT INTO household_share (household_id, board_id, board_owner_history_id, created_by_leaflab_user_id)
+		VALUES ($1, $2, $3, $4) RETURNING household_share_id`, householdID, board, historyID, ownerID).Scan(&householdBoardShareID))
+	require.NoError(t, pool.QueryRow(ctx, `INSERT INTO household_share (household_id, region_id, created_by_leaflab_user_id)
+		VALUES ($1, $2, $3) RETURNING household_share_id`, householdID, regionID, ownerID).Scan(&householdLocationShareID))
+
+	send("sensor.lux-a", &firmwarepb.SensorReading{Value: 43, UptimeMs: 2000})
+	snap = twoOwnerSnapshot(t, pool, board)
+	assert.NotEmpty(t, snap["reading"], "reading still ingested while shared with the household")
+	for _, id := range []int64{householdBoardShareID, householdLocationShareID} {
+		var householdValidTo *time.Time
+		require.NoError(t, pool.QueryRow(ctx, `SELECT valid_to FROM household_share WHERE household_share_id = $1`, id).Scan(&householdValidTo))
+		assert.Nilf(t, householdValidTo, "ingestion does not end household share %d", id)
+	}
 }
