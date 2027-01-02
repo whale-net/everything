@@ -506,11 +506,11 @@ test("three parts play in order from one press and only one part is requested ah
 
   assert.equal(
     h.audio.playCalls,
-    1,
-    "playback starts as soon as only the first part has arrived",
+    2,
+    "the silent unlock and then the first part have played",
   );
   assert.equal(h.player.getState(), PLAYER_STATES.PLAYING);
-  assert.equal(h.audio.srcHistory.length, 1);
+  assert.equal(h.audio.srcHistory.length, 2);
   assert.equal(h.createdUrls.length, 1);
   assert.equal(h.calls.length, 2, "the next part is requested while part one plays");
   assert.deepEqual(JSON.parse(h.calls[1].init.body), { offset: 10 });
@@ -519,12 +519,12 @@ test("three parts play in order from one press and only one part is requested ah
   await flushMicrotasks();
 
   assert.equal(h.calls.length, 2, "a buffered part does not request a third ahead");
-  assert.equal(h.audio.playCalls, 1);
-  assert.equal(h.audio.srcHistory.length, 1);
+  assert.equal(h.audio.playCalls, 2);
+  assert.equal(h.audio.srcHistory.length, 2);
 
   h.audio.emit("ended");
-  assert.equal(h.audio.playCalls, 2, "part two starts when part one ends");
-  assert.equal(h.audio.srcHistory.length, 2);
+  assert.equal(h.audio.playCalls, 3, "part two starts when part one ends");
+  assert.equal(h.audio.srcHistory.length, 3);
   assert.equal(h.revokedUrls.includes(h.createdUrls[0]), true);
   assert.equal(h.calls.length, 3, "part three is requested while part two plays");
   assert.deepEqual(JSON.parse(h.calls[2].init.body), { offset: 20 });
@@ -534,8 +534,8 @@ test("three parts play in order from one press and only one part is requested ah
   assert.equal(h.calls.length, 3, "a done part requests nothing further");
 
   h.audio.emit("ended");
-  assert.equal(h.audio.playCalls, 3, "part three starts when part two ends");
-  assert.equal(h.audio.srcHistory.length, 3);
+  assert.equal(h.audio.playCalls, 4, "part three starts when part two ends");
+  assert.equal(h.audio.srcHistory.length, 4);
   assert.equal(h.calls.length, 3);
 
   h.audio.emit("ended");
@@ -558,7 +558,7 @@ test("stop during part 1 of 5 makes at most two requests and none after a late a
   await flushMicrotasks();
 
   assert.equal(h.calls.length, 2);
-  assert.equal(h.audio.playCalls, 1);
+  assert.equal(h.audio.playCalls, 2);
   assert.equal(h.controllers.length, 2);
   assert.equal(h.controllers[1].signal.aborted, false);
 
@@ -575,8 +575,8 @@ test("stop during part 1 of 5 makes at most two requests and none after a late a
   await flushMicrotasks();
 
   assert.equal(h.calls.length, 2, "a late answer must not request another part");
-  assert.equal(h.audio.srcHistory.length, 1, "a late answer must not start playing");
-  assert.equal(h.audio.playCalls, 1);
+  assert.equal(h.audio.srcHistory.length, 2, "a late answer must not start playing");
+  assert.equal(h.audio.playCalls, 2);
   assert.deepEqual(h.outcomes, [
     { eventId: "e-long", outcome: PLAYBACK_OUTCOMES.STOPPED },
   ]);
@@ -590,8 +590,8 @@ test("starting reply B while A plays stops A and the two never sound together", 
   clickButton(h.doc, buttonA);
   h.calls[0].resolve(speechResponse({ nextOffset: 10, done: false }));
   await flushMicrotasks();
-  assert.equal(h.audio.playCalls, 1);
-  assert.equal(h.audio.pauseCountAtPlay[0], 0);
+  assert.equal(h.audio.playCalls, 2);
+  assert.equal(h.audio.pauseCountAtPlay[1], 0);
   assert.equal(h.calls.length, 2);
 
   clickButton(h.doc, buttonB);
@@ -612,9 +612,9 @@ test("starting reply B while A plays stops A and the two never sound together", 
   h.calls[2].resolve(speechResponse({ nextOffset: 30, done: true }));
   await flushMicrotasks();
 
-  assert.equal(h.audio.playCalls, 2, "only B starts after A was stopped");
+  assert.equal(h.audio.playCalls, 3, "only B starts after A was stopped");
   assert.ok(
-    h.audio.pauseCountAtPlay[1] >= 1,
+    h.audio.pauseCountAtPlay[2] >= 1,
     "A's element was paused before B played",
   );
   assert.equal(h.player.getState(), PLAYER_STATES.PLAYING);
@@ -1129,10 +1129,13 @@ function repliedOffsets(calls) {
 }
 
 function heardPartBodies(h, fromIndex = 0) {
-  return h.audio.srcHistory.slice(fromIndex).map((url) => {
-    const blob = h.urlBlobs.get(url);
-    return blob && blob.fakeBlob;
-  });
+  return h.audio.srcHistory
+    .slice(fromIndex)
+    .filter((url) => h.urlBlobs.has(url))
+    .map((url) => {
+      const blob = h.urlBlobs.get(url);
+      return blob && blob.fakeBlob;
+    });
 }
 
 async function playThreePartsToEnd(h, button) {
@@ -1166,7 +1169,8 @@ async function replayStoredThreeParts(h, button) {
   await settleStore();
   assert.equal(h.calls.length, before, "a stored reply is replayed with zero requests");
   assert.equal(h.player.getState(), PLAYER_STATES.IDLE);
-  assert.equal(h.audio.srcHistory.length, heardBefore + 3);
+  const heardAfter = h.audio.srcHistory.slice(heardBefore).filter((url) => h.urlBlobs.has(url)).length;
+  assert.equal(heardAfter, 3);
   return heardBefore;
 }
 

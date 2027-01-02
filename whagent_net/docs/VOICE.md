@@ -332,3 +332,13 @@ requests speech, so waiting replies cost nothing. Two tabs on one session may
 both read aloud; there is no coordination between them. Each listener's
 speech requests are charged to that listener's own account (see "Cost
 records").
+
+Browsers refuse sound until the listener has acted on the page, and Safari
+grants that permission per audio element, so before the first automatic
+reply the page tries a short silent clip on its one audio element. If the
+browser refuses, the reply and any later ones wait without requesting
+speech, and the status region says "Your browser blocked sound" with one
+"Play waiting replies" button. The button unlocks the same element and
+reads the waiting replies in order; later replies then play without a tap.
+Turning the toggle on or pressing any play control also unlocks the element
+and clears that message.
