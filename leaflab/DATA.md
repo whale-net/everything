@@ -475,10 +475,18 @@ credential), the time (`changed_at`), the sensor when the change is about one,
 a short `summary`, and `previous_value` / `new_value` JSONB detailed enough to
 undo the change by hand. Rows are never updated or deleted (a trigger refuses
 UPDATE and DELETE). Nothing is backfilled, so after upgrade a board has no
-recorded changes until its next write. Reads show the last change and a
-recent change list, by display name only and never email, to the board's
-owner and to household members through the access rule's `board_changes`
-field class; friends and location-only viewers never see it.
+recorded changes until its next write. `previous_value` and `new_value` are
+small JSON objects naming only what changed: `{"name": ...}` for a rename,
+`{"region_id": ...}` for a placement (the location id, never its name),
+`{"retired": ...}`, `{"enabled": ...}`, `{"poll_interval_ms": ...}`, a
+sensor's wiring (`i2c_address`, `mux_path`, `chip_type`, `sensor_type`) and
+`{"version": ...}` for a config push, the `device_config` row holding the
+whole configuration sent. A change applied by an approved setup-agent
+proposal is recorded under the approving user, who is the actor. Reads show
+the last change and a recent change list, by display name only and never
+email, to the board's owner and to household members through the access
+rule's `board_changes` field class; friends and location-only viewers never
+see it.
 
 Audited support access (migration 045) is an append-only record of an admin
 viewing another user's content. `support_access` holds the admin, target,

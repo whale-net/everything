@@ -509,9 +509,9 @@ message BoardChange {
   int64 board_id = 2;
   // The user who made the change, by display name only.
   string actor_display_name = 3;
-  // True when an API token or agent credential made the change rather than
-  // a signed-in web user.
-  bool by_credential = 4;
+  // True when an API key (a tokens-page API token or an agent credential)
+  // made the change rather than a signed-in web user.
+  bool by_api_key = 4;
   google.protobuf.Timestamp changed_at = 5;
   // board_rename, sensor_add, sensor_rewire, sensor_rename, sensor_retire,
   // sensor_unretire, sensor_enable, sensor_poll_interval, config_push,
