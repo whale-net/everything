@@ -23,6 +23,8 @@ sh_test(
     data = [
         "audio_store.js",
         "audio_store_test.mjs",
+        "auto_stop.js",
+        "level_source.js",
         "fake_indexeddb.mjs",
         "player.js",
         "player_test.mjs",
