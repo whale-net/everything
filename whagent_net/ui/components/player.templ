@@ -23,8 +23,12 @@ templ ReplyPlayer(sessionID string) {
 			if (window.__whagentReplyPlayer) { return; }
 			var audio = document.getElementById("reply-audio");
 			if (!audio) { return; }
+			var root = document.getElementById("reply-player");
+			var sessionId = root && typeof root.getAttribute === "function" ? root.getAttribute("data-voice-session") || "" : "";
 			window.__whagentReplyPlayer = createPlayer({
 				audio: audio,
+				sessionId: sessionId,
+				document: document,
 				fetch: window.fetch.bind(window),
 				clock: function() { return Date.now(); },
 			});

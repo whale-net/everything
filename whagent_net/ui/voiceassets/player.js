@@ -14,22 +14,543 @@ export const PLAYBACK_OUTCOMES = Object.freeze({
   FAILED: "failed",
 });
 
+export const REPLY_PLAY_SELECTOR = "[data-reply-play]";
+export const RECORDING_START_EVENT = "voice:recording-start";
+export const RECORDING_END_EVENT = "voice:recording-end";
+
+const PLAY_LABEL = "Read this reply aloud";
+const STOP_LABEL = "Stop reading";
+const PLAY_TEXT = "Read aloud";
+const STOP_TEXT = "Stop reading";
+const FAILED_MESSAGE = "Could not be read aloud.";
+const SIGNIN_MESSAGE =
+  "You were redirected to sign in. Sign in again, then try again.";
+
+function hasOwn(object, key) {
+  return Object.prototype.hasOwnProperty.call(object, key);
+}
+
+function replySpeechUrl(sessionId, eventId) {
+  return `/sessions/${encodeURIComponent(sessionId)}/replies/${encodeURIComponent(eventId)}/speech`;
+}
+
+function headerValue(response, name) {
+  const headers = response && response.headers;
+  if (!headers) return "";
+  if (typeof headers.get === "function") return headers.get(name) || "";
+  if (hasOwn(headers, name)) return String(headers[name]);
+  const lower = name.toLowerCase();
+  for (const key of Object.keys(headers)) {
+    if (key.toLowerCase() === lower) return String(headers[key]);
+  }
+  return "";
+}
+
+function isSignInRedirect(response) {
+  if (!response) return false;
+  const contentType = headerValue(response, "content-type");
+  if (/text\/html/i.test(String(contentType))) return true;
+  const url = String(response.url || "");
+  if (!url) return false;
+  return /(^|\/)(auth\/)?(login|signin|sign-in)(\/|\?|$)/i.test(url);
+}
+
+function parseNextOffset(response) {
+  const raw = headerValue(response, "X-Speech-Next-Offset").trim();
+  if (raw === "") return null;
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value < 0 || !Number.isInteger(value)) return null;
+  return value;
+}
+
+function parseDone(response) {
+  return headerValue(response, "X-Speech-Done").trim().toLowerCase() === "true";
+}
+
 export function createPlayer(deps = {}) {
+  const audio = deps.audio || null;
+  const fetchFn =
+    deps.fetch ||
+    (typeof globalThis.fetch === "function"
+      ? globalThis.fetch.bind(globalThis)
+      : null);
+  const clock = typeof deps.clock === "function" ? deps.clock : () => Date.now();
+  const doc = deps.document || null;
+  const sessionId = String(deps.sessionId || "");
+  const AbortControllerCtor =
+    deps.AbortController ||
+    (typeof globalThis.AbortController === "function"
+      ? globalThis.AbortController
+      : null);
+  const createObjectURL =
+    deps.createObjectURL ||
+    ((blob) => {
+      if (typeof URL === "undefined" || typeof URL.createObjectURL !== "function") {
+        throw new Error("object URLs are unavailable");
+      }
+      return URL.createObjectURL(blob);
+    });
+  const revokeObjectURL =
+    deps.revokeObjectURL ||
+    ((url) => {
+      if (typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
+        URL.revokeObjectURL(url);
+      }
+    });
+
   const listeners = new Set();
-  void deps;
+  const docListeners = [];
+  let active = null;
+  let generation = 0;
+  let recording = false;
+  let message = "";
+  let focusedEventId = null;
+
+  function emitOutcome(eventId, outcome) {
+    for (const listener of listeners) {
+      try {
+        listener({ eventId, outcome });
+      } catch {
+        // A broken listener must not break playback.
+      }
+    }
+  }
+
+  function setMessage(text) {
+    message = text || "";
+    renderStatus();
+  }
+
+  function renderStatus() {
+    if (!doc || typeof doc.querySelector !== "function") return;
+    const el = doc.querySelector("[data-reply-player-message]");
+    if (el) el.textContent = message;
+  }
+
+  function eventIdOf(button) {
+    if (!button || typeof button.getAttribute !== "function") return "";
+    return button.getAttribute("data-reply-event-id") || "";
+  }
+
+  function closestReplyButton(node) {
+    if (!node || typeof node.closest !== "function") return null;
+    return node.closest(REPLY_PLAY_SELECTOR);
+  }
+
+  function activeEventId() {
+    if (!active || active.aborted) return "";
+    return active.eventId;
+  }
+
+  function applyButtonState(button, activeId) {
+    if (!button) return;
+    const eventId = eventIdOf(button);
+    const isActive = eventId !== "" && eventId === activeId;
+    const label = isActive ? STOP_LABEL : PLAY_LABEL;
+    if (typeof button.setAttribute === "function") {
+      button.setAttribute("aria-label", label);
+      button.setAttribute("title", label);
+      button.setAttribute("aria-pressed", isActive ? "true" : "false");
+    }
+    const labelEl =
+      typeof button.querySelector === "function"
+        ? button.querySelector("[data-reply-label]")
+        : null;
+    if (labelEl) labelEl.textContent = isActive ? STOP_TEXT : PLAY_TEXT;
+    button.disabled = recording;
+  }
+
+  // sync puts module state back onto any freshly rendered play controls.
+  function sync() {
+    renderStatus();
+    if (!doc || typeof doc.querySelectorAll !== "function") return;
+    const activeId = activeEventId();
+    const buttons = doc.querySelectorAll(REPLY_PLAY_SELECTOR);
+    let focusTarget = null;
+    for (let i = 0; i < buttons.length; i++) {
+      const button = buttons[i];
+      applyButtonState(button, activeId);
+      if (focusedEventId && eventIdOf(button) === focusedEventId) {
+        focusTarget = button;
+      }
+    }
+    if (
+      focusTarget &&
+      typeof focusTarget.focus === "function" &&
+      doc.activeElement !== focusTarget
+    ) {
+      try {
+        focusTarget.focus();
+      } catch {
+        // Focus restoration is best-effort.
+      }
+    }
+  }
+
+  function releasePart(part) {
+    if (!part || part.released) return;
+    part.released = true;
+    try {
+      revokeObjectURL(part.url);
+    } catch {
+      // Releasing a URL is best-effort.
+    }
+  }
+
+  function resetAudio() {
+    if (!audio) return;
+    try {
+      audio.pause();
+    } catch {
+      // ignore
+    }
+    try {
+      if (typeof audio.removeAttribute === "function") audio.removeAttribute("src");
+      else audio.src = "";
+    } catch {
+      // ignore
+    }
+    try {
+      if (typeof audio.load === "function") audio.load();
+    } catch {
+      // ignore
+    }
+  }
+
+  function abortInFlight(token) {
+    if (!token.inFlight) return;
+    const inFlight = token.inFlight;
+    token.inFlight = null;
+    if (inFlight.controller && typeof inFlight.controller.abort === "function") {
+      try {
+        inFlight.controller.abort();
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  function clearToken(token) {
+    token.aborted = true;
+    abortInFlight(token);
+    releasePart(token.currentPart);
+    releasePart(token.bufferedPart);
+    token.currentPart = null;
+    token.bufferedPart = null;
+  }
+
+  function finishActive(outcome) {
+    const token = active;
+    if (!token) return;
+    const eventId = token.eventId;
+    clearToken(token);
+    active = null;
+    resetAudio();
+    sync();
+    emitOutcome(eventId, outcome);
+  }
+
+  function failActive(token, text) {
+    if (active !== token || token.aborted) return;
+    const eventId = token.eventId;
+    clearToken(token);
+    active = null;
+    message = text || FAILED_MESSAGE;
+    resetAudio();
+    sync();
+    emitOutcome(eventId, PLAYBACK_OUTCOMES.FAILED);
+  }
+
+  function isCurrentRequest(token, inFlight) {
+    return active === token && !token.aborted && token.inFlight === inFlight;
+  }
+
+  function startPart(token, part) {
+    if (active !== token || token.aborted) {
+      releasePart(part);
+      return;
+    }
+    token.state = PLAYER_STATES.PLAYING;
+    token.currentPart = part;
+    token.finishedAll = !!part.isLast;
+    message = "";
+    sync();
+    if (audio) {
+      try {
+        audio.src = part.url;
+        if (typeof audio.load === "function") audio.load();
+      } catch {
+        // A browser media error is handled by the error event.
+      }
+      let played;
+      try {
+        played = typeof audio.play === "function" ? audio.play() : undefined;
+      } catch {
+        failActive(token, FAILED_MESSAGE);
+        return;
+      }
+      if (played && typeof played.catch === "function") {
+        played.catch(() => {
+          if (active === token && !token.aborted) {
+            failActive(token, FAILED_MESSAGE);
+          }
+        });
+      }
+    }
+    if (!part.isLast) {
+      requestPart(token, part.nextOffset);
+    }
+  }
+
+  function requestPart(token, offset) {
+    if (active !== token || token.aborted) return;
+    if (token.inFlight) return;
+    if (!fetchFn) {
+      failActive(token, FAILED_MESSAGE);
+      return;
+    }
+    let controller = null;
+    if (typeof AbortControllerCtor === "function") {
+      try {
+        controller = new AbortControllerCtor();
+      } catch {
+        controller = null;
+      }
+    }
+    const inFlight = { controller, offset };
+    token.inFlight = inFlight;
+    const requestUrl = replySpeechUrl(sessionId, token.eventId);
+    let pending;
+    try {
+      pending = fetchFn(requestUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ offset }),
+        signal: controller ? controller.signal : undefined,
+        credentials: "same-origin",
+      });
+    } catch {
+      token.inFlight = null;
+      failActive(token, FAILED_MESSAGE);
+      return;
+    }
+    Promise.resolve(pending)
+      .then(async (response) => {
+        if (!isCurrentRequest(token, inFlight)) return;
+        if (isSignInRedirect(response)) {
+          failActive(token, SIGNIN_MESSAGE);
+          return;
+        }
+        if (!response || !response.ok) {
+          failActive(token, FAILED_MESSAGE);
+          return;
+        }
+        const nextOffset = parseNextOffset(response);
+        if (nextOffset === null) {
+          failActive(token, FAILED_MESSAGE);
+          return;
+        }
+        const isLast = parseDone(response);
+        let blob;
+        try {
+          blob = await response.blob();
+        } catch {
+          if (isCurrentRequest(token, inFlight)) failActive(token, FAILED_MESSAGE);
+          return;
+        }
+        if (!isCurrentRequest(token, inFlight)) return;
+        token.inFlight = null;
+        let objectUrl;
+        try {
+          objectUrl = createObjectURL(blob);
+        } catch {
+          failActive(token, FAILED_MESSAGE);
+          return;
+        }
+        const part = {
+          offset,
+          nextOffset,
+          isLast,
+          url: objectUrl,
+          released: false,
+        };
+        if (token.currentPart) {
+          if (token.bufferedPart) releasePart(token.bufferedPart);
+          token.bufferedPart = part;
+        } else {
+          startPart(token, part);
+        }
+      })
+      .catch(() => {
+        if (!isCurrentRequest(token, inFlight)) return;
+        token.inFlight = null;
+        failActive(token, FAILED_MESSAGE);
+      });
+  }
+
+  function handleAudioEnded() {
+    const token = active;
+    if (!token || token.aborted) return;
+    const finishedPart = token.currentPart;
+    token.currentPart = null;
+    resetAudio();
+    if (finishedPart) releasePart(finishedPart);
+    if (token.bufferedPart) {
+      const next = token.bufferedPart;
+      token.bufferedPart = null;
+      startPart(token, next);
+      return;
+    }
+    if (token.finishedAll) {
+      finishActive(PLAYBACK_OUTCOMES.FINISHED);
+      return;
+    }
+    token.state = PLAYER_STATES.LOADING;
+    sync();
+  }
+
+  function handleAudioError() {
+    const token = active;
+    if (!token || token.aborted || !token.currentPart) return;
+    failActive(token, FAILED_MESSAGE);
+  }
+
+  function playReply(eventId) {
+    if (!eventId || recording) return;
+    if (active) finishActive(PLAYBACK_OUTCOMES.STOPPED);
+    const token = {
+      id: ++generation,
+      eventId,
+      state: PLAYER_STATES.LOADING,
+      aborted: false,
+      currentPart: null,
+      bufferedPart: null,
+      inFlight: null,
+      finishedAll: false,
+    };
+    active = token;
+    message = "";
+    sync();
+    requestPart(token, 0);
+  }
+
+  function stop() {
+    if (!active) return;
+    finishActive(PLAYBACK_OUTCOMES.STOPPED);
+  }
+
+  function handleClick(event) {
+    const target = event && event.target;
+    const button = closestReplyButton(target);
+    if (!button) return;
+    if (typeof event.preventDefault === "function") event.preventDefault();
+    if (recording) return;
+    const eventId = eventIdOf(button);
+    if (!eventId) return;
+    if (active && active.eventId === eventId) {
+      stop();
+    } else {
+      playReply(eventId);
+    }
+  }
+
+  function handleFocusIn(event) {
+    const button = closestReplyButton(event && event.target);
+    if (!button) return;
+    const eventId = eventIdOf(button);
+    if (eventId) focusedEventId = eventId;
+  }
+
+  function handleFocusOut(event) {
+    const button = closestReplyButton(event && event.target);
+    if (!button) return;
+    // relatedTarget is null when a swap removes the focused control; keep
+    // the id so sync can put focus on its replacement.
+    if (!event || event.relatedTarget == null) return;
+    const nextButton = closestReplyButton(event.relatedTarget);
+    focusedEventId = nextButton ? eventIdOf(nextButton) : null;
+  }
+
+  function handleRecordingStart() {
+    recording = true;
+    if (active) finishActive(PLAYBACK_OUTCOMES.STOPPED);
+    sync();
+  }
+
+  function handleRecordingEnd() {
+    recording = false;
+    sync();
+  }
+
+  function listenDoc(name, handler) {
+    if (!doc || typeof doc.addEventListener !== "function") return;
+    try {
+      doc.addEventListener(name, handler);
+      docListeners.push([name, handler]);
+    } catch {
+      // Event wiring is best-effort.
+    }
+  }
+
+  if (audio && typeof audio.addEventListener === "function") {
+    audio.addEventListener("ended", handleAudioEnded);
+    audio.addEventListener("error", handleAudioError);
+  }
+  listenDoc("click", handleClick);
+  listenDoc("focusin", handleFocusIn);
+  listenDoc("focusout", handleFocusOut);
+  listenDoc(RECORDING_START_EVENT, handleRecordingStart);
+  listenDoc(RECORDING_END_EVENT, handleRecordingEnd);
+  listenDoc("htmx:after:swap", sync);
+  listenDoc("htmx:afterSwap", sync);
+
+  sync();
+
   return {
-    playReply() {},
-    stop() {},
+    playReply,
+    stop,
+    sync,
     getState() {
-      return PLAYER_STATES.IDLE;
+      return active ? active.state : PLAYER_STATES.IDLE;
     },
-    sync() {},
+    getActiveEventId() {
+      return activeEventId();
+    },
+    getMessage() {
+      return message;
+    },
+    isRecording() {
+      return recording;
+    },
     onOutcome(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
     dispose() {
+      if (active) {
+        const token = active;
+        clearToken(token);
+        active = null;
+      }
+      resetAudio();
+      for (const [name, handler] of docListeners) {
+        try {
+          doc.removeEventListener(name, handler);
+        } catch {
+          // ignore
+        }
+      }
+      docListeners.length = 0;
+      if (audio && typeof audio.removeEventListener === "function") {
+        try {
+          audio.removeEventListener("ended", handleAudioEnded);
+          audio.removeEventListener("error", handleAudioError);
+        } catch {
+          // ignore
+        }
+      }
       listeners.clear();
+      void clock;
     },
   };
 }
