@@ -37,6 +37,12 @@ type GrantRef struct {
 	ID   int64
 }
 
+// householdBoardChangeLevel is the access level a household board grant
+// answers with (M17-07). A member helps run a board shared with their
+// household, so this becomes AccessChange; the actions that stay with the
+// owner are fenced separately (household_member_change.go).
+const householdBoardChangeLevel = AccessView
+
 // AccessLevel is how far a caller may go with a thing.
 type AccessLevel string
 
@@ -672,8 +678,8 @@ func (a *accessResolver) boardAnswer(thing Thing) AccessAnswer {
 	// household and a friend grant on the same board gets this one.
 	if g, ok := a.householdBoards[thing.ID]; ok {
 		ans.MaySee = true
-		ans.MayChange = false
-		ans.Level = AccessView
+		ans.MayChange = householdBoardChangeLevel == AccessChange
+		ans.Level = householdBoardChangeLevel
 		ans.Disclose = householdFieldClasses()
 		ans.Grant = &GrantRef{Kind: GrantHouseholdBoard, ID: g.shareID}
 		ans.OwnerDisplayName = g.ownerDisplayName
