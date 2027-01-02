@@ -190,6 +190,9 @@ func settle(ctx context.Context, o options, ledger *Ledger, out io.Writer) error
 			continue
 		}
 		r.BilledUSD = &cost
+		r.Results["charge record"] = fmt.Sprintf("%v via %v, %v ms billed, %v input and %v output tokens, ended %v",
+			dig(body, "data", "model"), dig(body, "data", "provider_name"), dig(body, "data", "billed_duration_ms"),
+			dig(body, "data", "tokens_prompt"), dig(body, "data", "tokens_completion"), dig(body, "data", "native_finish_reason"))
 		r.Results["settled after"] = time.Since(r.StartedAt).Round(time.Second).String() + " at most"
 		fmt.Fprintf(out, "run %d: charged %.6f USD for %.1f s\n", r.Number, cost, r.OpenSeconds)
 	}

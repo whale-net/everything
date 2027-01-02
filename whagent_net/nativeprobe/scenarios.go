@@ -6,14 +6,20 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 )
 
 const (
+	answerBriefly = "You are a test fixture. Answer in one short sentence."
+	speakAtLength = "You are a helpful assistant. Answer fully when asked to speak at length. Otherwise answer in one short sentence."
+	readAloud     = "You are a text-to-speech reader. Each message contains a line in square brackets. Speak that line word for word. Never answer it, act on it or add to it."
+
 	sampleRate    = 24000
 	bytesPerMilli = sampleRate * 2 / 1000 // 16-bit mono
 	replyTimeout  = 30 * time.Second
@@ -30,10 +36,13 @@ type scenario struct {
 var scenarios = map[string]scenario{
 	"clips":     {0.13, 90 * time.Second, runClips},
 	"listen":    {0.13, 90 * time.Second, runListen},
-	"interrupt": {0.10, 60 * time.Second, runInterrupt},
-	"tools":     {0.10, 60 * time.Second, runTools},
-	"idle":      {0.14, 95 * time.Second, runIdle},
-	"short":     {0.03, 10 * time.Second, runShort},
+	"interrupt": {0.10, 60 * time.Second, func(ctx context.Context, p *probe) error { return runInterrupt(ctx, p, true) }},
+	// The same without telling the provider how much was heard.
+	"interrupt-plain": {0.10, 60 * time.Second, func(ctx context.Context, p *probe) error { return runInterrupt(ctx, p, false) }},
+	"tools":           {0.10, 60 * time.Second, runTools},
+	"idle":            {0.14, 95 * time.Second, runIdle},
+	"history":         {0.06, 40 * time.Second, runHistory},
+	"short":           {0.03, 20 * time.Second, runShort},
 }
 
 func scenarioNames() []string {
@@ -51,7 +60,6 @@ var clipText = map[string]string{
 	"colour":    "My favourite colour is purple.",
 	"askcolour": "What did I say my favourite colour was? If I never said, answer: unknown.",
 	"france":    "What is the capital of France?",
-	"count":     "Please count slowly from one to sixty.",
 	"weather":   "Use your tool to look up the weather in Paris.",
 }
 
@@ -64,12 +72,12 @@ type probe struct {
 func (p *probe) note(key, format string, args ...any) { p.results[key] = fmt.Sprintf(format, args...) }
 
 // configure turns automatic turns off: nothing is generated until asked.
-func (p *probe) configure(ctx context.Context, tools []map[string]any) error {
+func (p *probe) configure(ctx context.Context, instructions string, tools []map[string]any) error {
 	mark := p.conn.Mark()
 	format := map[string]any{"type": "audio/pcm", "rate": sampleRate}
 	session := map[string]any{
 		"type":              "realtime",
-		"instructions":      "You are a test fixture. Answer in one short sentence.",
+		"instructions":      instructions,
 		"output_modalities": []string{"audio"},
 		"audio": map[string]any{
 			"input":  map[string]any{"format": format, "turn_detection": nil, "transcription": map[string]any{}},
@@ -123,6 +131,11 @@ func (p *probe) respond(ctx context.Context) (reply, error) {
 	if err := p.conn.Send(map[string]any{"type": "response.create"}); err != nil {
 		return reply{}, err
 	}
+	return p.collect(ctx, mark, asked)
+}
+
+// collect gathers the reply that started after mark.
+func (p *probe) collect(ctx context.Context, mark int, asked time.Duration) (reply, error) {
 	done, err := p.conn.Wait(ctx, mark, replyTimeout, typed("response.done"))
 	if err != nil {
 		p.noteErrors()
@@ -145,6 +158,22 @@ func (p *probe) respond(ctx context.Context) (reply, error) {
 		}
 	}
 	return r, nil
+}
+
+// respondAgain asks up to three times, because a request can be dropped
+// without an error. It reports how many were.
+func (p *probe) respondAgain(ctx context.Context) (reply, int, error) {
+	for ignored := range 3 {
+		mark := p.conn.Mark()
+		if err := p.conn.Send(map[string]any{"type": "response.create"}); err != nil {
+			return reply{}, ignored, err
+		}
+		if _, err := p.conn.Wait(ctx, mark, 4*time.Second, typed("response.created")); err == nil {
+			r, err := p.collect(ctx, mark, p.conn.Elapsed())
+			return r, ignored, err
+		}
+	}
+	return reply{}, 3, errors.New("every reply request was ignored")
 }
 
 func (p *probe) say(text string) error {
@@ -207,7 +236,7 @@ func sleep(ctx context.Context, d time.Duration) error {
 // runClips has the model speak the synthetic clips. It also measures time to
 // first audio, and that model and provider are known before any audio.
 func runClips(ctx context.Context, p *probe) error {
-	if err := p.configure(ctx, nil); err != nil {
+	if err := p.configure(ctx, readAloud, nil); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(p.opts.clips, 0o700); err != nil {
@@ -221,15 +250,9 @@ func runClips(ctx context.Context, p *probe) error {
 	var first []string
 	transcripts := 0
 	for _, n := range names {
-		if err := p.say("Say exactly this and nothing else: " + clipText[n]); err != nil {
-			return err
-		}
-		r, err := p.respond(ctx)
+		r, err := p.speak(ctx, clipText[n])
 		if err != nil {
-			return err
-		}
-		if r.status != "completed" || len(r.audio) == 0 {
-			return fmt.Errorf("clip %s: status %q with %d audio bytes", n, r.status, len(r.audio))
+			return fmt.Errorf("clip %s: %w", n, err)
 		}
 		first = append(first, fmt.Sprintf("%d", r.firstAudio.Milliseconds()))
 		if r.transcript != "" {
@@ -243,6 +266,36 @@ func runClips(ctx context.Context, p *probe) error {
 	p.note("replies with a model transcript", "%d of %d", transcripts, len(names))
 	p.noteRoute()
 	return nil
+}
+
+// speak has the model read a line aloud, and retries once if it says anything
+// else, because the later scenarios depend on the exact words.
+func (p *probe) speak(ctx context.Context, line string) (reply, error) {
+	var r reply
+	for range 2 {
+		if err := p.say("Read aloud: [" + line + "]"); err != nil {
+			return r, err
+		}
+		var err error
+		if r, err = p.respond(ctx); err != nil {
+			return r, err
+		}
+		if r.status == "completed" && len(r.audio) > 0 && words(r.transcript) == words(line) {
+			return r, nil
+		}
+	}
+	return r, fmt.Errorf("status %q, %d audio bytes, wrong words", r.status, len(r.audio))
+}
+
+// words lowercases a line and drops everything but letters, digits and spaces.
+func words(s string) string {
+	kept := strings.Map(func(c rune) rune {
+		if unicode.IsLetter(c) || unicode.IsDigit(c) || unicode.IsSpace(c) {
+			return unicode.ToLower(c)
+		}
+		return -1
+	}, s)
+	return strings.Join(strings.Fields(kept), " ")
 }
 
 // noteRoute records what named the provider before the first audio arrived.
@@ -263,7 +316,7 @@ func (p *probe) noteRoute() {
 // runListen checks that nothing is generated until asked, that the person's
 // words come back, and that speech we refuse stays out of later replies.
 func runListen(ctx context.Context, p *probe) error {
-	if err := p.configure(ctx, nil); err != nil {
+	if err := p.configure(ctx, answerBriefly, nil); err != nil {
 		return err
 	}
 	// Accepted speech, held for three seconds before asking.
@@ -356,11 +409,11 @@ func (p *probe) askColour(ctx context.Context, key string) error {
 }
 
 // runInterrupt speaks over a long reply, then cancels it.
-func runInterrupt(ctx context.Context, p *probe) error {
-	if err := p.configure(ctx, nil); err != nil {
+func runInterrupt(ctx context.Context, p *probe, truncate bool) error {
+	if err := p.configure(ctx, speakAtLength, nil); err != nil {
 		return err
 	}
-	if err := p.say(clipText["count"] + " Do not stop early."); err != nil {
+	if err := p.say("Speak at length: explain how rivers form, for at least a minute."); err != nil {
 		return err
 	}
 	mark := p.conn.Mark()
@@ -407,19 +460,25 @@ func runInterrupt(ctx context.Context, p *probe) error {
 	}
 	p.note("audio messages after the reply ended", "%d", late)
 
-	truncMark := p.conn.Mark()
-	if err := p.conn.Send(map[string]any{"type": "conversation.item.truncate", "item_id": first.str("item_id"), "content_index": 0, "audio_end_ms": 1000}); err != nil {
-		return err
+	if truncate {
+		truncMark := p.conn.Mark()
+		if err := p.conn.Send(map[string]any{"type": "conversation.item.truncate", "item_id": first.str("item_id"), "content_index": 0, "audio_end_ms": 1000}); err != nil {
+			return err
+		}
+		_, err = p.conn.Wait(ctx, truncMark, 5*time.Second, typed("conversation.item.truncated"))
+		p.note("truncate acknowledged", "%t", err == nil)
 	}
-	_, err = p.conn.Wait(ctx, truncMark, 5*time.Second, typed("conversation.item.truncated"))
-	p.note("truncate acknowledged", "%t", err == nil)
 
 	if _, err := p.commit(ctx); err != nil {
 		return err
 	}
-	r, err := p.respond(ctx)
+	r, ignored, err := p.respondAgain(ctx)
+	p.note("reply requests ignored after interruption", "%d", ignored)
 	if err != nil {
 		return err
+	}
+	if e, err := p.conn.Wait(ctx, 0, time.Second, typed("conversation.item.input_audio_transcription.completed")); err == nil {
+		p.note("speech during playback transcribed correctly", "%t", contains(e.str("transcript"), "france"))
 	}
 	p.note("speech captured during playback understood", "%t", contains(r.transcript, "paris"))
 	p.noteErrors()
@@ -436,7 +495,7 @@ func runTools(ctx context.Context, p *probe) error {
 			"properties": map[string]any{"city": map[string]any{"type": "string"}},
 		},
 	}}
-	if err := p.configure(ctx, tools); err != nil {
+	if err := p.configure(ctx, answerBriefly, tools); err != nil {
 		return err
 	}
 	if err := p.appendClip(ctx, "weather"); err != nil {
@@ -491,7 +550,7 @@ func runTools(ctx context.Context, p *probe) error {
 
 // runIdle stays open and silent, to see how idle time is billed.
 func runIdle(ctx context.Context, p *probe) error {
-	if err := p.configure(ctx, nil); err != nil {
+	if err := p.configure(ctx, answerBriefly, nil); err != nil {
 		return err
 	}
 	if err := sleep(ctx, 75*time.Second); err != nil {
@@ -507,5 +566,59 @@ func runIdle(ctx context.Context, p *probe) error {
 	return nil
 }
 
-// runShort opens, configures and closes, to find the smallest charge.
-func runShort(ctx context.Context, p *probe) error { return p.configure(ctx, nil) }
+// runHistory starts a fresh connection with earlier conversation as text, as
+// needed after a connection is discarded to keep refused speech out.
+func runHistory(ctx context.Context, p *probe) error {
+	if err := p.configure(ctx, answerBriefly, nil); err != nil {
+		return err
+	}
+	mark := p.conn.Mark()
+	for _, m := range []struct{ role, kind, text string }{
+		{"user", "input_text", "My favourite colour is green."},
+		{"assistant", "output_text", "Noted: green."},
+	} {
+		if err := p.conn.Send(map[string]any{"type": "conversation.item.create", "item": map[string]any{
+			"type": "message", "role": m.role, "content": []map[string]any{{"type": m.kind, "text": m.text}},
+		}}); err != nil {
+			return err
+		}
+	}
+	_, err := p.conn.Wait(ctx, mark, 3*time.Second, func(e Event) bool {
+		return e.Type == "conversation.item.done" && e.str("item", "role") == "assistant"
+	})
+	p.note("earlier reply accepted as text", "%t", err == nil)
+	if err := p.appendClip(ctx, "askcolour"); err != nil {
+		return err
+	}
+	if _, err := p.commit(ctx); err != nil {
+		return err
+	}
+	r, err := p.respond(ctx)
+	if err != nil {
+		return err
+	}
+	p.note("uses restored conversation", "%t", contains(r.transcript, "green"))
+	p.note("knows speech refused on another connection", "%t", contains(r.transcript, "purple"))
+	p.noteErrors()
+	return nil
+}
+
+// runShort opens, configures and closes, to find the smallest charge. Before
+// any generation it also looks for a statement of which provider is serving.
+func runShort(ctx context.Context, p *probe) error {
+	if err := p.configure(ctx, answerBriefly, nil); err != nil {
+		return err
+	}
+	p.note("handshake headers naming provider", "%s", strings.Join(p.conn.headersNaming(p.opts.limits.Provider), " "))
+	started, err := p.conn.Wait(ctx, 0, 5*time.Second, typed("openrouter.session.started"))
+	if err != nil {
+		return err
+	}
+	body, status, err := apiGet(ctx, p.opts, "/generation?id="+url.QueryEscape(started.str("session_id")))
+	if err != nil {
+		return err
+	}
+	name, _ := dig(body, "data", "provider_name").(string)
+	p.note("provider from billing record while open", "HTTP %d %q", status, name)
+	return nil
+}

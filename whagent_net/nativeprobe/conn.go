@@ -43,6 +43,7 @@ func dig(v any, path ...string) any {
 // Conn is one realtime connection that keeps every event it receives.
 type Conn struct {
 	ws     *websocket.Conn
+	header http.Header
 	start  time.Time
 	mu     sync.Mutex
 	events []Event
@@ -93,7 +94,7 @@ func Dial(ctx context.Context, base, key string, lim Limits) (*Conn, error) {
 		}
 		return nil, fmt.Errorf("dial: %w", err)
 	}
-	c := &Conn{ws: ws, start: start, wake: make(chan struct{})}
+	c := &Conn{ws: ws, header: resp.Header, start: start, wake: make(chan struct{})}
 	go c.read()
 	return c, nil
 }
@@ -135,6 +136,17 @@ func (c *Conn) read() {
 			return
 		}
 	}
+}
+
+// headersNaming lists handshake headers that mention the word.
+func (c *Conn) headersNaming(word string) []string {
+	var names []string
+	for k, v := range c.header {
+		if strings.Contains(strings.ToLower(k+strings.Join(v, " ")), strings.ToLower(word)) {
+			names = append(names, k)
+		}
+	}
+	return names
 }
 
 // Send writes one client event.
