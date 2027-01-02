@@ -1,4 +1,4 @@
-load("@rules_go//go:def.bzl", "go_library")
+load("@rules_go//go:def.bzl", "go_library", "go_test")
 
 # Service.StartTestCall: admit, check, start the session, claim the one dial,
 # and dial. Refusals end the record with a fixed reason and ring nobody.
@@ -12,5 +12,24 @@ go_library(
         "//calling/store",
         "//calling/twilio",
         "@com_github_google_uuid//:uuid",
+    ],
+)
+
+# StartTestCall against a fake store and the fake Twilio and whagent-net
+# servers: refusals ring nobody, one start is one dial, mid-dial changes end
+# the call. No Twilio account is needed.
+go_test(
+    name = "dial_test",
+    srcs = ["dial_test.go"],
+    deps = [
+        ":dial",
+        "//calling/agentsession",
+        "//calling/fakes",
+        "//calling/store",
+        "//calling/twilio",
+        "//whagent_net/protos:whagentpb",
+        "@com_github_google_uuid//:uuid",
+        "@org_golang_google_grpc//:grpc",
+        "@org_golang_google_grpc//credentials/insecure",
     ],
 )
