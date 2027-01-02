@@ -260,3 +260,29 @@ func TestStatusChangeEventPayload_JSON(t *testing.T) {
 		t.Errorf("round trip = %+v, want %+v", decoded, original)
 	}
 }
+
+// TestHostContextEventPayload_JSON pins the wire shape (NFR2): the host's
+// context text lives under the fixed "context" key, and the type is its own
+// constant rather than a status_change or message prefix.
+func TestHostContextEventPayload_JSON(t *testing.T) {
+	original := HostContextEventPayload{Context: "page: /orders"}
+
+	body, err := json.Marshal(original)
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+	if string(body) != `{"context":"page: /orders"}` {
+		t.Errorf("Marshal = %s, want %s", body, `{"context":"page: /orders"}`)
+	}
+
+	var decoded HostContextEventPayload
+	if err := json.Unmarshal(body, &decoded); err != nil {
+		t.Fatalf("Unmarshal: %v", err)
+	}
+	if decoded != original {
+		t.Errorf("round trip = %+v, want %+v", decoded, original)
+	}
+	if EventTypeHostContext != "host_context" {
+		t.Errorf("EventTypeHostContext = %q, want %q", EventTypeHostContext, "host_context")
+	}
+}
