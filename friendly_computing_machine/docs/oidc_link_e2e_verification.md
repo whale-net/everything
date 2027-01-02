@@ -453,11 +453,11 @@ did not apply are marked `not applicable`.
 | Result (passed / failed / could not be judged) | passed |
 | How the permission was found (on / off) | on |
 | How it was left (on / off) | on |
-| After a pass: saved where releases keep it (yes / no / not applicable) | not checked |
+| After a pass: saved where releases keep it (yes / no / not applicable) | yes |
 | Other entries still listed after each change (yes / no / not applicable) | not applicable |
 | whagent-net's refusal confirmed after removal (yes / no / not applicable) | not applicable |
 | Participants' waiting requests ended (yes / no / not applicable) | not applicable |
-| Overrun (yes / no) | |
+| Overrun (yes / no) | no |
 
 | Comparison | Matched? (yes / no / not seen / not applicable) |
 |---|---|
