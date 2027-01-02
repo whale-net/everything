@@ -1,0 +1,28 @@
+load("@rules_go//go:def.bzl", "go_binary", "go_library", "go_test")
+
+# Measurement command, run by hand under a spending approval. Not released.
+go_library(
+    name = "nativeprobe_lib",
+    srcs = [
+        "conn.go",
+        "limits.go",
+        "main.go",
+        "scenarios.go",
+    ],
+    importpath = "github.com/whale-net/everything/whagent_net/nativeprobe",
+    visibility = ["//visibility:private"],
+    deps = ["@com_github_gorilla_websocket//:websocket"],
+)
+
+go_binary(
+    name = "nativeprobe",
+    embed = [":nativeprobe_lib"],
+    visibility = ["//visibility:private"],
+)
+
+go_test(
+    name = "nativeprobe_test",
+    srcs = ["nativeprobe_test.go"],
+    embed = [":nativeprobe_lib"],
+    deps = ["@com_github_gorilla_websocket//:websocket"],
+)
