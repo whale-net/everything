@@ -226,3 +226,42 @@ func TestReplyPlayerMountedOutsideTranscriptForEveryViewerAndEndedSession(t *tes
 		})
 	}
 }
+
+func TestReplyPlayerFailureTemplate(t *testing.T) {
+	body := renderReplyPlayerSessionDetail(t, true, "running", []TranscriptEventView{{
+		EventID: "e-text",
+		Seq:     1,
+		Type:    events.EventTypeAssistantMessage,
+		Payload: []byte(`{"role":"assistant","content":"Hello there."}`),
+	}})
+
+	for _, want := range []string{
+		`<template id="reply-player-failure-template" data-reply-failure-template>`,
+		`data-reply-failure`,
+		`role="alert"`,
+		`data-reply-failure-message`,
+		`Could not be read aloud`,
+		`data-reply-failure-detail`,
+		`hidden`,
+		`data-reply-retry`,
+		`type="button"`,
+		`Retry`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("reply failure template missing %q", want)
+		}
+	}
+
+	templateAt := strings.Index(body, `data-reply-failure-template`)
+	playerAt := strings.Index(body, `id="reply-player"`)
+	scriptAt := strings.Index(body, `/static/voice/player.js`)
+	if playerAt < 0 || templateAt < 0 || scriptAt < 0 {
+		t.Fatalf("expected reply player, failure template and module script in body")
+	}
+	if !(playerAt < templateAt && templateAt < scriptAt) {
+		t.Errorf("failure template must render inside #reply-player before the player script: player=%d template=%d script=%d", playerAt, templateAt, scriptAt)
+	}
+	if transcriptAt := strings.Index(body, `id="transcript"`); transcriptAt >= 0 && templateAt < transcriptAt {
+		t.Errorf("failure template must sit outside #transcript: transcript=%d template=%d", transcriptAt, templateAt)
+	}
+}
