@@ -145,6 +145,17 @@ If `FCM_WEB_PUBLIC_URL` is unset on the `bot` app, an `@mention` from an
 unlinked user is still blocked and an ERROR is logged — the link is simply
 never posted.
 
+## Queue API for the Go tool server (`web run`)
+
+The tool server reads queue data only through this API, under `/internal/queue/v1/`. Keep `/internal/` off the public ingress.
+
+| Variable | Required | Read by | Purpose |
+|---|---|---|---|
+| `FCM_QUEUE_API_ENABLED` | no (default off) | `web` | Set to `true` to mount the queue API. |
+| `FCM_QUEUE_API_TOKEN` | yes when `FCM_QUEUE_API_ENABLED` is true | `web` | Service credential the tool server presents as `Authorization: Bearer <token>`. Must equal the tool server's `FCM_QUEUE_API_TOKEN`. Empty or missing: `web run` refuses to start and names it. |
+
+Every call must carry the acting person in the `sub_iss` and `sub` headers, taken from the verified whagent-net token. `agent_id` and `whagent_session_id` headers are optional and used for logs only. Person values in a body or query string are ignored.
+
 ## RabbitMQ connection
 
 These are the generic `RABBITMQ_*` variables defined by the shared

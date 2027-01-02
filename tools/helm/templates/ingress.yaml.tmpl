@@ -14,6 +14,8 @@ metadata:
   annotations:
     # Ingress deploys with services and deployments
     "argocd.argoproj.io/sync-wave": "0"
+    # Regex route below keeps /internal/ off the public ingress.
+    nginx.ingress.kubernetes.io/use-regex: "true"
   {{- with $.Values.ingressDefaults.annotations }}
     {{- toYaml . | nindent 4 }}
   {{- end }}
@@ -36,8 +38,8 @@ spec:
     - host: {{ if $app.ingress }}{{ $app.ingress.host | default (printf "%s-%s.local" $appName $.Values.global.environment) }}{{ else }}{{ printf "%s-%s.local" $appName $.Values.global.environment }}{{ end }}
       http:
         paths:
-          - path: /
-            pathType: Prefix
+          - path: "/(?!internal(?:/|$)).*"
+            pathType: ImplementationSpecific
             backend:
               service:
                 name: {{ $appName }}-{{ $.Values.global.environment }}-service
