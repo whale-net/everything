@@ -47,8 +47,9 @@ func fakeProvider(t *testing.T) (*httptest.Server, *atomic.Int32, *atomic.Value)
 				return
 			}
 			if in["type"] == "session.update" {
-				_ = ws.WriteJSON(map[string]any{"type": "session.updated", "session": map[string]any{"model": "m"}})
+				// The scenario may close as soon as it sees session.updated.
 				_ = ws.WriteJSON(map[string]any{"type": "openrouter.session.cost", "cost_dollars": 0.001, "duration_ms": 700})
+				_ = ws.WriteJSON(map[string]any{"type": "session.updated", "session": map[string]any{"model": "m"}})
 			}
 		}
 	}))
