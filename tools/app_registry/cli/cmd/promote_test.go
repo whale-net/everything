@@ -219,6 +219,27 @@ func TestNewPromoteCmd_DefaultKindFlagIsImage(t *testing.T) {
 	}
 }
 
+// TestNewPromoteCmd_RejectsRemovedAllowOverrideFlag locks in that promote no
+// longer accepts --allow-override: the parser must fail before RunE runs, so
+// no server is contacted.
+func TestNewPromoteCmd_RejectsRemovedAllowOverrideFlag(t *testing.T) {
+	c := newPromoteCmd()
+	c.SetArgs([]string{"demo-app", "v1.0.0", "--env", "prod", "--allow-override"})
+	c.SilenceUsage, c.SilenceErrors = true, true
+	err := c.Execute()
+	if err == nil || err.Error() != "unknown flag: --allow-override" {
+		t.Fatalf("Execute() error = %v, want unknown flag: --allow-override", err)
+	}
+}
+
+// TestNewPromoteCmd_NoAllowOverrideFlagRegistered checks the flag set directly,
+// so a re-added flag fails even if its parsing path is not exercised above.
+func TestNewPromoteCmd_NoAllowOverrideFlagRegistered(t *testing.T) {
+	if f := newPromoteCmd().Flags().Lookup("allow-override"); f != nil {
+		t.Fatal("promote must not register --allow-override")
+	}
+}
+
 func TestNewRollbackCmd_DefaultKindFlagIsImage(t *testing.T) {
 	c := newRollbackCmd()
 	f := c.Flags().Lookup("kind")
