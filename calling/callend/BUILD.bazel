@@ -1,4 +1,4 @@
-load("@rules_go//go:def.bzl", "go_library")
+load("@rules_go//go:def.bzl", "go_library", "go_test")
 
 # Follow and end calls: Twilio callbacks, voicemail hang-up, EndCall, stop-all,
 # ending a tester, charges and the server's periodic sweep.
@@ -14,6 +14,24 @@ go_library(
         "//calling/twilio",
         "//libs/go/logging",
         "@com_github_google_uuid//:uuid",
+    ],
+)
+
+# Callbacks, signatures, voicemail hang-up, EndCall, stop-all, ending a tester,
+# charges and the sweep against a fake store and calling/fakes.
+go_test(
+    name = "callend_test",
+    srcs = ["callend_test.go"],
+    deps = [
+        ":callend",
+        "//calling/agentsession",
+        "//calling/dial",
+        "//calling/fakes",
+        "//calling/store",
+        "//calling/twilio",
+        "@com_github_google_uuid//:uuid",
+        "@org_golang_google_grpc//:grpc",
+        "@org_golang_google_grpc//credentials/insecure",
     ],
 )
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -182,5 +183,94 @@ func TestTwilioBaseURLTrailingSlashIsKept(t *testing.T) {
 	}
 	if got := len(srv.Requests()); got != 1 {
 		t.Errorf("requests = %d, want 1", got)
+	}
+}
+
+func TestTwilioSignatureVerifyKnownVector(t *testing.T) {
+	const token = "12345"
+	signedURL := "https://mycompany.com/myapp.php?foo=1&bar=2"
+	params := url.Values{
+		"CallSid": {"CA1234567890ABCDE"},
+		"Caller":  {"+14158675310"},
+		"Digits":  {"1234"},
+		"From":    {"+14158675310"},
+		"To":      {"+18005551212"},
+	}
+	// Fixed HMAC-SHA1 of Twilio's documented signing payload.
+	const wantSignature = "GvWf1cFY/Q7PnoempGyD5oXAezc="
+	checker := twilio.NewSignatureChecker(token)
+
+	if !checker.Verify(signedURL, params, wantSignature) {
+		t.Error("Verify = false for the valid signature, want true")
+	}
+	if checker.Verify(signedURL, params, "wrong-signature") {
+		t.Error("Verify = true for a wrong signature, want false")
+	}
+
+	tampered := url.Values{}
+	for name, values := range params {
+		tampered[name] = append([]string(nil), values...)
+	}
+	tampered.Set("Digits", "9999")
+	if checker.Verify(signedURL, tampered, wantSignature) {
+		t.Error("Verify = true after a parameter changed, want false")
+	}
+	if checker.Verify("https://mycompany.com/other.php?foo=1&bar=2", params, wantSignature) {
+		t.Error("Verify = true after the address changed, want false")
+	}
+
+	if checker.Verify(signedURL, params, "") {
+		t.Error("Verify = true for an empty signature, want false")
+	}
+	if checker.Verify("", params, wantSignature) {
+		t.Error("Verify = true for an empty address, want false")
+	}
+	if twilio.NewSignatureChecker("").Verify(signedURL, params, wantSignature) {
+		t.Error("Verify = true with no auth token, want false")
+	}
+	var nilChecker *twilio.SignatureChecker
+	if nilChecker.Verify(signedURL, params, wantSignature) {
+		t.Error("nil checker Verify = true, want false")
+	}
+}
+
+func TestTwilioPublicURLBuildsFromConfiguredBase(t *testing.T) {
+	cases := []struct {
+		name  string
+		base  string
+		path  string
+		query url.Values
+		want  string
+	}{
+		{
+			name:  "callback with query",
+			base:  "https://calling.example",
+			path:  "/callbacks/status",
+			query: url.Values{"call_id": {"abc"}},
+			want:  "https://calling.example/callbacks/status?call_id=abc",
+		},
+		{
+			name: "trailing slash on base and missing slash on path",
+			base: "https://calling.example/",
+			path: "twiml",
+			want: "https://calling.example/twiml",
+		},
+		{
+			name:  "query parameters sorted",
+			base:  "https://calling.example",
+			path:  "/callbacks/amd",
+			query: url.Values{"b": {"2"}, "a": {"1"}},
+			want:  "https://calling.example/callbacks/amd?a=1&b=2",
+		},
+		{
+			name: "no path and no query",
+			base: "https://calling.example",
+			want: "https://calling.example",
+		},
+	}
+	for _, tc := range cases {
+		if got := twilio.PublicURL(tc.base, tc.path, tc.query); got != tc.want {
+			t.Errorf("%s: PublicURL = %q, want %q", tc.name, got, tc.want)
+		}
 	}
 }
