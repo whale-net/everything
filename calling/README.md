@@ -10,7 +10,7 @@ groundwork (service, migrations, chart, local dev).
 | Name | Kind | Description |
 |------|------|-------------|
 | `migrate` | job | Applies `migrate/schema/migrations` via `libs/go/migrate` |
-| `server` | HTTP | `/health` only, clean shutdown on SIGTERM |
+| `server` | HTTP | `/health` plus the signed-in operator page, clean shutdown on SIGTERM |
 
 ## Local development
 
@@ -28,6 +28,10 @@ bazel test //calling/migrate/schema:schema_integration_test --test_output=all
 ```
 
 Tilt: `tilt up` from `calling/` starts Postgres, the migration job and the server.
+Locally it defaults to `AUTH_MODE=none` (htmxauth's dev user) and the in-process
+fake Twilio and whagent-net (`CALLING_FAKE_TWILIO=true`,
+`CALLING_FAKE_WHAGENT=true`), so the operator page is at
+http://localhost:8086/ with no Twilio account or Keycloak realm needed.
 
 ## Tester wording
 

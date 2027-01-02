@@ -1,0 +1,274 @@
+package ui
+
+import (
+	"fmt"
+
+	"github.com/whale-net/everything/libs/go/htmxui"
+)
+
+// Page is the operator page: calling state and stop-all, the tester list, the
+// start-a-call form, and the call list.
+templ Page(data pageData) {
+	@Layout(data.Layout) {
+		<div class="flex flex-wrap items-center justify-between gap-4">
+			<div class="flex items-center gap-3">
+				<h1 class="text-2xl font-semibold">Test calls</h1>
+				if data.CallingStopped {
+					@htmxui.Badge("Calling stopped", htmxui.BadgeError, htmxui.BadgeSizeMD, false, nil)
+				} else {
+					@htmxui.Badge("Calling on", htmxui.BadgeSuccess, htmxui.BadgeSizeMD, false, nil)
+				}
+			</div>
+			<div class="flex flex-wrap items-center gap-2">
+				if data.CallingStopped {
+					<form
+						method="post"
+						action="/calling/resume"
+						hx-post="/calling/resume"
+						hx-target="body"
+						hx-swap="innerHTML"
+					>
+						@htmxui.Button(htmxui.ButtonSuccess, htmxui.ButtonSizeMD, false, templ.Attributes{"type": "submit"}) {
+							Turn calling back on
+						}
+					</form>
+				}
+				<form
+					method="post"
+					action="/calling/stop-all"
+					hx-post="/calling/stop-all"
+					hx-confirm="Stop all calling? Every ringing or live call is ended now, and no new call starts until you turn calling back on."
+					hx-target="body"
+					hx-swap="innerHTML"
+				>
+					@htmxui.Button(htmxui.ButtonError, htmxui.ButtonSizeMD, false, templ.Attributes{"type": "submit"}) {
+						Stop all calling
+					}
+				</form>
+			</div>
+		</div>
+		if data.Error != "" {
+			<div role="alert" class="alert alert-error">
+				<span>{ data.Error }</span>
+			</div>
+		}
+		if data.Notice != "" {
+			<div role="status" class="alert alert-success">
+				<span>{ data.Notice }</span>
+			</div>
+		}
+		if len(data.Unconfirmed) > 0 {
+			<div role="alert" class="alert alert-warning">
+				<div class="space-y-1">
+					<p class="font-medium">These calls could not be confirmed as ended:</p>
+					<ul class="list-disc pl-5">
+						for _, id := range data.Unconfirmed {
+							<li class="font-mono">{ id }</li>
+						}
+					</ul>
+				</div>
+			</div>
+		}
+		<div class="grid gap-6 lg:grid-cols-3">
+			<div class="space-y-6 lg:col-span-2">
+				@htmxui.Card(cardHeading("Testers"), testersBody(data), nil, nil)
+				@htmxui.Card(cardHeading("Calls"), callsBody(data), nil, nil)
+			</div>
+			<div class="space-y-6">
+				@htmxui.Card(cardHeading("Start a call"), startCallBody(data), nil, nil)
+				@htmxui.Card(cardHeading("Add a tester"), addTesterBody(data), nil, nil)
+			</div>
+		</div>
+	}
+}
+
+templ cardHeading(title string) {
+	<h2 class="card-title text-base">{ title }</h2>
+}
+
+templ testersBody(data pageData) {
+	<div class="space-y-4">
+		if len(data.TestersCurrent) == 0 {
+			<p class="text-base-content/70">No current testers. Add a tester who agreed and they can be called.</p>
+		} else {
+			<div class="overflow-x-auto">
+				<table class="table table-sm table-zebra">
+					<thead>
+						<tr>
+							<th>Identity</th>
+							<th>Agreed</th>
+							<th>Wording</th>
+							<th>Added by</th>
+							<th></th>
+						</tr>
+					</thead>
+					<tbody>
+						for _, row := range data.TestersCurrent {
+							<tr>
+								<td class="font-mono">{ row.Identity }</td>
+								<td>{ orUnknown(row.AgreedAt) }</td>
+								<td>{ orUnknown(row.WordingVersion) }</td>
+								<td class="font-mono">{ orUnknown(row.AddedBy) }</td>
+								<td class="text-right">
+									<form
+										method="post"
+										action={ templ.URL("/testers/" + row.ID + "/end") }
+										hx-post={ "/testers/" + row.ID + "/end" }
+										hx-confirm="End this tester's entry? They can no longer be called until they are added again."
+										hx-target="body"
+										hx-swap="innerHTML"
+									>
+										@htmxui.Button(htmxui.ButtonError, htmxui.ButtonSizeSM, false, templ.Attributes{"type": "submit"}) {
+											End
+										}
+									</form>
+								</td>
+							</tr>
+						}
+					</tbody>
+				</table>
+			</div>
+		}
+		if len(data.TestersEnded) > 0 {
+			<details class="collapse collapse-arrow bg-base-200">
+				<summary class="collapse-title text-sm font-medium">Ended testers ({ fmt.Sprintf("%d", len(data.TestersEnded)) })</summary>
+				<div class="collapse-content overflow-x-auto">
+					<table class="table table-sm">
+						<thead>
+							<tr>
+								<th>Identity</th>
+								<th>Agreed</th>
+								<th>Wording</th>
+								<th>Added by</th>
+								<th>Ended</th>
+							</tr>
+						</thead>
+						<tbody>
+							for _, row := range data.TestersEnded {
+								<tr>
+									<td class="font-mono">{ row.Identity }</td>
+									<td>{ orUnknown(row.AgreedAt) }</td>
+									<td>{ orUnknown(row.WordingVersion) }</td>
+									<td class="font-mono">{ orUnknown(row.AddedBy) }</td>
+									<td>{ orUnknown(row.EndedAt) }</td>
+								</tr>
+							}
+						</tbody>
+					</table>
+				</div>
+			</details>
+		}
+	</div>
+}
+
+templ callsBody(data pageData) {
+	if len(data.Calls) == 0 {
+		<p class="text-base-content/70">No test calls yet.</p>
+	} else {
+		<div class="overflow-x-auto">
+			<table class="table table-sm table-zebra">
+				<thead>
+					<tr>
+						<th>State</th>
+						<th>Tester</th>
+						<th>Round</th>
+						<th>Requested</th>
+						<th>Ringing</th>
+						<th>Picked up</th>
+						<th>Ended</th>
+						<th>Outcome</th>
+						<th>Reason</th>
+						<th>Session</th>
+						<th>Twilio id</th>
+						<th>Twilio status</th>
+					</tr>
+				</thead>
+				<tbody>
+					for _, call := range data.Calls {
+						<tr>
+							<td>@htmxui.Badge(call.StateLabel, call.StateBadge, htmxui.BadgeSizeSM, false, nil)</td>
+							<td class="font-mono">{ orUnknown(call.Tester) }</td>
+							<td>{ orUnknown(call.RoundName) }</td>
+							<td>{ orUnknown(call.RequestedAt) }</td>
+							<td>{ orUnknown(call.RingingAt) }</td>
+							<td>{ orUnknown(call.PickedUpAt) }</td>
+							<td>{ orUnknown(call.EndedAt) }</td>
+							<td>{ orUnknown(call.Outcome) }</td>
+							<td>{ orUnknown(call.Reason) }</td>
+							<td>
+								if call.SessionClosed {
+									@htmxui.Badge("closed", htmxui.BadgeNeutral, htmxui.BadgeSizeSM, false, nil)
+								} else {
+									@htmxui.Badge("open", htmxui.BadgeInfo, htmxui.BadgeSizeSM, false, nil)
+								}
+							</td>
+							<td class="font-mono">{ orUnknown(call.TwilioSID) }</td>
+							<td>{ orUnknown(call.TwilioStatus) }</td>
+						</tr>
+					}
+				</tbody>
+			</table>
+		</div>
+	}
+}
+
+templ startCallBody(data pageData) {
+	<form
+		method="post"
+		action="/calls/start"
+		hx-post="/calls/start"
+		hx-confirm="Start this test call? The tester's phone rings once."
+		hx-target="body"
+		hx-swap="innerHTML"
+		class="space-y-3"
+	>
+		<input type="hidden" name="start_key" value={ data.StartKey }/>
+		<div>
+			<label class="label" for="call-tester"><span class="label-text">Tester</span></label>
+			<select id="call-tester" name="tester_id" class="select select-bordered w-full" disabled?={ len(data.TestersCurrent) == 0 }>
+				for _, tester := range data.TestersCurrent {
+					<option value={ tester.ID }>{ tester.Identity }</option>
+				}
+			</select>
+		</div>
+		<div>
+			<label class="label" for="round-name"><span class="label-text">Round name</span></label>
+			<input id="round-name" name="round_name" type="text" class="input input-bordered w-full" required/>
+		</div>
+		if len(data.TestersCurrent) == 0 {
+			<p class="text-sm text-base-content/70">Nobody is on the tester list, so there is nobody to call.</p>
+			@htmxui.Button(htmxui.ButtonSuccess, htmxui.ButtonSizeMD, true, templ.Attributes{"type": "submit", "title": "Add a tester who agreed first."}) {
+				Start call
+			}
+		} else {
+			@htmxui.Button(htmxui.ButtonSuccess, htmxui.ButtonSizeMD, false, templ.Attributes{"type": "submit"}) {
+				Start call
+			}
+		}
+	</form>
+}
+
+templ addTesterBody(data pageData) {
+	<form method="post" action="/testers" class="space-y-3">
+		<div>
+			<label class="label" for="tester-identity"><span class="label-text">Whale-net identity</span></label>
+			<input id="tester-identity" name="identity" type="text" class="input input-bordered w-full" required placeholder="tester's whale-net identity"/>
+		</div>
+		<div>
+			<label class="label" for="agreed-at"><span class="label-text">When they agreed</span></label>
+			<input id="agreed-at" name="agreed_at" type="datetime-local" class="input input-bordered w-full" required/>
+		</div>
+		<div>
+			<label class="label" for="wording-version"><span class="label-text">Wording version</span></label>
+			<select id="wording-version" name="wording_version" class="select select-bordered w-full" required>
+				for _, v := range data.WordingVersions {
+					<option value={ v }>{ v }</option>
+				}
+			</select>
+		</div>
+		<p class="text-sm text-base-content/70">Recorded as added by you. No phone number is asked for or shown here.</p>
+		@htmxui.Button(htmxui.ButtonPrimary, htmxui.ButtonSizeMD, false, templ.Attributes{"type": "submit"}) {
+			Add tester
+		}
+	</form>
+}

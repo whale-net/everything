@@ -27,6 +27,22 @@ pg_database_url = 'postgres://{}:{}@{}:{}/{}?sslmode=disable'.format(
 
 otel_endpoint = setup_otelcollector(namespace, resource_name='otelcollector-dev-calling')
 
+# Local sign-in defaults to htmxauth's dev user (AUTH_MODE=none), which carries
+# the "*" all-roles sentinel and passes the CALLING_OPERATOR_ROLE check. Set
+# AUTH_MODE=oidc plus the CALLING_OIDC_* variables in calling/.env to exercise
+# a real Keycloak sign-in. CALLING_FAKE_TWILIO and CALLING_FAKE_WHAGENT run
+# calling's in-process fakes so the whole page works with no Twilio or
+# whagent-net deployment.
+calling_auth_mode = os.environ.get('AUTH_MODE', 'none').lower()
+calling_session_secret = os.environ.get('SECRET_KEY', 'dev-secret-key')
+calling_oidc_issuer = os.environ.get('CALLING_OIDC_ISSUER', 'dev-issuer')
+calling_oidc_client_id = os.environ.get('CALLING_OIDC_CLIENT_ID', '')
+calling_oidc_client_secret = os.environ.get('CALLING_OIDC_CLIENT_SECRET', '')
+calling_oidc_redirect_uri = os.environ.get('CALLING_OIDC_REDIRECT_URI', 'http://localhost:8086/auth/callback')
+calling_operator_role = os.environ.get('CALLING_OPERATOR_ROLE', 'calling-operator')
+calling_fake_twilio = os.environ.get('CALLING_FAKE_TWILIO', 'true')
+calling_fake_whagent = os.environ.get('CALLING_FAKE_WHAGENT', 'true')
+
 APPS = {
     'migrate': {
         'enabled_env': 'ENABLE_CALLING_MIGRATE',
@@ -110,9 +126,64 @@ spec:
         env:
         - name: CALLING_SERVER_ADDR
           value: ":8080"
+        - name: PG_DATABASE_URL
+          value: "{pg_database_url}"
+        - name: AUTH_MODE
+          value: "{calling_auth_mode}"
+        - name: SECRET_KEY
+          value: "{calling_session_secret}"
+        - name: CALLING_OIDC_ISSUER
+          value: "{calling_oidc_issuer}"
+        - name: CALLING_OIDC_CLIENT_ID
+          value: "{calling_oidc_client_id}"
+        - name: CALLING_OIDC_CLIENT_SECRET
+          value: "{calling_oidc_client_secret}"
+        - name: CALLING_OIDC_REDIRECT_URI
+          value: "{calling_oidc_redirect_uri}"
+        - name: CALLING_OPERATOR_ROLE
+          value: "{calling_operator_role}"
+        - name: CALLING_FAKE_TWILIO
+          value: "{calling_fake_twilio}"
+        - name: CALLING_FAKE_WHAGENT
+          value: "{calling_fake_whagent}"
+        - name: CALLING_FAKE_TESTER_NUMBER
+          value: "+15550001234"
+        - name: CALLING_TWILIO_ACCOUNT_SID
+          value: "AC-fake"
+        - name: CALLING_TWILIO_AUTH_TOKEN
+          value: "fake-token"
+        - name: CALLING_AGENT_ID
+          value: "calling-test-agent"
+        - name: CALLING_FROM_NUMBER
+          value: "+15550001111"
+        - name: CALLING_CALLBACK_BASE_URL
+          value: "http://localhost:8086"
+        - name: CALLING_TWIML_URL
+          value: "http://localhost:8086/twiml"
+        - name: CALLING_RING_SECONDS
+          value: "30"
+        - name: CALLING_MAX_SECONDS
+          value: "600"
+        - name: CALLING_DAILY_MAX_CALLS
+          value: "20"
+        - name: CALLING_DAILY_MAX_RESERVED_SECONDS
+          value: "12600"
         - name: OTEL_EXPORTER_OTLP_ENDPOINT
           value: "{otel_endpoint}"
-""".format(namespace=namespace, otel_endpoint=otel_endpoint)))
+""".format(
+        namespace=namespace,
+        otel_endpoint=otel_endpoint,
+        pg_database_url=pg_database_url,
+        calling_auth_mode=calling_auth_mode,
+        calling_session_secret=calling_session_secret,
+        calling_oidc_issuer=calling_oidc_issuer,
+        calling_oidc_client_id=calling_oidc_client_id,
+        calling_oidc_client_secret=calling_oidc_client_secret,
+        calling_oidc_redirect_uri=calling_oidc_redirect_uri,
+        calling_operator_role=calling_operator_role,
+        calling_fake_twilio=calling_fake_twilio,
+        calling_fake_whagent=calling_fake_whagent,
+    )))
 
     server_deps = []
     if get_env_bool('ENABLE_CALLING_MIGRATE', default='true'):
@@ -129,5 +200,7 @@ print("\n" + "="*60)
 print("Access Information")
 print("="*60)
 print("  PostgreSQL:   localhost:5432 (user: postgres, pass: password)")
-print("  server:       http://localhost:8086/health")
+print("  server:       http://localhost:8086/ (operator page, local AUTH_MODE=none)")
+print("  health:       http://localhost:8086/health")
+print("  fake Twilio:  in-process when CALLING_FAKE_TWILIO=true (default here)")
 print("="*60)

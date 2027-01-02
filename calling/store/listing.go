@@ -60,6 +60,12 @@ func (s *Store) ListDialledCallsAwaitingPrice(ctx context.Context, since time.Ti
 		LIMIT $2`, since, limit)
 }
 
+// ListTestCalls returns every test call, newest first, for the operator page.
+func (s *Store) ListTestCalls(ctx context.Context) ([]TestCall, error) {
+	return s.listCalls(ctx, `SELECT `+callColumns+` FROM test_call
+		ORDER BY requested_at DESC, id DESC`)
+}
+
 // listCalls runs a query selecting callColumns and reads every row.
 func (s *Store) listCalls(ctx context.Context, query string, args ...any) ([]TestCall, error) {
 	rows, err := s.pool.Query(ctx, query, args...)
