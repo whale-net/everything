@@ -1,8 +1,9 @@
 """Service-credential check and acting-person headers for the queue API.
 
 The tool server sends ``Authorization: Bearer <FCM_QUEUE_API_TOKEN>`` and the
-acting person as ``sub_iss`` and ``sub`` headers, both taken from the verified
-whagent-net token. ``agent_id`` and ``whagent_session_id`` are for logs only.
+acting person as ``X-Acting-Sub-Iss`` and ``X-Acting-Sub`` headers, both taken from
+the verified whagent-net token. ``X-Acting-Agent-Id`` and ``X-Whagent-Session-Id`` are
+for logs only.
 Person values are read from headers alone, never from a body or query string.
 """
 
@@ -19,10 +20,10 @@ from friendly_computing_machine.src.friendly_computing_machine.queue_api.config 
 
 logger = logging.getLogger(__name__)
 
-SUB_ISS_HEADER = "sub_iss"
-SUB_HEADER = "sub"
-AGENT_ID_HEADER = "agent_id"
-SESSION_ID_HEADER = "whagent_session_id"
+SUB_ISS_HEADER = "X-Acting-Sub-Iss"
+SUB_HEADER = "X-Acting-Sub"
+AGENT_ID_HEADER = "X-Acting-Agent-Id"
+SESSION_ID_HEADER = "X-Whagent-Session-Id"
 
 UNAUTHENTICATED = "unauthenticated"
 INVALID_INPUT = "invalid_input"

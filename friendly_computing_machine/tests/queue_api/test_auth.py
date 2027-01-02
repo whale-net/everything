@@ -65,10 +65,10 @@ def test_right_credential_reaches_route_with_verified_person(
     headers = queue_api_values.person_headers
     assert response.status_code == 200
     assert response.json() == {
-        "keycloak_iss": headers["sub_iss"],
-        "keycloak_sub": headers["sub"],
-        "agent_id": headers["agent_id"],
-        "session_id": headers["whagent_session_id"],
+        "keycloak_iss": headers["X-Acting-Sub-Iss"],
+        "keycloak_sub": headers["X-Acting-Sub"],
+        "agent_id": headers["X-Acting-Agent-Id"],
+        "session_id": headers["X-Whagent-Session-Id"],
     }
 
 
@@ -83,7 +83,7 @@ def test_missing_person_headers_is_invalid_input(queue_api_client, queue_api_val
 
 
 def test_empty_person_header_is_invalid_input(queue_api_client, queue_api_values) -> None:
-    overrides = [{"sub": ""}, {"sub_iss": ""}, {"sub": "   "}]
+    overrides = [{"X-Acting-Sub": ""}, {"X-Acting-Sub-Iss": ""}, {"X-Acting-Sub": "   "}]
     for override in overrides:
         headers = {**queue_api_values.person_headers, **override}
 
@@ -95,7 +95,7 @@ def test_empty_person_header_is_invalid_input(queue_api_client, queue_api_values
 
 def test_person_in_body_or_query_is_never_used(queue_api_client, queue_api_values) -> None:
     other_sub = "keycloak-sub-from-body-or-query"
-    iss = queue_api_values.person_headers["sub_iss"]
+    iss = queue_api_values.person_headers["X-Acting-Sub-Iss"]
     client = queue_api_client(person_headers={})
 
     by_body = client.post(
@@ -123,7 +123,7 @@ def test_headers_win_over_body_and_query_person(queue_api_client, queue_api_valu
     )
 
     assert response.status_code == 200
-    assert response.json()["keycloak_sub"] == queue_api_values.person_headers["sub"]
+    assert response.json()["keycloak_sub"] == queue_api_values.person_headers["X-Acting-Sub"]
 
 
 # --- responses never echo secrets or people ---------------------------------
@@ -137,9 +137,14 @@ def test_refusal_text_never_contains_credential_or_person(
         {"credential": None},
         {"credential": WRONG_CREDENTIAL},
         {"person_headers": {}},
-        {"person_headers": {**person, "sub": ""}},
+        {"person_headers": {**person, "X-Acting-Sub": ""}},
     ]
-    secrets = [queue_api_values.token, WRONG_CREDENTIAL, person["sub"], person["sub_iss"]]
+    secrets = [
+        queue_api_values.token,
+        WRONG_CREDENTIAL,
+        person["X-Acting-Sub"],
+        person["X-Acting-Sub-Iss"],
+    ]
     for kwargs in cases:
         response = queue_api_client(**kwargs).get(queue_api_values.probe_path)
 

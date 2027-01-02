@@ -5,6 +5,7 @@ external-api) with the real helm binary, then checks every Ingress path.
 """
 
 import os
+import re
 import subprocess
 import tempfile
 from pathlib import Path
@@ -128,3 +129,20 @@ def test_rendered_public_ingress_does_not_route_internal(
     assert routed == [], (
         f"public ingress routes {QUEUE_API_INTERNAL_PATH}: {routed}"
     )
+
+
+def test_rendered_public_ingress_regex_excludes_internal(
+    rendered_public_ingresses: list[dict],
+) -> None:
+    # Prefix checks skip regex paths; match them directly.
+    # /internal must be refused while ordinary paths still route.
+    regex_paths = [
+        path
+        for path_type, path in _ingress_paths(rendered_public_ingresses)
+        if path_type == "ImplementationSpecific"
+    ]
+    assert regex_paths, "no regex route rendered for the web app"
+    for path in regex_paths:
+        assert re.match(path, QUEUE_API_INTERNAL_PATH) is None, path
+        assert re.match(path, "/"), path
+        assert re.match(path, "/internalist/page"), path

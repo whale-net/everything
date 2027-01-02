@@ -17,10 +17,10 @@ from friendly_computing_machine.src.friendly_computing_machine.queue_api.routes 
 QUEUE_API_TEST_TOKEN = "fcm-test-service-credential-7f3a"
 QUEUE_API_TEST_PROBE_PATH = f"{QUEUE_API_PREFIX}/probe"
 QUEUE_API_TEST_PERSON_HEADERS = {
-    "sub_iss": "https://keycloak.example/realms/whagent",
-    "sub": "keycloak-sub-test-person-91",
-    "agent_id": "agent-test-1",
-    "whagent_session_id": "session-test-1",
+    "X-Acting-Sub-Iss": "https://keycloak.example/realms/whagent",
+    "X-Acting-Sub": "keycloak-sub-test-person-91",
+    "X-Acting-Agent-Id": "agent-test-1",
+    "X-Whagent-Session-Id": "session-test-1",
 }
 
 
