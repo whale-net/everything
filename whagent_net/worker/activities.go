@@ -405,6 +405,13 @@ type CallModelInput struct {
 	ResponsePriorCostUSD float64
 }
 
+func (in CallModelInput) searchLimit() int {
+	if in.WebSearch != nil {
+		return in.WebSearch.MaxSearches
+	}
+	return 0
+}
+
 // CallModelResult is CallModel's activity result.
 type CallModelResult struct {
 	Response llm.Response
@@ -532,7 +539,7 @@ func (a *Activities) CallModel(ctx context.Context, in CallModelInput) (CallMode
 	resp, err := a.LLM.Complete(ctx, llm.Request{SessionID: in.SessionID.String(), Model: in.Model, Messages: messages, Tools: toolDefs, Provider: in.Provider, WebSearch: in.WebSearch, ResponseMode: responseMode})
 	if err != nil {
 		// A charged but unusable response still needs a terminal usage commit if recording failed.
-		if hasReportedUsage(resp.Usage) && !a.recordArrivedUsage(ctx, in, resp.Usage) {
+		if hasReportedUsage(resp.Usage) && !a.recordArrivedUsage(ctx, in, resp.Usage, in.searchLimit()) {
 			return CallModelResult{
 				Response: llm.Response{Usage: resp.Usage},
 				Failure:  "call model: unusable provider response",
@@ -546,7 +553,7 @@ func (a *Activities) CallModel(ctx context.Context, in CallModelInput) (CallMode
 		return a.enforceResponseContract(ctx, in, messages, resp)
 	}
 
-	return CallModelResult{Response: resp, UsageRecorded: a.recordArrivedUsage(ctx, in, resp.Usage)}, nil
+	return CallModelResult{Response: resp, UsageRecorded: a.recordArrivedUsage(ctx, in, resp.Usage, in.searchLimit())}, nil
 }
 
 // CommitTurnInput is CommitTurn's activity input.
@@ -821,11 +828,7 @@ const (
 // add. The write runs on a context that survives cancellation: a response
 // that arrives after Stop is still a charge. A failed write is logged, not
 // returned, since failing the activity would buy the model call again.
-func (a *Activities) recordArrivedUsage(ctx context.Context, in CallModelInput, usage llm.UsageReport) bool {
-	searchLimit := 0
-	if in.WebSearch != nil {
-		searchLimit = in.WebSearch.MaxSearches
-	}
+func (a *Activities) recordArrivedUsage(ctx context.Context, in CallModelInput, usage llm.UsageReport, searchLimit int) bool {
 	log := logging.Get("worker")
 	if a.Store == nil {
 		log.ErrorContext(ctx, "model call usage not recorded: store is nil", "session_id", in.SessionID, "turn", in.Turn)

@@ -206,7 +206,7 @@ type responseContractOps struct {
 	prices         *llm.PriceTable
 	// recordCall writes one response's cost on arrival and reports whether it
 	// landed. Nil leaves persistence to the caller.
-	recordCall func(context.Context, llm.UsageReport) bool
+	recordCall func(ctx context.Context, usage llm.UsageReport, searchLimit int) bool
 }
 
 // enforceResponseContract validates the first answer candidate and runs the
@@ -228,8 +228,8 @@ func (a *Activities) enforceResponseContract(ctx context.Context, in CallModelIn
 			// adds this turn's tally itself, so leave the turn out here.
 			return a.Store.Usage().SumCostExcludingTurn(ctx, sessionID, in.Turn)
 		},
-		recordCall: func(ctx context.Context, usage llm.UsageReport) bool {
-			return a.recordArrivedUsage(ctx, in, usage)
+		recordCall: func(ctx context.Context, usage llm.UsageReport, searchLimit int) bool {
+			return a.recordArrivedUsage(ctx, in, usage, searchLimit)
 		},
 	}
 	return enforceResponseContractWithOps(ctx, in, baseMessages, firstResp, ops)
@@ -276,10 +276,7 @@ func enforceResponseContractWithOps(ctx context.Context, in CallModelInput, base
 	}
 	resp := firstResp
 	attempt := int32(1)
-	searchLimit := 0
-	if in.WebSearch != nil {
-		searchLimit = in.WebSearch.MaxSearches
-	}
+	searchLimit := in.searchLimit()
 	if firstResp.Message.Role == "" {
 		resp.Message.Role = llm.RoleAssistant
 	}
@@ -296,7 +293,7 @@ func enforceResponseContractWithOps(ctx context.Context, in CallModelInput, base
 		}
 		// Every response is recorded on arrival, before anything can stop the
 		// loop: a response the provider charged for is a cost.
-		recorded := ops.recordCall != nil && ops.recordCall(ctx, resp.Usage)
+		recorded := ops.recordCall != nil && ops.recordCall(ctx, resp.Usage, searchLimit)
 		accumulator.add(resp.Usage, attemptCost, searchLimit)
 		if ops.recordCall != nil && !recorded {
 			addUnrecorded(resp.Usage, searchLimit, attemptCost, estimated)
@@ -383,8 +380,10 @@ func enforceResponseContractWithOps(ctx context.Context, in CallModelInput, base
 			Provider:     in.Provider,
 			ResponseMode: llm.ResponseModeBuffered,
 		})
+		// Correction requests cannot search, even if the provider reports a count.
+		nextResp.Usage.WebSearchRequests = nil
 		if err != nil {
-			if ops.recordCall != nil && hasReportedUsage(nextResp.Usage) && !ops.recordCall(ctx, nextResp.Usage) {
+			if ops.recordCall != nil && hasReportedUsage(nextResp.Usage) && !ops.recordCall(ctx, nextResp.Usage, 0) {
 				cost, estimated, costErr := resolveCost(ops.prices, nextResp.Usage, in.Model, 0)
 				if costErr != nil {
 					return fail(fmt.Errorf("call model: correction attempt %d: cannot price unrecorded usage: %w", nextAttempt, costErr))

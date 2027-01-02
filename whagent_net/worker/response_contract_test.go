@@ -1329,7 +1329,7 @@ func TestEnforceResponseContract_CorrectionErrorPreservesOnlyUnrecordedUsage(t *
 					return charged, errors.New("llm: chat completion: response had no choices")
 				},
 				recordProgress: func(context.Context, uuid.UUID, int, events.ResponseProgress) error { return nil },
-				recordCall: func(_ context.Context, usage llm.UsageReport) bool {
+				recordCall: func(_ context.Context, usage llm.UsageReport, _ int) bool {
 					calls = append(calls, *usage.ProviderCostUSD)
 					return len(calls) == 1 || allRecorded
 				},
