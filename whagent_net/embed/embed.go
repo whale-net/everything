@@ -24,6 +24,8 @@ type Options struct {
 	Include func(r *http.Request) bool
 	// StandingNotice stays visible in the open panel when non-empty.
 	StandingNotice string
+	// Actions are the host's offers on marked reply blocks. Nil offers none.
+	Actions []Action
 }
 
 // Assistant is a mounted orb. Host layouts render its button with Orb.

@@ -8,6 +8,7 @@ templ_library(
         "orb.templ",
     ],
     go_srcs = [
+        "actions.go",
         "conversation_panel.go",
         "embed.go",
         "guard.go",
