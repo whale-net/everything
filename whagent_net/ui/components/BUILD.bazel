@@ -44,6 +44,7 @@ go_test(
         "cost_test.go",
         "agents_test.go",
         "layout_test.go",
+        "reply_player_test.go",
         "session_test.go",
         "session_sources_test.go",
         "session_usage_test.go",

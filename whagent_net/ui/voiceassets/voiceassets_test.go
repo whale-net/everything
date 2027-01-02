@@ -12,7 +12,7 @@ import (
 
 func TestVoiceAssetsHandlerServesJavaScriptModules(t *testing.T) {
 	handler := Handler()
-	for _, name := range []string{"audio_store.js", "recorder.js", "signout.js"} {
+	for _, name := range []string{"audio_store.js", "player.js", "recorder.js", "signout.js"} {
 		t.Run(name, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodGet, "/"+name, nil)
 			rec := httptest.NewRecorder()
