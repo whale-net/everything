@@ -36,6 +36,9 @@ func TestCallingNumberPrivacyConformance(t *testing.T) {
 	entry, err := f.store.CurrentTesterEntry(t.Context(), store.Identity{Iss: f.issuer, Sub: privacyTester})
 	require.NoError(t, err)
 	f.postOperator(t, "/calling/resume", nil)
+	code, _ := f.request(t, http.MethodGet, f.base+"/", "operator", "", "")
+	require.Equal(t, http.StatusOK, code)
+	require.Zero(t, f.keycloak.tokens.Load(), "number reader signed in before dial")
 	require.Zero(t, f.keycloak.reads.Load(), "number read before dial")
 
 	t.Run("completed call", func(t *testing.T) {
@@ -81,6 +84,7 @@ func TestCallingNumberPrivacyConformance(t *testing.T) {
 		})
 
 		f.exerciseRelay(t, relayAddr, call.ID, sid)
+		f.capturePrivacyDatabase(t)
 		f.signedPost(t, statusAddr, privacyCallback(sid, "completed"), http.StatusNoContent)
 		ended, err := f.store.GetTestCall(t.Context(), call.ID)
 		require.NoError(t, err)
@@ -137,6 +141,7 @@ func (f *privacyFixture) start(t *testing.T, entry uuid.UUID, reads, creates int
 	beforeCreates := privacyCreates(f.twilio.Requests())
 	key := uuid.NewString()
 	page := f.postOperator(t, "/calls/start", privacyStartForm(entry, key))
+	f.capturePrivacyDatabase(t)
 	calls, err := f.store.ListTestCalls(t.Context())
 	require.NoError(t, err)
 	require.EqualValues(t, reads, f.keycloak.reads.Load()-beforeReads, "expected one user-by-id read per admitted dial")
@@ -247,13 +252,23 @@ func (f *privacyFixture) checkRefusals(t *testing.T, entry uuid.UUID, sid, statu
 		if r.Path == "/{$}" {
 			path = "/"
 		}
+		address := f.base + path
+		form := url.Values{}
+		switch r.Path {
+		case "/calls/start":
+			form = privacyStartForm(entry, uuid.NewString())
+		case "/testers":
+			form = url.Values{"identity": {uuid.NewString()}, "wording_version": {"v1"}, "agreed_at": {time.Now().Add(-time.Hour).Format(time.RFC3339)}}
+		}
+		validSig := privacySignature(address, form)
 		for _, tc := range []struct {
 			cookie, signature string
 			want              int
 		}{
 			{"", "", http.StatusSeeOther}, {"viewer", "", http.StatusForbidden}, {"", "wrong", http.StatusSeeOther},
+			{"", validSig, http.StatusSeeOther}, {"viewer", validSig, http.StatusForbidden},
 		} {
-			code, _ := f.request(t, r.Method, f.base+path, tc.cookie, privacyStartForm(entry, uuid.NewString()).Encode(), tc.signature)
+			code, _ := f.request(t, r.Method, address, tc.cookie, form.Encode(), tc.signature)
 			require.Equal(t, tc.want, code, "%s %s", r.Method, path)
 		}
 	}

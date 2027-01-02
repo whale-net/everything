@@ -3,6 +3,7 @@ package conformance
 import (
 	"fmt"
 	"html"
+	"net/http"
 	"net/url"
 	"reflect"
 	"regexp"
@@ -29,7 +30,7 @@ func (s *privacySurfaces) add(surface, data string) {
 
 // The last ten digits catch national and international formats alike, with
 // any mix of separators. Check both raw text and decoded URL/HTML text.
-var privacyNumberRE = regexp.MustCompile(strings.Join(strings.Split(privacyNumber[len(privacyNumber)-10:], ""), `[\s.()\[\]-]*`))
+var privacyNumberRE = regexp.MustCompile(strings.Join(strings.Split(privacyNumber[len(privacyNumber)-10:], ""), `[\s\p{Zs}.()\[\]-]*`))
 
 func privacyLeak(data string) string {
 	for range 3 {
@@ -59,19 +60,28 @@ func decodePrivacySurface(data string) string {
 	}))
 }
 
-func (f *privacyFixture) scanPrivacySurfaces(t *testing.T) {
+func (f *privacyFixture) capturePrivacyDatabase(t *testing.T) {
 	t.Helper()
 	for name, rows := range f.dbRows(t) {
 		f.surfaces.add("database table name", name)
 		for _, row := range rows {
-			// Don't put database or payload content in the failure message.
 			f.surfaces.add("database row", row)
 		}
 	}
+}
+
+func (f *privacyFixture) scanPrivacySurfaces(t *testing.T) {
+	t.Helper()
+	f.capturePrivacyDatabase(t)
 	for _, request := range f.twilio.Requests() {
 		f.surfaces.add("Twilio request address", request.Address)
+		create := request.Method == http.MethodPost && strings.HasSuffix(request.Path, "/Calls.json")
+		if create {
+			require.True(t, reflect.DeepEqual(request.Form["To"], []string{privacyNumber}), "dial did not send only the authorized destination")
+			require.Equal(t, []string{"false"}, request.Form["Record"])
+		}
 		for key, values := range request.Form {
-			if key == "To" && strings.HasSuffix(request.Path, "/Calls.json") {
+			if create && key == "To" {
 				continue // Only the authorized dial destination is exempt.
 			}
 			f.surfaces.add("Twilio request form", fmt.Sprint(key, " ", values))
@@ -121,6 +131,7 @@ func TestPrivacyScannerFormats(t *testing.T) {
 	for _, data := range []string{
 		privacyNumber, "12025550147", "2025550147", "+1 (202) 555-0147", "+1 [202] 555 0147", "1.202.555.0147",
 		"%2B1%20%28202%29%20555%2D0147", "bad=%ZZ&n=%32%30%32%35%35%35%30%31%34%37",
+		"+1&nbsp;(202)&nbsp;555&#8239;0147",
 		"Example+Bluff", "example%2520bluff", "Example&#32;Bluff",
 	} {
 		require.NotEmpty(t, privacyLeak(data), "missed synthetic leak format %q", data)
