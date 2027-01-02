@@ -26,6 +26,8 @@ type conversationView struct {
 	Replaced bool
 	// Error is a plain-language line, or empty.
 	Error string
+	// reply renders assistant messages with the host's actions.
+	reply replyView
 }
 
 // pending reports whether the latest turn is waiting for a reply.
@@ -115,6 +117,7 @@ func (a *Assistant) readConversation(r *http.Request, user conversation.User) co
 // writeConversation renders the conversation body. An accepted send also
 // clears the message box out of band; a refused one leaves the text in it.
 func (a *Assistant) writeConversation(w http.ResponseWriter, r *http.Request, view conversationView, cleared bool) {
+	view.reply = replyView{prefix: a.opts.PathPrefix, actions: a.opts.Actions}
 	if err := conversationFragment(view).Render(r.Context(), w); err != nil {
 		slog.ErrorContext(r.Context(), "embed: render conversation", "err", err)
 		return

@@ -20,10 +20,14 @@ func Mount(mux *http.ServeMux, opts Options) (*Assistant, error) {
 	if opts.CurrentUser == nil {
 		return nil, errors.New("embed: CurrentUser is required")
 	}
+	if err := validateActions(opts.Actions); err != nil {
+		return nil, err
+	}
 	a := &Assistant{opts: opts}
 	mux.HandleFunc("GET "+opts.PathPrefix+"/panel", a.handlePanel)
 	mux.HandleFunc("GET "+opts.PathPrefix+"/panel/close", a.handleClose)
 	a.mountConversationRoutes(mux)
+	a.mountActionRoutes(mux)
 	return a, nil
 }
 
