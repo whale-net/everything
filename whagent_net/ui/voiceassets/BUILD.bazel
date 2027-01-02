@@ -26,6 +26,7 @@ sh_test(
         "fake_indexeddb.mjs",
         "player.js",
         "player_test.mjs",
+        "read_aloud.js",
         "recorder.js",
         "recorder_test.mjs",
         "signout.js",
