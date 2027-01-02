@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/url"
 	"slices"
+	"strings"
 	"time"
 
 	leaflabapipb "github.com/whale-net/everything/leaflab/api/proto"
@@ -43,6 +44,34 @@ const (
 	// Owner only: sharing this board view-only.
 	TabShare BoardTab = "share"
 )
+
+// SharedPlacement tells the owner who will see a sensor placed in a location
+// shared with their household, and which of their own locations are shared
+// (M17-05, FR bd7e67d4): a location shared with the household is view-only to
+// its members, together with everything beneath it.
+type SharedPlacement struct {
+	// Members are the other household members' display names.
+	Members []string
+	// Regions are the owned region ids at or beneath a shared location.
+	Regions map[int64]bool
+}
+
+// Sees reports whether the household can see a sensor placed in regionID.
+func (p SharedPlacement) Sees(regionID int64) bool {
+	return regionID > 0 && p.Regions[regionID]
+}
+
+// MembersLabel names the household members who will see the sensor.
+func (p SharedPlacement) MembersLabel() string {
+	return strings.Join(p.Members, ", ")
+}
+
+// canChange reports whether the caller may change the board: its owner, or a
+// household member who helps run it (M17-07). A view-only share, a
+// location-only viewer and a support view get false.
+func (page BoardPageData) canChange() bool {
+	return page.Detail.GetOwnedByCaller() || page.Detail.GetAccessLevel() == "change"
+}
 
 // BoardPageData is everything one view of the board page renders. Only the
 // selected tab's fields are loaded; the firmware status (owner only) is loaded
@@ -106,6 +135,9 @@ type BoardPageData struct {
 	SupportView bool
 	// SupportPrefix is the /support/{access_id} URL prefix in support view.
 	SupportPrefix string
+	// PlacementAudience names who sees a sensor placed in a location shared
+	// with the owner's household (owner only, edit view).
+	PlacementAudience SharedPlacement
 
 	// Live updates' heartbeat, for the connection indicator.
 	HeartbeatMs int
@@ -139,7 +171,7 @@ templ BoardPage(page BoardPageData) {
 			if page.Detail.GetAccessLevel() != "view" {
 				@boardChangeLog(page)
 			}
-			if page.Detail.GetOwnedByCaller() {
+			if page.canChange() {
 				@boardFirmwareNotices(page)
 			}
 			@boardTabs(page)
@@ -191,6 +223,8 @@ templ boardPageHeader(page BoardPageData) {
 				@boardOwnerCell(d.GetBoardId(), d.GetOwnedByCaller(), d.GetOwner(), d.GetOwnerDisplayName())
 				if (d.GetAccessLevel() != "view" || page.SupportView) && d.RecordedRegionId != nil {
 					<span class="text-base-content/70">{ "In " + d.GetRecordedRegionName() }</span>
+				} else if d.GetPlacedSomewhereNotShared() {
+					<span class="text-base-content/70">Placed somewhere not shared</span>
 				}
 			</div>
 			// Build history says this beside the running build.
@@ -203,7 +237,7 @@ templ boardPageHeader(page BoardPageData) {
 				@boardSetupHelpControl()
 			}
 			<a href={ templ.URL(fmt.Sprintf("%s/boards/%d/dashboard", page.SupportPrefix, d.GetBoardId())) } class="btn btn-ghost">Dashboard</a>
-			if d.GetOwnedByCaller() {
+			if page.canChange() {
 				if page.Tab == TabEdit {
 					<a href={ boardTabHref(d.GetBoardId(), TabOverview) } class="btn btn-outline">Done</a>
 				} else {
@@ -218,7 +252,7 @@ templ boardPageHeader(page BoardPageData) {
 // (M17-06), which the API discloses to the owner and household members, never
 // to friends or location-only viewers.
 templ boardChangeLog(page BoardPageData) {
-	{{ loc := page.TimeLocation }}
+	{{ loc, tzLabel := page.timeZone() }}
 	if last := page.Detail.GetLastChange(); last != nil {
 		<div id="board-change-log" class="card bg-base-100 border border-base-300 shadow-sm mb-4">
 			<div class="card-body py-3">
@@ -230,11 +264,16 @@ templ boardChangeLog(page BoardPageData) {
 					<span class="text-base-content/70">{ last.GetChangedAt().AsTime().In(loc).Format("2006-01-02 15:04") }</span>
 				</p>
 				if len(page.Detail.GetRecentChanges()) > 0 {
+					<h3 class="text-sm font-semibold mt-2">Recent changes</h3>
+					<p class="text-sm text-base-content/70">{ "Times in " + tzLabel }</p>
 					<ul class="text-sm">
 						for _, change := range page.Detail.GetRecentChanges() {
 							<li class="flex flex-wrap gap-2">
 								<span class="font-medium">{ change.GetActorDisplayName() }</span>
-								<span>{ change.GetChangeKind() }</span>
+								<span>{ boardChangeSummary(change) }</span>
+								if change.GetByApiKey() {
+									<span class="text-base-content/70">(through an API key)</span>
+								}
 								<span class="text-base-content/70">{ change.GetChangedAt().AsTime().In(loc).Format("2006-01-02 15:04") }</span>
 							</li>
 						}
@@ -245,19 +284,63 @@ templ boardChangeLog(page BoardPageData) {
 	}
 }
 
+// boardChangeSummary words one change, preferring the API's own summary and
+// falling back to a plain label for its change_kind.
+func boardChangeSummary(change *leaflabapipb.BoardChange) string {
+	if s := strings.TrimSpace(change.GetSummary()); s != "" {
+		return s
+	}
+	if name := strings.TrimSpace(change.GetSensorName()); name != "" {
+		return boardChangeKindLabel(change.GetChangeKind()) + " " + name
+	}
+	return boardChangeKindLabel(change.GetChangeKind())
+}
+
+// boardChangeKindLabel is the plain-words label for a change_kind the API did
+// not summarize.
+func boardChangeKindLabel(kind string) string {
+	switch kind {
+	case "board_rename":
+		return "Renamed the board"
+	case "sensor_add":
+		return "Added a sensor"
+	case "sensor_rewire":
+		return "Rewired a sensor"
+	case "sensor_rename":
+		return "Renamed a sensor"
+	case "sensor_retire":
+		return "Retired a sensor"
+	case "sensor_unretire":
+		return "Restored a sensor"
+	case "sensor_enable":
+		return "Changed whether a sensor is used"
+	case "sensor_poll_interval":
+		return "Changed a sensor's polling interval"
+	case "config_push":
+		return "Pushed the configuration"
+	case "board_placement":
+		return "Moved the board's location"
+	case "sensor_placement":
+		return "Moved a sensor's location"
+	default:
+		return "Changed the board"
+	}
+}
+
 // boardSetupHelpControl links an offline board to the setup help conversation.
 templ boardSetupHelpControl() {
 	<a id="board-setup-help-link" href="/help/setup" class="btn btn-primary">Get setup help</a>
 }
 
 // BoardHeader is the title fragment a rename re-renders ("#board-header"). The
-// rename control shows only to the owner on the edit view; renameErr always
-// shows, since a refused rename can mean the caller no longer owns the board.
-templ BoardHeader(boardID int64, deviceID, boardName string, ownedByCaller, editing bool, renameErr string) {
+// rename control shows only to a caller who may change the board (its owner or
+// a household member helping run it) on the edit view; renameErr always shows,
+// since a refused rename can mean the caller may no longer change the board.
+templ BoardHeader(boardID int64, deviceID, boardName string, canEdit, editing bool, renameErr string) {
 	<div id="board-header" class="mb-2">
 		<h1 class="text-2xl font-bold">{ boardDisplayName(boardName, deviceID) }</h1>
 		<p class="font-mono text-sm text-base-content/70 break-all">{ deviceID }</p>
-		if ownedByCaller && editing {
+		if canEdit && editing {
 			@renameBoardForm(boardID, boardName, deviceID, renameErr)
 		} else if renameErr != "" {
 			<span class="text-sm text-error">{ renameErr }</span>
@@ -269,9 +352,11 @@ templ boardTabs(page BoardPageData) {
 	{{ id := page.Detail.GetBoardId() }}
 	<div role="tablist" class="tabs tabs-border mb-4">
 		@boardTabLink(id, TabOverview, "Overview", page.Tab, page.SupportPrefix)
-		if page.Detail.GetOwnedByCaller() {
+		if page.canChange() {
 			@boardTabLink(id, TabHistory, "Build history", page.Tab, page.SupportPrefix)
 			@boardTabLink(id, TabSensorHistory, "Sensor changes", page.Tab, page.SupportPrefix)
+		}
+		if page.Detail.GetOwnedByCaller() {
 			@boardTabLink(id, TabShare, "Share", page.Tab, page.SupportPrefix)
 		}
 		if page.Tab == TabEdit {
@@ -357,6 +442,8 @@ templ sensorSummary(boardID int64, deviceID string, sensor *leaflabapipb.SensorD
 			<p class="text-sm text-base-content/70">{ sensor.GetSensorTypeName() }</p>
 			if !shared && sensor.RegionId != nil {
 				<p class="text-sm text-base-content/70">{ sensor.GetRegionName() }</p>
+			} else if sensor.GetPlacedSomewhereNotShared() {
+				<p class="text-sm text-base-content/70">Placed somewhere not shared</p>
 			}
 			<div class="flex flex-wrap gap-1">
 				@sensorStatusBadges(sensor)
@@ -526,7 +613,9 @@ func (page BoardPageData) timeZone() (*time.Location, string) {
 }
 
 // boardEditTab holds every board and sensor control. Hiding them from a
-// non-owner is presentation only; the API authorizes each write.
+// non-owner is presentation only; the API authorizes each write. A household
+// member who helps run the board gets the change controls the API allows them
+// and none of the owner-only ones (release, re-pair code, firmware approval).
 templ boardEditTab(page BoardPageData) {
 	{{ d := page.Detail }}
 	if page.ReleaseErr != "" {
@@ -539,18 +628,30 @@ templ boardEditTab(page BoardPageData) {
 			<span>{ page.RetireErr }</span>
 		</div>
 	}
-	@BoardRegionCard(d.GetBoardId(), d.GetOwnedByCaller(), boardDetailRecordedRegionID(d), d.GetRecordedRegionName(), page.AllRegions, page.RegionNudge, page.RegionErr)
-	if len(d.GetSensors()) > 0 {
-		@htmxui.Card(nil, sensorsTable(d.GetBoardId(), d.GetDeviceId(), d.GetOwnedByCaller(), d.GetSensors(), page.AllRegions), nil, nil)
+	if page.helpsRunBoard() {
+		<div role="status" class="alert alert-info mb-4">
+			<span>You help run { boardDisplayName(d.GetBoardName(), d.GetDeviceId()) }, which belongs to { d.GetOwnerDisplayName() }. Releasing it, re-pair codes, flashing from the web and firmware approvals stay with the owner.</span>
+		</div>
 	}
-	if d.GetOwnedByCaller() {
+	@BoardRegionCard(d.GetBoardId(), page.canChange(), d.GetPlacedSomewhereNotShared(), boardDetailRecordedRegionID(d), d.GetRecordedRegionName(), page.AllRegions, page.PlacementAudience, page.RegionNudge, page.RegionErr)
+	if len(d.GetSensors()) > 0 {
+		@htmxui.Card(nil, sensorsTable(d.GetBoardId(), d.GetDeviceId(), page.canChange(), d.GetSensors(), page.AllRegions, page.PlacementAudience), nil, nil)
+	}
+	if page.canChange() {
 		@AddChipCard(AddChipForm{BoardID: d.GetBoardId(), ChipTypes: page.ChipTypes, LoadErr: page.ChipTypesErr})
 		@RewireChipsCard(RewireChipForms(d.GetBoardId(), d.GetSensors(), page.ChipTypes))
+	}
+	if d.GetOwnedByCaller() {
 		<div class="mt-4">
 			@CodePanel("repair-code-panel", fmt.Sprintf("/boards/%d/repair-code", d.GetBoardId()), "Re-pair this board (create re-pair code)", "", "", "")
 		</div>
 		@releaseBoardZone(d.GetBoardId())
 	}
+}
+
+// helpsRunBoard is true for a household member helping run the board.
+func (page BoardPageData) helpsRunBoard() bool {
+	return page.canChange() && !page.Detail.GetOwnedByCaller()
 }
 
 // releaseBoardZone is the owner's danger zone on the edit view.
@@ -603,7 +704,7 @@ templ releaseBoardZone(boardID int64) {
 // presentation only, matching BoardHeader's rename form: the enforcement
 // point is the SetBoardRegion RPC's own owner-only check, not
 // this check -- the RPC refuses any caller who does not own the board.
-templ BoardRegionCard(boardID int64, ownedByCaller bool, recordedRegionID *int64, recordedRegionName string, allRegions []*leaflabapipb.RegionTreeNode, nudge *BoardRegionNudge, actionErr string) {
+templ BoardRegionCard(boardID int64, canChange, placedSomewhereNotShared bool, recordedRegionID *int64, recordedRegionName string, allRegions []*leaflabapipb.RegionTreeNode, shared SharedPlacement, nudge *BoardRegionNudge, actionErr string) {
 	<div id="board-region-card">
 		if actionErr != "" {
 			<div role="alert" class="alert alert-warning shadow-md mb-2">
@@ -616,15 +717,20 @@ templ BoardRegionCard(boardID int64, ownedByCaller bool, recordedRegionID *int64
 		<div class="card bg-base-100 border border-base-300 shadow-sm mb-4">
 			<div class="card-body py-4">
 				<h2 class="card-title text-base">Recorded region</h2>
-				if recordedRegionID == nil {
+				if placedSomewhereNotShared {
+					<p class="text-sm text-base-content/70">Placed somewhere not shared</p>
+				} else if recordedRegionID == nil {
 					<p class="text-sm text-base-content/60">No recorded region.</p>
 				} else {
 					<p class="text-sm">Recorded in <span class="font-medium">{ recordedRegionName }</span>.</p>
+					if shared.Sees(*recordedRegionID) && len(shared.Members) > 0 {
+						<p class="text-sm text-base-content/70">Visible to { shared.MembersLabel() }.</p>
+					}
 				}
-				if ownedByCaller {
+				if canChange && !placedSomewhereNotShared {
 					<div class="flex flex-wrap items-center gap-2">
 						if len(allRegions) > 0 {
-							@boardRegionSetForm(boardID, recordedRegionID, allRegions)
+							@boardRegionSetForm(boardID, recordedRegionID, allRegions, shared)
 							if recordedRegionID != nil {
 								@boardRegionClearForm(boardID)
 							}
@@ -645,8 +751,10 @@ templ BoardRegionCard(boardID int64, ownedByCaller bool, recordedRegionID *int64
 // records the already-recorded region, which the API refuses as
 // codes.FailedPrecondition -- surfaced verbatim in this card's action error
 // (the same deliberate no-pre-filtering trade the regions screen's
-// re-parent picker makes), never silently swallowed.
-templ boardRegionSetForm(boardID int64, recordedRegionID *int64, allRegions []*leaflabapipb.RegionTreeNode) {
+// re-parent picker makes), never silently swallowed. A location shared with
+// the owner's household is labelled so the owner knows its members will see
+// the board there.
+templ boardRegionSetForm(boardID int64, recordedRegionID *int64, allRegions []*leaflabapipb.RegionTreeNode, shared SharedPlacement) {
 	<form
 		hx-post={ fmt.Sprintf("/boards/%d/region", boardID) }
 		hx-target="#board-region-card"
@@ -655,15 +763,25 @@ templ boardRegionSetForm(boardID int64, recordedRegionID *int64, allRegions []*l
 	>
 		<select name="region_id" class="select select-bordered select-sm">
 			for _, n := range allRegions {
+				{{ label := regionOptionLabel(n, shared) }}
 				if recordedRegionID != nil && n.GetRegionId() == *recordedRegionID {
-					<option value={ fmt.Sprintf("%d", n.GetRegionId()) } selected>{ n.GetName() }</option>
+					<option value={ fmt.Sprintf("%d", n.GetRegionId()) } selected>{ label }</option>
 				} else {
-					<option value={ fmt.Sprintf("%d", n.GetRegionId()) }>{ n.GetName() }</option>
+					<option value={ fmt.Sprintf("%d", n.GetRegionId()) }>{ label }</option>
 				}
 			}
 		</select>
 		<button type="submit" class="btn btn-sm btn-primary">Record region</button>
 	</form>
+}
+
+// regionOptionLabel marks a location that is shared with the owner's
+// household, so a placement into it says who will see the sensor.
+func regionOptionLabel(n *leaflabapipb.RegionTreeNode, shared SharedPlacement) string {
+	if shared.Sees(n.GetRegionId()) {
+		return n.GetName() + " (shared with your household)"
+	}
+	return n.GetName()
 }
 
 // boardRegionClearForm is FR10's clear control, rendered only when a region
@@ -764,7 +882,7 @@ templ renameBoardForm(boardID int64, boardName, deviceID, renameErr string) {
 // region (FR12), verbatim from the API -- plus, when ownedByCaller, the
 // FR7 place/move control (region picker). allRegions is the pickers'
 // option source (see BoardDetail's doc comment).
-templ sensorsTable(boardID int64, deviceID string, ownedByCaller bool, sensors []*leaflabapipb.SensorDetail, allRegions []*leaflabapipb.RegionTreeNode) {
+templ sensorsTable(boardID int64, deviceID string, canChange bool, sensors []*leaflabapipb.SensorDetail, allRegions []*leaflabapipb.RegionTreeNode, shared SharedPlacement) {
 	<div class="overflow-x-auto">
 		<table class="table">
 			<thead>
@@ -777,7 +895,7 @@ templ sensorsTable(boardID int64, deviceID string, ownedByCaller bool, sensors [
 			</thead>
 			<tbody>
 				for _, sensor := range sensors {
-					@SensorRow(boardID, deviceID, ownedByCaller, sensor, allRegions, "", "")
+					@SensorRow(boardID, deviceID, canChange, sensor, allRegions, shared, "", "")
 				}
 			</tbody>
 		</table>
@@ -810,20 +928,20 @@ templ sensorsTable(boardID int64, deviceID string, ownedByCaller bool, sensors [
 //
 // retired are sensors the same request retired: their rows are appended as
 // out-of-band swaps, leaving the rest of the table's inputs alone.
-templ SensorRow(boardID int64, deviceID string, ownedByCaller bool, sensor *leaflabapipb.SensorDetail, allRegions []*leaflabapipb.RegionTreeNode, renameErr, placementErr string, retired ...*leaflabapipb.SensorDetail) {
-	@sensorRow(boardID, deviceID, ownedByCaller, sensor, allRegions, renameErr, placementErr, nil, false)
+templ SensorRow(boardID int64, deviceID string, canChange bool, sensor *leaflabapipb.SensorDetail, allRegions []*leaflabapipb.RegionTreeNode, shared SharedPlacement, renameErr, placementErr string, retired ...*leaflabapipb.SensorDetail) {
+	@sensorRow(boardID, deviceID, canChange, sensor, allRegions, shared, renameErr, placementErr, nil, false)
 	for _, r := range retired {
-		@sensorRow(boardID, deviceID, ownedByCaller, r, allRegions, "", "", nil, true)
+		@sensorRow(boardID, deviceID, canChange, r, allRegions, shared, "", "", nil, true)
 	}
 }
 
 // SensorRowConfirmRetire is SensorRow for a rename that applies only if the
 // owner agrees to retire other sensors.
-templ SensorRowConfirmRetire(boardID int64, deviceID string, ownedByCaller bool, sensor *leaflabapipb.SensorDetail, allRegions []*leaflabapipb.RegionTreeNode, newName string, retire []*leaflabapipb.SensorToRetire) {
-	@sensorRow(boardID, deviceID, ownedByCaller, sensor, allRegions, "", "", &retireConfirm{newName: newName, sensors: retire}, false)
+templ SensorRowConfirmRetire(boardID int64, deviceID string, canChange bool, sensor *leaflabapipb.SensorDetail, allRegions []*leaflabapipb.RegionTreeNode, shared SharedPlacement, newName string, retire []*leaflabapipb.SensorToRetire) {
+	@sensorRow(boardID, deviceID, canChange, sensor, allRegions, shared, "", "", &retireConfirm{newName: newName, sensors: retire}, false)
 }
 
-templ sensorRow(boardID int64, deviceID string, ownedByCaller bool, sensor *leaflabapipb.SensorDetail, allRegions []*leaflabapipb.RegionTreeNode, renameErr, placementErr string, confirm *retireConfirm, oob bool) {
+templ sensorRow(boardID int64, deviceID string, canChange bool, sensor *leaflabapipb.SensorDetail, allRegions []*leaflabapipb.RegionTreeNode, shared SharedPlacement, renameErr, placementErr string, confirm *retireConfirm, oob bool) {
 	<tr
 		id={ fmt.Sprintf("sensor-row-%d", sensor.GetSensorId()) }
 		class="hover"
@@ -839,21 +957,21 @@ templ sensorRow(boardID int64, deviceID string, ownedByCaller bool, sensor *leaf
 						@htmxui.Badge(sensorStateLabel(sensor.GetState()), sensorStateVariant(sensor.GetState()), htmxui.BadgeSizeSM, true, nil)
 					</div>
 				}
-				if ownedByCaller && !sensorRetired(sensor) {
+				if canChange && !sensorRetired(sensor) {
 					@renameSensorForm(boardID, deviceID, sensor)
 				}
 				if renameErr != "" {
 					<span class="text-xs text-error">{ renameErr }</span>
 				}
-				if confirm != nil && ownedByCaller {
+				if confirm != nil && canChange {
 					@retireConfirmForm(boardID, deviceID, sensor, confirm)
 				}
 			</div>
 		</td>
 		<td>{ sensor.GetSensorTypeName() }</td>
-		<td>@sensorRegionCell(boardID, ownedByCaller && !sensorRetired(sensor), sensor, allRegions, placementErr)</td>
+		<td>@sensorRegionCell(boardID, canChange && !sensorRetired(sensor), sensor, allRegions, shared, placementErr)</td>
 		<td class="text-right">
-			if ownedByCaller && !sensorRetired(sensor) {
+			if canChange && !sensorRetired(sensor) {
 				@retireSensorForm(boardID, sensor)
 			}
 			<a href={ templ.URL(sensorHistoryHref(boardID, deviceID, sensor)) } class="btn btn-ghost btn-sm">History</a>
@@ -887,16 +1005,21 @@ templ retireSensorForm(boardID int64, sensor *leaflabapipb.SensorDetail) {
 // ownedByCaller exactly like the rename control in this row's first cell
 // -- the enforcement point is the PlaceSensor RPC's own owner check
 // (NFR2), not this one.
-templ sensorRegionCell(boardID int64, ownedByCaller bool, sensor *leaflabapipb.SensorDetail, allRegions []*leaflabapipb.RegionTreeNode, placementErr string) {
+templ sensorRegionCell(boardID int64, canChange bool, sensor *leaflabapipb.SensorDetail, allRegions []*leaflabapipb.RegionTreeNode, shared SharedPlacement, placementErr string) {
 	<div class="flex flex-col gap-1">
-		if sensor.RegionId == nil {
+		if sensor.GetPlacedSomewhereNotShared() {
+			<span class="text-base-content/70">Placed somewhere not shared</span>
+		} else if sensor.RegionId == nil {
 			<span class="text-base-content/40">—</span>
 		} else {
 			<span>{ sensor.GetRegionName() }</span>
+			if shared.Sees(sensor.GetRegionId()) && len(shared.Members) > 0 {
+				<span class="text-xs text-base-content/70">Visible to { shared.MembersLabel() }.</span>
+			}
 		}
-		if ownedByCaller {
+		if canChange && !sensor.GetPlacedSomewhereNotShared() {
 			if len(allRegions) > 0 {
-				@placeSensorForm(boardID, sensor, allRegions)
+				@placeSensorForm(boardID, sensor, allRegions, shared)
 			} else {
 				<span class="text-xs text-base-content/60">No regions yet</span>
 			}
@@ -922,7 +1045,7 @@ templ sensorRegionCell(boardID int64, ownedByCaller bool, sensor *leaflabapipb.S
 // re-places the sensor in its current region -- the API writes a new open
 // placement interval, which is PlaceSensor's documented behavior, not
 // this form's concern.
-templ placeSensorForm(boardID int64, sensor *leaflabapipb.SensorDetail, allRegions []*leaflabapipb.RegionTreeNode) {
+templ placeSensorForm(boardID int64, sensor *leaflabapipb.SensorDetail, allRegions []*leaflabapipb.RegionTreeNode, shared SharedPlacement) {
 	<form
 		hx-post={ fmt.Sprintf("/sensors/%d/place", sensor.GetSensorId()) }
 		hx-target={ fmt.Sprintf("#sensor-row-%d", sensor.GetSensorId()) }
@@ -932,15 +1055,19 @@ templ placeSensorForm(boardID int64, sensor *leaflabapipb.SensorDetail, allRegio
 		<input type="hidden" name="board_id" value={ fmt.Sprintf("%d", boardID) }/>
 		<select name="region_id" class="select select-bordered select-sm w-40">
 			for _, n := range allRegions {
+				{{ label := regionOptionLabel(n, shared) }}
 				if sensor.RegionId != nil && n.GetRegionId() == *sensor.RegionId {
-					<option value={ fmt.Sprintf("%d", n.GetRegionId()) } selected>{ n.GetName() }</option>
+					<option value={ fmt.Sprintf("%d", n.GetRegionId()) } selected>{ label }</option>
 				} else {
-					<option value={ fmt.Sprintf("%d", n.GetRegionId()) }>{ n.GetName() }</option>
+					<option value={ fmt.Sprintf("%d", n.GetRegionId()) }>{ label }</option>
 				}
 			}
 		</select>
 		<button type="submit" class="btn btn-sm">Place</button>
 	</form>
+	if len(shared.Members) > 0 {
+		<p class="text-xs text-base-content/70">A sensor placed in a location shared with your household is visible to { shared.MembersLabel() }.</p>
+	}
 }
 
 // renameSensorForm is the FR4 inline rename control (#1770), rendered only

@@ -398,6 +398,7 @@ templ LocationSharePanel(data LocationSharePanelData) {
 						hx-swap="outerHTML"
 						hx-confirm={ fmt.Sprintf("Withdraw %s from %s? Your household loses access immediately.", data.RegionName, data.HouseholdName) }
 					>
+						<input type="hidden" name="region_id" value={ fmt.Sprintf("%d", data.RegionID) }/>
 						<button type="submit" class="btn btn-ghost text-error">Withdraw from household</button>
 					</form>
 				} else {
@@ -484,6 +485,7 @@ templ BoardSharePanel(data BoardSharePanelData) {
 							hx-swap="outerHTML"
 							hx-confirm={ fmt.Sprintf("Withdraw %s from %s? They lose access immediately.", data.BoardName, data.HouseholdName) }
 						>
+							<input type="hidden" name="board_id" value={ fmt.Sprintf("%d", data.BoardID) }/>
 							<button type="submit" class="btn btn-ghost text-error">Withdraw from household</button>
 						</form>
 					} else {

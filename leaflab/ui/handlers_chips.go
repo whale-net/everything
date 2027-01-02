@@ -101,6 +101,9 @@ func (app *App) chipFormState(err error, boardID int64) pages.ChipFormState {
 		return pages.ChipFormState{Retire: sensors}
 	}
 	// errors.As keeps the API's own message; status.FromError would rewrite it.
+	if refusal, ok := ownerOnlyRefusalMessage(err); ok {
+		return pages.ChipFormState{Err: refusal}
+	}
 	var gs interface{ GRPCStatus() *status.Status }
 	if errors.As(err, &gs) {
 		switch st := gs.GRPCStatus(); st.Code() {

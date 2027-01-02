@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -76,7 +77,8 @@ func (app *App) handleBoardDetail(w http.ResponseWriter, r *http.Request) {
 			tab = pages.TabEdit
 		case q.Get("firmware_error") != "":
 			tab = pages.TabHistory
-		case q.Get("share_error") != "" || q.Get("share_success") != "":
+		case q.Get("share_error") != "" || q.Get("share_success") != "" ||
+			q.Get("household_share_error") != "" || q.Get("household_share_success") != "":
 			tab = pages.TabShare
 		}
 	}
@@ -98,6 +100,8 @@ func (app *App) handleBoardDetail(w http.ResponseWriter, r *http.Request) {
 			page.ActionErr = q.Get("firmware_error")
 			page.ShareErr = q.Get("share_error")
 			page.ShareSuccess = q.Get("share_success")
+			page.HouseholdShareErr = q.Get("household_share_error")
+			page.HouseholdShareSuccess = q.Get("household_share_success")
 		}
 	}
 	if page.Detail.GetAccessLevel() != "view" {
@@ -151,15 +155,17 @@ func (app *App) loadBoardPage(w http.ResponseWriter, r *http.Request, boardID in
 	page.Detail = resp
 	owned := resp.GetOwnedByCaller()
 	support := supportViewFromContext(ctx) != nil
+	canChange := boardCanChange(resp)
 	if resp.GetAccessLevel() == "view" {
-		// Shared recipients only get the overview: edit, history and sensor
-		// changes are owner-only and the API refuses them too.
+		// View-only recipients (friends, location-only viewers and support
+		// views) only get the overview: edit, history and sensor changes
+		// render no controls for them and the API refuses writes too.
 		page.Tab = pages.TabOverview
 	} else {
 		switch {
 		case page.Tab == pages.TabEdit:
-		case page.Tab == pages.TabHistory && owned:
-		case page.Tab == pages.TabSensorHistory && owned:
+		case page.Tab == pages.TabHistory && canChange:
+		case page.Tab == pages.TabSensorHistory && canChange:
 		case page.Tab == pages.TabShare && owned:
 		default:
 			page.Tab = pages.TabOverview
@@ -167,7 +173,9 @@ func (app *App) loadBoardPage(w http.ResponseWriter, r *http.Request, boardID in
 	}
 
 	var wg sync.WaitGroup
-	if owned || support {
+	// Times show in the viewer's zone on every tab, including the change log.
+	app.loadTimeZone(ctx, &wg, &page)
+	if owned || support || canChange {
 		wg.Go(func() {
 			fw, err := app.api.GetBoardFirmwareStatus(ctx, boardID)
 			if err != nil {
@@ -179,7 +187,6 @@ func (app *App) loadBoardPage(w http.ResponseWriter, r *http.Request, boardID in
 	}
 	switch page.Tab {
 	case pages.TabOverview:
-		app.loadTimeZone(ctx, &wg, &page)
 		wg.Go(func() {
 			page.Figures, page.FiguresErr = app.api.QueryReadings(ctx, buildSensorFiguresRequest(boardID, time.Now()))
 			if page.FiguresErr != nil {
@@ -200,22 +207,115 @@ func (app *App) loadBoardPage(w http.ResponseWriter, r *http.Request, boardID in
 		})
 	case pages.TabEdit:
 		app.loadSensorChanges(ctx, &wg, &page, boardID)
-		// Region pickers render only for the owner.
-		if owned {
+		// Region pickers and chip forms render for the owner and for a
+		// household member helping run the board (M17-07).
+		if canChange {
 			wg.Go(func() {
-				forest, err := app.api.GetRegionTree(ctx, 0)
-				if err != nil {
-					app.log().Warn("GetRegionTree (forest for pickers) failed", "board_id", boardID, "err", err)
-				}
-				page.AllRegions = pages.FlattenRegions(forest.GetRegions())
+				page.AllRegions, page.PlacementAudience = app.boardPickerRegions(ctx, resp)
 			})
 			wg.Go(func() {
 				page.ChipTypes, page.ChipTypesErr = app.listChipTypes(ctx)
 			})
 		}
+	case pages.TabShare:
+		if owned {
+			wg.Go(func() {
+				page.HouseholdName = app.ownerHouseholdLabel(ctx)
+				if page.HouseholdName != "" {
+					page.HouseholdShareID = app.openHouseholdShareID(ctx, "board", boardID)
+				}
+			})
+		}
 	}
 	wg.Wait()
 	return page, true
+}
+
+// boardCanChange reports whether the caller may change the board: its owner,
+// or a household member who helps run it (M17-07). A view-only share, a
+// location-only viewer and a support view get false.
+func boardCanChange(resp *leaflabapipb.GetBoardDetailResponse) bool {
+	return resp.GetOwnedByCaller() || resp.GetAccessLevel() == "change"
+}
+
+// boardPickerRegions fetches the region pickers' option source for one board's
+// edit view, and for the owner the household audience each shared location
+// reaches: the owner's own locations, or for a household member the owner's
+// locations shared with the household (FR 877beeab).
+func (app *App) boardPickerRegions(ctx context.Context, resp *leaflabapipb.GetBoardDetailResponse) ([]*leaflabapipb.RegionTreeNode, pages.SharedPlacement) {
+	if resp.GetOwnedByCaller() {
+		forest, err := app.api.GetRegionTree(ctx, 0)
+		if err != nil {
+			app.log().Warn("GetRegionTree (forest for pickers) failed", "board_id", resp.GetBoardId(), "err", err)
+		}
+		nodes := forest.GetRegions()
+		return pages.FlattenRegions(nodes), app.loadPlacementAudience(ctx, nodes)
+	}
+	if resp.GetAccessLevel() != "change" {
+		return nil, pages.SharedPlacement{}
+	}
+	forest, err := app.api.GetRegionTree(ctx, 0, true)
+	if err != nil {
+		app.log().Warn("GetRegionTree including shared (forest for pickers) failed", "board_id", resp.GetBoardId(), "err", err)
+	}
+	var out []*leaflabapipb.RegionTreeNode
+	for _, n := range pages.FlattenRegions(forest.GetRegions()) {
+		if n.GetAccessLevel() == "view" {
+			out = append(out, n)
+		}
+	}
+	return out, pages.SharedPlacement{}
+}
+
+// loadPlacementAudience names the household members who will see a sensor the
+// owner places in (or beneath) a location shared with their household, and
+// which of the owner's own locations are shared (FR bd7e67d4). Empty when the
+// owner shares no location with their household.
+func (app *App) loadPlacementAudience(ctx context.Context, ownedForest []*leaflabapipb.RegionTreeNode) pages.SharedPlacement {
+	var shared pages.SharedPlacement
+	shares, err := app.api.ListShares(ctx)
+	if err != nil {
+		app.log().Warn("ListShares failed while naming placement audience", "err", err)
+		return shared
+	}
+	sharedRoots := make(map[int64]bool)
+	for _, row := range shares.GetSharedByMe() {
+		if row.GetShareKind() != leaflabapipb.ShareKind_SHARE_KIND_HOUSEHOLD {
+			continue
+		}
+		if row.GetTargetKind() != leaflabapipb.ShareTargetKind_SHARE_TARGET_KIND_LOCATION {
+			continue
+		}
+		if id := shareTargetID(row.GetTargetId(), 0); id > 0 {
+			sharedRoots[id] = true
+		}
+	}
+	if len(sharedRoots) == 0 {
+		return shared
+	}
+	household, err := app.api.GetHousehold(ctx)
+	if err != nil {
+		app.log().Warn("GetHousehold failed while naming placement audience", "err", err)
+		return shared
+	}
+	shared.Regions = make(map[int64]bool)
+	var mark func(nodes []*leaflabapipb.RegionTreeNode, inShared bool)
+	mark = func(nodes []*leaflabapipb.RegionTreeNode, inShared bool) {
+		for _, n := range nodes {
+			inside := inShared || sharedRoots[n.GetRegionId()]
+			if inside {
+				shared.Regions[n.GetRegionId()] = true
+			}
+			mark(n.GetChildren(), inside)
+		}
+	}
+	mark(ownedForest, false)
+	for _, m := range household.GetMembers() {
+		if name := strings.TrimSpace(m.GetDisplayName()); name != "" {
+			shared.Members = append(shared.Members, name)
+		}
+	}
+	return shared
 }
 
 // showAllSensors reports whether the overview was asked for hidden sensors. A
@@ -328,7 +428,7 @@ func (app *App) handleRenameBoard(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "text/html")
 	w.WriteHeader(http.StatusOK)
-	if renderErr := pages.BoardHeader(boardID, resp.GetDeviceId(), resp.GetBoardName(), resp.GetOwnedByCaller(), true, renameErr).Render(r.Context(), w); renderErr != nil {
+	if renderErr := pages.BoardHeader(boardID, resp.GetDeviceId(), resp.GetBoardName(), boardCanChange(resp), true, renameErr).Render(r.Context(), w); renderErr != nil {
 		app.log().Error("failed to render board header fragment", "board_id", boardID, "err", renderErr)
 	}
 }
@@ -352,7 +452,9 @@ func (app *App) handleReleaseBoard(w http.ResponseWriter, r *http.Request) {
 		}
 		app.log().Info("release board refused or failed", "board_id", boardID, "err", err)
 		msg := "Could not release the board. Try again."
-		if status.Code(err) == codes.PermissionDenied {
+		if refusal, ok := ownerOnlyRefusalMessage(err); ok {
+			msg = refusal
+		} else if status.Code(err) == codes.PermissionDenied {
 			msg = "You do not own this board."
 		}
 		http.Redirect(w, r, back+url.QueryEscape(msg), http.StatusSeeOther)
@@ -543,11 +645,13 @@ func (app *App) renderBoardRegionCard(w http.ResponseWriter, r *http.Request, bo
 		return
 	}
 
-	forest, forestErr := app.api.GetRegionTree(r.Context(), 0)
-	if forestErr != nil {
-		app.log().Warn("GetRegionTree (forest for pickers) failed while rendering board region card", "board_id", boardID, "err", forestErr)
+	var (
+		allRegions []*leaflabapipb.RegionTreeNode
+		audience   pages.SharedPlacement
+	)
+	if boardCanChange(detail) {
+		allRegions, audience = app.boardPickerRegions(r.Context(), detail)
 	}
-	allRegions := pages.FlattenRegions(forest.GetRegions())
 
 	// Post-write recorded region from the write response when the write
 	// succeeded; the freshly re-read board state otherwise (a rejected
@@ -562,7 +666,7 @@ func (app *App) renderBoardRegionCard(w http.ResponseWriter, r *http.Request, bo
 
 	w.Header().Set("Content-Type", "text/html")
 	w.WriteHeader(http.StatusOK)
-	if renderErr := pages.BoardRegionCard(boardID, detail.GetOwnedByCaller(), recordedRegionID, recordedRegionName, allRegions, nudge, actionErr).Render(r.Context(), w); renderErr != nil {
+	if renderErr := pages.BoardRegionCard(boardID, boardCanChange(detail), detail.GetPlacedSomewhereNotShared(), recordedRegionID, recordedRegionName, allRegions, audience, nudge, actionErr).Render(r.Context(), w); renderErr != nil {
 		app.log().Error("failed to render board region card", "board_id", boardID, "err", renderErr)
 	}
 }
@@ -618,6 +722,9 @@ func placeSensorErrorMessage(err error) string {
 	if st == nil {
 		return "Failed to place sensor: " + err.Error()
 	}
+	if refusal, ok := ownerOnlyRefusalMessage(err); ok {
+		return refusal
+	}
 	switch st.Code() {
 	case codes.PermissionDenied:
 		return "You do not own this board."
@@ -643,6 +750,9 @@ func boardRegionErrorMessage(err error) string {
 	st := gs.GRPCStatus()
 	if st == nil {
 		return "Failed to record board region: " + err.Error()
+	}
+	if refusal, ok := ownerOnlyRefusalMessage(err); ok {
+		return refusal
 	}
 	switch st.Code() {
 	case codes.PermissionDenied:

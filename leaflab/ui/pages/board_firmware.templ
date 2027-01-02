@@ -23,7 +23,11 @@ templ boardFirmwareNotices(page BoardPageData) {
 	if needed := page.Firmware.GetApprovalNeededRelease(); needed != nil {
 		<div role="alert" class="alert alert-warning flex flex-wrap items-center justify-between gap-2 mb-4">
 			<span class="font-medium">{ needsApprovalMessage }</span>
-			@approveReleaseForm(page.Detail.GetBoardId(), page.Tab, needed, true)
+			if page.Detail.GetOwnedByCaller() {
+				@approveReleaseForm(page.Detail.GetBoardId(), page.Tab, needed, true)
+			} else {
+				<span class="text-sm">Approving a release belongs to the board's owner. If this board needs a reflash, do it sitting with the owner.</span>
+			}
 		</div>
 	}
 	if pending := page.Firmware.GetPendingRelease(); pending != nil {
@@ -86,8 +90,9 @@ templ releaseRow(page BoardPageData, entry *leaflabapipb.BoardFirmwareHistoryEnt
 				<p class="text-base-content/70">{ "Published " + formatReadingTime(release.GetPublishedAt().AsTime()) }</p>
 			}
 		</div>
-		// The needed release is offered once, in the notice above.
-		if page.Firmware != nil && entry.GetApprovable() && release.GetReleaseId() != page.Firmware.GetApprovalNeededRelease().GetReleaseId() {
+		// The needed release is offered once, in the notice above, and only to
+		// the board's owner (FR 97f0781c).
+		if page.Detail.GetOwnedByCaller() && page.Firmware != nil && entry.GetApprovable() && release.GetReleaseId() != page.Firmware.GetApprovalNeededRelease().GetReleaseId() {
 			@approveReleaseForm(page.Detail.GetBoardId(), page.Tab, release, primary)
 		}
 	</li>

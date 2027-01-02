@@ -51,11 +51,15 @@ func (app *App) handleCreateRepairCode(w http.ResponseWriter, r *http.Request) {
 		}
 		app.log().Info("create re-pair code refused or failed", "board_id", boardID, "code", status.Code(err).String())
 		msg := "Could not create a re-pair code. Try again."
-		switch status.Code(err) {
-		case codes.PermissionDenied:
-			msg = "Only this board's owner can create a re-pair code."
-		case codes.NotFound:
-			msg = "Board not found."
+		if refusal, ok := ownerOnlyRefusalMessage(err); ok {
+			msg = refusal
+		} else {
+			switch status.Code(err) {
+			case codes.PermissionDenied:
+				msg = "Only this board's owner can create a re-pair code."
+			case codes.NotFound:
+				msg = "Board not found."
+			}
 		}
 		renderCodePanel(w, r, pages.CodePanel(repairPanelID, postURL, label, "", "", msg))
 		return

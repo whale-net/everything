@@ -224,8 +224,15 @@ func (c *LeafLabClient) ListUsers(ctx context.Context) (*leaflabapipb.ListUsersR
 // status.FromError(err) still sees the underlying gRPC status (e.g.
 // codes.NotFound for an unknown root_region_id, codes.Unauthenticated for a
 // rejected token).
-func (c *LeafLabClient) GetRegionTree(ctx context.Context, rootRegionID int64) (*leaflabapipb.GetRegionTreeResponse, error) {
-	resp, err := c.api.GetRegionTree(ctx, &leaflabapipb.GetRegionTreeRequest{RootRegionId: rootRegionID})
+// includeShared (M17-05) also returns the locations shared with the caller's
+// household: the locations list and a household member's placement pickers use
+// it, then offer only the owner's locations shared with the household
+// (access_level "view").
+func (c *LeafLabClient) GetRegionTree(ctx context.Context, rootRegionID int64, includeShared ...bool) (*leaflabapipb.GetRegionTreeResponse, error) {
+	resp, err := c.api.GetRegionTree(ctx, &leaflabapipb.GetRegionTreeRequest{
+		RootRegionId:  rootRegionID,
+		IncludeShared: len(includeShared) > 0 && includeShared[0],
+	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to get region tree (root %d): %w", rootRegionID, err)
 	}

@@ -68,6 +68,9 @@ func approveReleaseErrorMessage(err error) string {
 	if !errors.As(err, &gs) || gs.GRPCStatus() == nil {
 		return "Failed to approve release: " + err.Error()
 	}
+	if refusal, ok := ownerOnlyRefusalMessage(err); ok {
+		return refusal
+	}
 	if st := gs.GRPCStatus(); st.Code() != codes.PermissionDenied {
 		return st.Message()
 	}

@@ -21,6 +21,10 @@ type SensorTimelinePage struct {
 	Now      time.Time
 	// Shared is a view-only board share, so location and wiring are hidden.
 	Shared bool
+	// SharedBy is the owner's display name when the board is another owner's
+	// (a friend, location or household share); empty for the caller's own
+	// board and in support view.
+	SharedBy string
 	// SupportPrefix is the /support/{access_id} URL prefix in support view.
 	SupportPrefix string
 }
@@ -123,8 +127,8 @@ templ sensorTimelineBody(page SensorTimelinePage) {
 			<h1 class="text-2xl font-bold">Sensor timeline</h1>
 			<p class="text-sm text-base-content/70">
 				{ boardDisplayName(page.Timeline.GetBoardName(), page.Timeline.GetDeviceId()) }. Times are in { displayTimeZone(page.TimeZone) }.
-				if page.Shared {
-					<span class="ml-2">Shared by { page.Timeline.GetOwnerDisplayName() }.</span>
+				if page.SharedBy != "" {
+					<span class="ml-2">Shared by { page.SharedBy }.</span>
 				}
 			</p>
 		</div>
