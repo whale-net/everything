@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sort"
+	"strings"
 	"time"
 
 	"go.temporal.io/api/serviceerror"
@@ -64,7 +65,8 @@ func NewPromotionServer(repo repository.Registry, temporalClient client.Client, 
 }
 
 // Promote resolves the target artifact, enforces promotability (rejecting
-// NOT_PROMOTABLE outright, requiring allow_override for VIA_CHART), then
+// NOT_PROMOTABLE and chart-deployed VIA_CHART images outright, whatever
+// allow_override says), then
 // performs the SCD2 close-and-open write inside one transaction alongside
 // the promotion_event row -- see repository.PromotionRepository.Promote and
 // AGENTS.md "SCD2".
@@ -101,7 +103,7 @@ func (s *PromotionServer) Promote(ctx context.Context, req *pb.PromoteRequest) (
 		return nil, archivedArtifactError(artifact.ArtifactID)
 	}
 
-	candidate, err := s.buildCandidatePromotion(ctx, *env, *artifact, req.AllowOverride)
+	candidate, err := s.buildCandidatePromotion(ctx, *env, *artifact)
 	if err != nil {
 		return nil, err
 	}
@@ -173,27 +175,9 @@ func (s *PromotionServer) Promote(ctx context.Context, req *pb.PromoteRequest) (
 			if perr != nil {
 				return nil, perr
 			}
-			action := repository.PromotionActionPromote
-			if candidate.IsOverride {
-				action = repository.PromotionActionOverride
-				// Warn, not Info: allow_override means the caller deliberately
-				// bypassed the chart-composition guardrail
-				// (buildCandidatePromotion's PromotabilityViaChart branch) to
-				// promote an image directly. Legal and sometimes necessary, but
-				// it's exactly the kind of action that should stand out in logs
-				// rather than blend in with routine promotions -- same
-				// "silent success worth flagging" rationale as
-				// AppServer.ReconcileApps's skipped_stale/chart-skipped Warns.
-				promotionLog.Warn("promotion bypassed chart composition (allow_override)",
-					slog.String("environment_key", env.Key),
-					slog.String("target_key", string(candidate.TargetKey)),
-					slog.String("artifact_id", artifact.ArtifactID),
-					slog.String("actor", actorFromCtx(ctx)),
-				)
-			}
 			event, eerr := r.Promotions().RecordEvent(ctx, repository.PromotionEvent{
 				PromotionID: current.PromotionID,
-				Action:      action,
+				Action:      repository.PromotionActionPromote,
 				Actor:       actorFromCtx(ctx),
 				Reason:      req.Reason,
 			})
@@ -249,19 +233,18 @@ func (s *PromotionServer) Promote(ctx context.Context, req *pb.PromoteRequest) (
 // written) repository.Promotion the caller is requesting. Every field is
 // populated here -- not left for a later join -- so both dry_run responses
 // and the fake repository (which does no SQL joins) see a complete row.
-func (s *PromotionServer) buildCandidatePromotion(ctx context.Context, env repository.Environment, artifact repository.Artifact, allowOverride bool) (repository.Promotion, error) {
-	isOverride := false
+func (s *PromotionServer) buildCandidatePromotion(ctx context.Context, env repository.Environment, artifact repository.Artifact) (repository.Promotion, error) {
 	switch artifact.Promotability {
 	case repository.PromotabilityNotPromotable:
 		return repository.Promotion{}, status.Errorf(codes.FailedPrecondition, "artifact %s is not promotable", artifact.ArtifactID)
 	case repository.PromotabilityViaChart:
-		if !allowOverride {
-			return repository.Promotion{}, status.Errorf(codes.FailedPrecondition,
-				"artifact %s belongs to a chart-deployed app; promoting it directly bypasses the chart -- pass allow_override to acknowledge", artifact.ArtifactID)
+		owner, err := s.ownerFullName(ctx, artifact)
+		if err != nil {
+			return repository.Promotion{}, mapRepoErr(err)
 		}
-		isOverride = true
+		return repository.Promotion{}, s.chartImageRefusal(ctx, artifact.AppID, owner)
 	case repository.PromotabilityPromotable:
-		// Legal regardless of allow_override.
+		// Legal: promoted as-is.
 	default:
 		return repository.Promotion{}, status.Errorf(codes.FailedPrecondition, "artifact %s has unknown promotability", artifact.ArtifactID)
 	}
@@ -283,9 +266,29 @@ func (s *PromotionServer) buildCandidatePromotion(ctx context.Context, env repos
 		Version:        artifact.Version,
 		Digest:         artifact.Digest,
 		State:          repository.PromotionStateActive,
-		IsOverride:     isOverride,
 		ValidFrom:      time.Now().UTC(),
 	}, nil
+}
+
+// chartImageRefusal is the refusal for an image a chart deploys
+// (PromotabilityViaChart): such an image ships only with its owning chart.
+// It names every owning chart via ChartsForApp and is returned by Promote
+// (dry_run and real) and Rollback before any write or GetPrevious.
+func (s *PromotionServer) chartImageRefusal(ctx context.Context, appID, appFullName string) error {
+	charts, err := s.repo.Apps().ChartsForApp(ctx, appID)
+	if err != nil {
+		return mapRepoErr(err)
+	}
+	if len(charts) == 0 {
+		return status.Errorf(codes.FailedPrecondition,
+			"image of %s is chart-deployed: it ships only with its chart; promote and rollback refuse it", appFullName)
+	}
+	names := make([]string, 0, len(charts))
+	for _, c := range charts {
+		names = append(names, c.FullName())
+	}
+	return status.Errorf(codes.FailedPrecondition,
+		"image of %s ships only with chart %s; promote and rollback refuse it", appFullName, strings.Join(names, ", "))
 }
 
 // promotionTargetKey returns the promotion target key for artifact; binaries
@@ -378,6 +381,15 @@ func (s *PromotionServer) Rollback(ctx context.Context, req *pb.RollbackRequest)
 		targetKey = repository.BinaryTargetKey(app.Domain, app.Name)
 		if kind == repository.ArtifactKindFirmware {
 			targetKey = repository.FirmwareTargetKey(app.Domain, app.Name)
+		}
+	}
+	if kind == repository.ArtifactKindImage {
+		app, aerr := s.repo.Apps().GetAppByFullName(ctx, req.OwnerFullName)
+		if aerr != nil && !errors.Is(aerr, repository.ErrNotFound) {
+			return nil, mapRepoErr(aerr)
+		}
+		if aerr == nil && repository.DerivePromotability(kind, app.DeployUnit) == repository.PromotabilityViaChart {
+			return nil, s.chartImageRefusal(ctx, app.AppID, app.FullName())
 		}
 	}
 	previous, err := s.repo.Promotions().GetPrevious(ctx, env.EnvironmentID, targetKey)

@@ -170,15 +170,24 @@ func (s *Server) verify(r *http.Request, params url.Values) bool {
 	return s.checker.Verify(signedURL, params, signature)
 }
 
-// verifyRelay checks the signature of a live connection. The call id is a
-// query parameter, and Twilio signs a GET URL either with its query in the
-// address or as parameters alongside it.
+// verifyRelay checks the signature of a live connection. Twilio signs the wss
+// address exactly as the TwiML gave it, not the https public address, and may
+// sign its query either in the address or as parameters alongside it.
 func (s *Server) verifyRelay(r *http.Request) bool {
-	query := r.URL.Query()
-	if s.verify(r, query) {
+	signature := r.Header.Get(twilio.SignatureHeader)
+	callID, err := uuid.Parse(r.URL.Query().Get(dial.CallIDQueryParam))
+	if signature == "" || err != nil {
+		return false
+	}
+	signedURL, err := s.relayURL(callID)
+	if err != nil {
+		return false
+	}
+	if s.checker.Verify(signedURL, nil, signature) {
 		return true
 	}
-	return len(query) > 0 && s.verify(r, nil)
+	base, _, _ := strings.Cut(signedURL, "?")
+	return s.checker.Verify(base, r.URL.Query(), signature)
 }
 
 // relayURL is the wss address Twilio connects to for callID.

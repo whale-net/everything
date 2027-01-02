@@ -158,9 +158,15 @@ func NewGitOpsActivities(client pb.PromotionRegistryClient, appClient pb.AppRegi
 }
 
 // RenderEnvironmentState implements Writeback. Renders top-level
-// `targetRevision: <version>` per argok8s#68 -- matching the chart version
-// promoted to in.EnvironmentKey in in.Domain.
+// `targetRevision: <version>` per argok8s#68 -- matching the current version
+// of the chart this promotion is for (in.PromotionID's chart_id), never
+// another chart in in.Domain.
 func (a *GitOpsActivities) RenderEnvironmentState(ctx context.Context, in WritebackInput) (RenderedState, error) {
+	chartID, err := promotedChartID(ctx, a.Client, in.PromotionID)
+	if err != nil {
+		return RenderedState{}, fmt.Errorf("render environment state for %s/%s: %w", in.Domain, in.EnvironmentKey, err)
+	}
+
 	resp, err := a.Client.GetEnvironmentState(ctx, &pb.GetEnvironmentStateRequest{
 		EnvironmentKey: in.EnvironmentKey,
 		Domain:         in.Domain,
@@ -169,9 +175,9 @@ func (a *GitOpsActivities) RenderEnvironmentState(ctx context.Context, in Writeb
 		return RenderedState{}, fmt.Errorf("render environment state for %s/%s (promotion %s): %w", in.Domain, in.EnvironmentKey, in.PromotionID, err)
 	}
 
-	targetRevision, chartID, found := findChartArtifact(resp.Entries)
+	targetRevision, found := findChartVersion(resp.Entries, chartID)
 	if !found {
-		return RenderedState{}, fmt.Errorf("render environment state for %s/%s: no chart artifact found in environment state", in.Domain, in.EnvironmentKey)
+		return RenderedState{}, fmt.Errorf("render environment state for %s/%s: no chart artifact for chart %q in environment state", in.Domain, in.EnvironmentKey, chartID)
 	}
 
 	chart, err := resolveChart(ctx, a.AppClient, in.Domain, chartID)

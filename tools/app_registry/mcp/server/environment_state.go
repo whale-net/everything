@@ -29,28 +29,17 @@ type EnvironmentStateEntryOut struct {
 	Name        string `json:"name"`
 	Kind        string `json:"kind"`
 	Domain      string `json:"domain"`
-	// NeverPromoted is set in target mode for environments without a current promotion.
-	NeverPromoted bool               `json:"never_promoted,omitempty"`
-	Version       string             `json:"version,omitempty"`
-	ArtifactID    string             `json:"artifact_id,omitempty"`
-	PromotionID   string             `json:"promotion_id,omitempty"`
-	Outcome       string             `json:"outcome,omitempty"`
-	IsOverride    bool               `json:"is_override,omitempty"`
-	Drift         []EnvironmentDrift `json:"drift"`
+	Version     string `json:"version,omitempty"`
+	ArtifactID  string `json:"artifact_id,omitempty"`
+	PromotionID string `json:"promotion_id,omitempty"`
+	Outcome     string `json:"outcome,omitempty"`
+	IsOverride  bool   `json:"is_override,omitempty"`
 	// SyncApplicability is observed, not_observed or not_applicable (firmware).
 	SyncApplicability string `json:"sync_applicability,omitempty"`
 	SyncStatus        string `json:"sync_status,omitempty"`
 	HealthStatus      string `json:"health_status,omitempty"`
 	OperationPhase    string `json:"operation_phase,omitempty"`
 	ObservedAt        int64  `json:"observed_at,omitempty"`
-}
-
-// EnvironmentDrift is an image promoted with override away from its chart's pin.
-type EnvironmentDrift struct {
-	AppFullName       string `json:"app_full_name"`
-	ChartPinnedDigest string `json:"chart_pinned_digest"`
-	PromotedDigest    string `json:"promoted_digest"`
-	PromotionID       string `json:"promotion_id"`
 }
 
 // Sync/health values for entries where no ArgoCD observation applies.
@@ -84,8 +73,8 @@ func registerGetEnvironmentState(srv *mcp.Server, reg *RegistryClient) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        GetEnvironmentStateToolName,
 		Annotations: ReadOnlyAnnotations(),
-		Description: "What is deployed (read-only). Pass exactly one of: `environment` (a key from list_environments, optional `domain`) for every app, chart and firmware currently promoted there, as the /deployments page column shows it; or `name` (optional `kind`) for that target in every environment in rank order, with `never_promoted` where it has no current promotion. " +
-			"Each entry has version, `artifact_id` (feeds promote's artifact_id), `promotion_id` (feeds get_promotion and get_consequence_report), `name`+`kind` (feed rollback's owner_full_name+kind), outcome (the promotion state), is_override, drift, and the registry's latest sync/health (`not_applicable` for firmware, `not_observed` before ArgoCD reports). Paged: pass `next_cursor` back as `cursor` with the same inputs.",
+		Description: "What is deployed (read-only). Pass exactly one of: `environment` (a key from list_environments, optional `domain`) for every app, chart and firmware currently promoted there, as the /deployments page column shows it; or `name` (optional `kind`) for that target's current promotion in each environment, in rank order; an environment with no current promotion has no entry. " +
+			"Each entry has version, `artifact_id` (feeds promote's artifact_id), `promotion_id` (feeds get_promotion and get_consequence_report), `name`+`kind` (feed rollback's owner_full_name+kind), outcome (the promotion state), is_override, and the registry's latest sync/health (`not_applicable` for firmware, `not_observed` before ArgoCD reports). Paged: pass `next_cursor` back as `cursor` with the same inputs.",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in getEnvironmentStateIn) (*mcp.CallToolResult, getEnvironmentStateOut, error) {
 		callCtx, err := CallerContext(ctx, req)
 		if err != nil {
@@ -183,7 +172,6 @@ func readTargetAcrossEnvironments(ctx context.Context, reg *RegistryClient, in g
 			}
 		}
 		if found == nil {
-			entries = append(entries, neverPromotedEntry(env.GetKey(), target))
 			continue
 		}
 		entries = append(entries, mapEnvironmentStateEntry(env.GetKey(), target, found))
@@ -240,21 +228,6 @@ func (o envStateOwners) of(p *pb.Promotion) ResolvedTarget {
 	return o.apps[p.GetAppId()]
 }
 
-func neverPromotedEntry(envKey string, target ResolvedTarget) EnvironmentStateEntryOut {
-	out := EnvironmentStateEntryOut{
-		Environment:   envKey,
-		Name:          target.OwnerFullName,
-		Kind:          target.Kind,
-		Domain:        target.Domain,
-		NeverPromoted: true,
-		Drift:         []EnvironmentDrift{},
-	}
-	if target.Kind == "firmware" {
-		setEnvStateNotApplicable(&out)
-	}
-	return out
-}
-
 func mapEnvironmentStateEntry(envKey string, owner ResolvedTarget, e *pb.EnvironmentStateEntry) EnvironmentStateEntryOut {
 	p := e.GetPromotion()
 	kind := owner.Kind
@@ -271,21 +244,12 @@ func mapEnvironmentStateEntry(envKey string, owner ResolvedTarget, e *pb.Environ
 		PromotionID: p.GetPromotionId(),
 		Outcome:     promotionStateName(p.GetState()),
 		IsOverride:  p.GetIsOverride(),
-		Drift:       make([]EnvironmentDrift, 0, len(e.GetDrift())),
 	}
 	if out.Version == "" {
 		out.Version = e.GetArtifact().GetVersion()
 	}
 	if out.ArtifactID == "" {
 		out.ArtifactID = e.GetArtifact().GetArtifactId()
-	}
-	for _, d := range e.GetDrift() {
-		out.Drift = append(out.Drift, EnvironmentDrift{
-			AppFullName:       d.GetAppFullName(),
-			ChartPinnedDigest: d.GetChartPinnedDigest(),
-			PromotedDigest:    d.GetPromotedDigest(),
-			PromotionID:       d.GetPromotionId(),
-		})
 	}
 	ls := e.GetLatestSync()
 	switch {

@@ -163,6 +163,28 @@ func TestListQueuesToolCallsQueuesRouteAndPassesBodyThrough(t *testing.T) {
 	}
 }
 
+// An incomplete list carries the checked-incomplete sentence to the agent
+// unchanged, with no queue or channel named.
+func TestListQueuesToolPassesIncompleteListSentenceThrough(t *testing.T) {
+	const incompleteBody = `{"code":"ok","items":[],"message":"There are no queues you can join right now. Slack could not be checked, so this list may be incomplete."}`
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, incompleteBody)
+	}))
+	t.Cleanup(ts.Close)
+	spec := ListQueuesTool(NewQueueClient(ts.URL, queueClientTestToken))
+	got, err := spec.Handler(context.Background(), queueClientTestPerson(), json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatalf("Handler: %v", err)
+	}
+	if got != incompleteBody {
+		t.Errorf("Handler text = %q, want %q", got, incompleteBody)
+	}
+	if !strings.Contains(got, "Slack could not be checked, so this list may be incomplete.") {
+		t.Errorf("Handler text %q lacks the checked-incomplete sentence", got)
+	}
+}
+
 // Undeclared inputs are refused before the queue API is touched.
 func TestListQueuesToolRefusesUndeclaredInputsWithoutCallingQueueAPI(t *testing.T) {
 	capture := &queueClientCapture{}

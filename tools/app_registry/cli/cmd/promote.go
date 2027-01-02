@@ -26,7 +26,7 @@ func promoteIdempotencyKey(key string) string {
 
 func newPromoteCmd() *cobra.Command {
 	var env, reason, kind string
-	var allowOverride, dryRun bool
+	var dryRun bool
 	c := &cobra.Command{
 		Use:   "promote <domain-name> <version>",
 		Short: "Promote an artifact to an environment",
@@ -42,7 +42,6 @@ func newPromoteCmd() *cobra.Command {
 				Kind:           k,
 				Version:        args[1],
 				Reason:         reason,
-				AllowOverride:  allowOverride,
 				DryRun:         dryRun,
 				IdempotencyKey: promoteIdempotencyKey(idempotencyKeyFlag),
 			}
@@ -68,7 +67,6 @@ func newPromoteCmd() *cobra.Command {
 	c.Flags().StringVar(&env, "env", "", "Target environment key, e.g. prod")
 	c.Flags().StringVar(&reason, "reason", "", "Required above dev rank; recorded in the audit log")
 	c.Flags().StringVar(&kind, "kind", "image", "Artifact kind (image|chart); the owner_full_name+version pair is ambiguous without it")
-	c.Flags().BoolVar(&allowOverride, "allow-override", false, "Acknowledge promoting a VIA_CHART artifact directly")
 	c.Flags().BoolVar(&dryRun, "dry-run", false, "Compute the resulting state without writing")
 	c.Flags().StringVar(&idempotencyKeyFlag, "idempotency-key", "", "Client-generated; a UUID is generated if omitted (see ARCHITECTURE.md 'Idempotency')")
 	_ = c.MarkFlagRequired("env")
@@ -139,7 +137,6 @@ func newStatusCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				printDriftWarning(args[0], resp)
 				return printResponse(resp)
 			})
 		},
@@ -147,30 +144,6 @@ func newStatusCmd() *cobra.Command {
 	c.Flags().StringVar(&domain, "domain", "", "Filter by domain")
 	c.Flags().StringVar(&at, "at", "", "RFC3339 timestamp; omit for current state")
 	return c
-}
-
-// printDriftWarning renders every DriftEntry in resp prominently, on stderr,
-// ahead of the JSON body on stdout. This exists because `status` is the
-// command that must never let a drifted environment look clean -- see
-// ARCHITECTURE.md "Promotability": an is_override image promotion that no
-// longer matches its chart's pinned digest is legal but must stay visible.
-// Written to stderr rather than folded into the JSON so `--format json`
-// output piped to a CI parser is unaffected.
-func printDriftWarning(env string, resp *pb.GetEnvironmentStateResponse) {
-	var drift []*pb.DriftEntry
-	for _, e := range resp.GetEntries() {
-		drift = append(drift, e.GetDrift()...)
-	}
-	if len(drift) == 0 {
-		fmt.Fprintf(os.Stderr, "status: no drift detected in %q\n", env)
-		return
-	}
-	fmt.Fprintf(os.Stderr, "\n*** DRIFT DETECTED in %q: %d entr(y/ies) do not match their chart's pinned digest ***\n", env, len(drift))
-	for _, d := range drift {
-		fmt.Fprintf(os.Stderr, "  - %s: chart pins %s, but promotion %s put %s live\n",
-			d.GetAppFullName(), d.GetChartPinnedDigest(), d.GetPromotionId(), d.GetPromotedDigest())
-	}
-	fmt.Fprintln(os.Stderr)
 }
 
 func newHistoryCmd() *cobra.Command {

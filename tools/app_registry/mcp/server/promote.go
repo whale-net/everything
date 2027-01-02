@@ -17,12 +17,11 @@ import (
 const PromoteToolName = "promote"
 
 type promoteIn struct {
-	ArtifactID          string `json:"artifact_id" jsonschema:"artifact to promote, exactly as get_release returns it in a target's artifact_id"`
-	Environment         string `json:"environment" jsonschema:"environment key to promote into, e.g. dev, staging, prod"`
-	Reason              string `json:"reason,omitempty" jsonschema:"why; the registry requires a non-empty reason for environments above dev"`
-	IdempotencyKey      string `json:"idempotency_key" jsonschema:"client-generated key; retrying with the same key returns the original promotion"`
-	AcknowledgeOverride bool   `json:"acknowledge_override,omitempty" jsonschema:"set true to proceed when the preview says an override is required (image of a chart-deployed app)"`
-	ConfirmationToken   string `json:"confirmation_token,omitempty" jsonschema:"token from the preview call; omit to get a preview without changing anything"`
+	ArtifactID        string `json:"artifact_id" jsonschema:"artifact to promote, exactly as get_release returns it in a target's artifact_id"`
+	Environment       string `json:"environment" jsonschema:"environment key to promote into, e.g. dev, staging, prod"`
+	Reason            string `json:"reason,omitempty" jsonschema:"why; the registry requires a non-empty reason for environments above dev"`
+	IdempotencyKey    string `json:"idempotency_key" jsonschema:"client-generated key; retrying with the same key returns the original promotion"`
+	ConfirmationToken string `json:"confirmation_token,omitempty" jsonschema:"token from the preview call; omit to get a preview without changing anything"`
 }
 
 // promotePreview is the from/to transition a confirmed call would make.
@@ -34,9 +33,6 @@ type promotePreview struct {
 	To          promotionRef  `json:"to"`
 	// AlreadyPromoted is true when the artifact is already current there.
 	AlreadyPromoted bool `json:"already_promoted,omitempty"`
-	// OverrideRequired means a confirmed call must set acknowledge_override.
-	OverrideRequired bool   `json:"override_required,omitempty"`
-	OverrideReason   string `json:"override_reason,omitempty"`
 }
 
 // promotionRef names one artifact version in a transition.
@@ -58,10 +54,6 @@ type promoteResult struct {
 }
 
 type promoteOut = confirm.Outcome[promotePreview, promoteResult]
-
-// ErrOverrideNotAcknowledged refuses a confirmed promote that needs an
-// override without acknowledge_override; nothing is written.
-var ErrOverrideNotAcknowledged = errors.New("app-registry mcp: override required but not acknowledged")
 
 func registerPromote(srv *mcp.Server, reg *RegistryClient, uiBaseURL string, confirmer *confirm.Confirmer, logger *slog.Logger) {
 	mcp.AddTool(srv, &mcp.Tool{
@@ -88,20 +80,18 @@ func registerPromote(srv *mcp.Server, reg *RegistryClient, uiBaseURL string, con
 	})
 }
 
-// previewPromote is a dry-run Promote as the caller; it writes nothing. An
-// image of a chart-deployed app is dry-run with allow_override so the
-// preview still shows the transition, flagged as needing acknowledgement.
+// previewPromote is a dry-run Promote as the caller; it writes nothing. The
+// registry refuses an image that ships only with its chart, and that refusal
+// comes back as the preview's error, naming the owning chart.
 func previewPromote(ctx context.Context, reg *RegistryClient, in promoteIn) (promotePreview, error) {
 	art, err := lookupArtifact(ctx, reg, in.ArtifactID)
 	if err != nil {
 		return promotePreview{}, err
 	}
-	overrideReason := overrideRequiredReason(art)
 	resp, err := reg.Promotion.Promote(ctx, &pb.PromoteRequest{
 		EnvironmentKey: in.Environment,
 		ArtifactId:     art.GetArtifactId(),
 		Reason:         in.Reason,
-		AllowOverride:  overrideReason != "",
 		DryRun:         true,
 		IdempotencyKey: in.IdempotencyKey,
 	})
@@ -109,13 +99,11 @@ func previewPromote(ctx context.Context, reg *RegistryClient, in promoteIn) (pro
 		return promotePreview{}, fmt.Errorf("app-registry-api Promote(dry_run, %q -> %q): %w", in.ArtifactID, in.Environment, err)
 	}
 	p := promotePreview{
-		Environment:      in.Environment,
-		Repository:       art.GetRepository(),
-		Kind:             kindName(art.GetKind()),
-		To:               refOf(resp.GetPromotion()),
-		AlreadyPromoted:  resp.GetAlreadyPromoted(),
-		OverrideRequired: overrideReason != "",
-		OverrideReason:   overrideReason,
+		Environment:     in.Environment,
+		Repository:      art.GetRepository(),
+		Kind:            kindName(art.GetKind()),
+		To:              refOf(resp.GetPromotion()),
+		AlreadyPromoted: resp.GetAlreadyPromoted(),
 	}
 	if p.To.ArtifactID == "" {
 		p.To = promotionRef{ArtifactID: art.GetArtifactId(), Version: art.GetVersion(), Digest: art.GetDigest()}
@@ -127,23 +115,13 @@ func previewPromote(ctx context.Context, reg *RegistryClient, in promoteIn) (pro
 	return p, nil
 }
 
-// performPromote is the confirmed Promote as the caller. When an override
-// is required but not acknowledged it refuses before any write.
+// performPromote is the confirmed Promote as the caller. It never sets
+// allow_override, so the registry's in-chart refusal returns before any write.
 func performPromote(ctx context.Context, reg *RegistryClient, uiBaseURL string, logger *slog.Logger, in promoteIn) (promoteResult, error) {
-	if !in.AcknowledgeOverride {
-		art, err := lookupArtifact(ctx, reg, in.ArtifactID)
-		if err != nil {
-			return promoteResult{}, err
-		}
-		if why := overrideRequiredReason(art); why != "" {
-			return promoteResult{}, fmt.Errorf("%w: %s; preview and confirm again with acknowledge_override=true", ErrOverrideNotAcknowledged, why)
-		}
-	}
 	resp, err := reg.Promotion.Promote(ctx, &pb.PromoteRequest{
 		EnvironmentKey: in.Environment,
 		ArtifactId:     in.ArtifactID,
 		Reason:         in.Reason,
-		AllowOverride:  in.AcknowledgeOverride,
 		IdempotencyKey: in.IdempotencyKey,
 	})
 	if err != nil {
@@ -195,17 +173,6 @@ func lookupArtifact(ctx context.Context, reg *RegistryClient, artifactID string)
 		return nil, fmt.Errorf("app-registry-api GetArtifact(%q): no artifact returned", artifactID)
 	}
 	return resp.GetArtifact(), nil
-}
-
-// overrideRequiredReason mirrors the UI promote page's RequireOverride: an
-// artifact promotable only via its chart needs an acknowledged override.
-// Empty when no override is needed.
-func overrideRequiredReason(a *pb.Artifact) string {
-	if a.GetPromotability() != pb.Promotability_PROMOTABILITY_VIA_CHART {
-		return ""
-	}
-	return fmt.Sprintf("artifact %s (%s %s) belongs to a chart-deployed app; promoting it directly bypasses its chart and is recorded as an override, reported as drift against the chart's pinned digest",
-		a.GetArtifactId(), a.GetRepository(), a.GetVersion())
 }
 
 func refOf(p *pb.Promotion) promotionRef {
