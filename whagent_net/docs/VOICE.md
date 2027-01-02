@@ -73,6 +73,19 @@ Search the worker log for the message `speech cost still unknown after 24 hours`
 Each matching entry carries `record_id`, `session_id`, `model`, `direction`,
 `requested_at`, and `generation_id` when the record has one.
 
+Before flagging, each run fills costs that became available since the last
+check. On the same schedule the worker lists every `speech_usage` record
+whose `cost_usd` is still `NULL` and that has a `generation_id`, whatever its
+age, asks OpenRouter's generation endpoint (`GET /generation?id=<id>`) for
+`total_cost`, and stores a reported cost (including `0`) on the same row.
+Nothing is ever estimated. A record whose cost is not available yet (404, or
+no `total_cost`) stays `NULL` and is tried again on the next run. Records
+without a generation id cannot be filled this way and remain unknown. Rate
+limits are waited out with the server's `Retry-After`, and one record's
+failure does not stop the others. Each run logs at INFO with the filled and
+still-unknown counts; failed lookups log at WARNING without the response
+body.
+
 ### Cost page
 
 The cost page's "/cost" Speech section comes from `GetSpeechReport` and
