@@ -427,7 +427,7 @@ client must wait for `response.created` and ask again when it does not come.
   measured: the first successful lookups were between 11 s and 2 min 31 s after
   a run began, which only bounds the delay.
 - The charges of all 17 runs add up to the key's own usage total: both read USD
-  0.438237 at 05:20:20 UTC, about seven minutes after the last connection
+  0.438237 at 05:20:20 UTC, over seven minutes after the last connection
   closed. The key's total can lag: before runs 6, 9-11 and 13-15 it still
   missed one or more earlier charges.
 - Price: USD 0.08 per minute, billed by the millisecond, plus a small token
