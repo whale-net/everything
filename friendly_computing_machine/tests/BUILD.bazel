@@ -708,7 +708,10 @@ py_test(
     ],
     data = ["//friendly_computing_machine/src/migrations:migration_versions"],
     tags = ["fcm-postgres"],
-    deps = ["//friendly_computing_machine/src:fcm_lib"],
+    deps = [
+        "//friendly_computing_machine/src:fcm_lib",
+        "//friendly_computing_machine/src/migrations:migrations",
+    ],
 )
 
 # Background workers and utilities resolving Slack client by team_id and
