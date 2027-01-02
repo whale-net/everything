@@ -278,3 +278,19 @@ Anyone who may read a session can play a stored reply aloud from the play
 control on each assistant reply. The page keeps one audio element for all
 playback, outside `#transcript`, so live transcript updates never interrupt
 it. Two tabs on one session may both play; that is accepted.
+
+A reply cannot be read aloud when a speech request fails, the audio cannot
+be decoded, or no sound has started within 60 seconds of a part being needed.
+Only that reply shows "Could not be read aloud" and a Retry button beside its
+play control, with the route's plain error sentence when it sent one (for
+example that no provider meets the deployment's restriction). Its text, the
+composer and the session are unchanged, and the player keeps the failure
+across transcript updates. A timeout aborts the request, and a late answer
+plays nothing; a part that plays for more than 60 seconds is not a failure.
+Retry resumes at the start of the first part not heard to its end and requests
+the remaining parts from there; parts already heard are neither played nor
+requested again. Retrying is a new speech request and is charged again, and
+it counts as starting a reply, so it stops any other reply and is disabled
+while recording. The failed state clears once playback starts, and pressing
+the reply's play control instead starts again from the beginning. Changes are
+announced to screen readers.

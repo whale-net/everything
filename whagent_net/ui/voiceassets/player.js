@@ -17,12 +17,17 @@ export const PLAYBACK_OUTCOMES = Object.freeze({
 export const REPLY_PLAY_SELECTOR = "[data-reply-play]";
 export const RECORDING_START_EVENT = "voice:recording-start";
 export const RECORDING_END_EVENT = "voice:recording-end";
+export const REPLY_PART_TIMEOUT_MS = 60 * 1000;
 
+const REPLY_FAILURE_SELECTOR = "[data-reply-failure]";
+const REPLY_RETRY_SELECTOR = "[data-reply-retry]";
+const FAILURE_TEMPLATE_SELECTOR = "[data-reply-failure-template]";
 const PLAY_LABEL = "Read this reply aloud";
 const STOP_LABEL = "Stop reading";
 const PLAY_TEXT = "Read aloud";
 const STOP_TEXT = "Stop reading";
 const FAILED_MESSAGE = "Could not be read aloud.";
+const FAILURE_TEXT = "Could not be read aloud";
 const SIGNIN_MESSAGE =
   "You were redirected to sign in. Sign in again, then try again.";
 
@@ -67,6 +72,33 @@ function parseDone(response) {
   return headerValue(response, "X-Speech-Done").trim().toLowerCase() === "true";
 }
 
+// readErrorDetail reads the route's {"error": "<plain sentence>"} body.
+async function readErrorDetail(response) {
+  if (!response) return "";
+  try {
+    if (typeof response.json === "function") {
+      const data = await response.json();
+      if (data && typeof data.error === "string") return data.error.trim();
+      return "";
+    }
+    if (typeof response.text === "function") {
+      const text = await response.text();
+      if (!text) return "";
+      const data = JSON.parse(text);
+      if (data && typeof data.error === "string") return data.error.trim();
+    }
+  } catch {
+    // A body without a JSON sentence adds no detail to the failure.
+  }
+  return "";
+}
+
+function resolveTimer(deps, key) {
+  if (hasOwn(deps, key)) return deps[key];
+  const raw = globalThis[key];
+  return typeof raw === "function" ? raw.bind(globalThis) : null;
+}
+
 export function createPlayer(deps = {}) {
   const audio = deps.audio || null;
   const fetchFn =
@@ -77,6 +109,8 @@ export function createPlayer(deps = {}) {
   const clock = typeof deps.clock === "function" ? deps.clock : () => Date.now();
   const doc = deps.document || null;
   const sessionId = String(deps.sessionId || "");
+  const setTimer = resolveTimer(deps, "setTimeout");
+  const clearTimer = resolveTimer(deps, "clearTimeout");
   const AbortControllerCtor =
     deps.AbortController ||
     (typeof globalThis.AbortController === "function"
@@ -100,6 +134,8 @@ export function createPlayer(deps = {}) {
 
   const listeners = new Set();
   const docListeners = [];
+  const failures = new Map();
+  const failureNodes = new Map();
   let active = null;
   let generation = 0;
   let recording = false;
@@ -132,9 +168,149 @@ export function createPlayer(deps = {}) {
     return button.getAttribute("data-reply-event-id") || "";
   }
 
-  function closestReplyButton(node) {
+  function closestMatch(node, selector) {
     if (!node || typeof node.closest !== "function") return null;
-    return node.closest(REPLY_PLAY_SELECTOR);
+    return node.closest(selector);
+  }
+
+  function closestReplyButton(node) {
+    return closestMatch(node, REPLY_PLAY_SELECTOR);
+  }
+
+  function createFailureNode(eventId) {
+    if (!doc) return null;
+    let template = deps.failureTemplate || null;
+    if (!template && typeof doc.querySelector === "function") {
+      try {
+        template = doc.querySelector(FAILURE_TEMPLATE_SELECTOR);
+      } catch {
+        template = null;
+      }
+    }
+    let node = null;
+    if (template && template.content && typeof template.content.querySelector === "function") {
+      const root = template.content.querySelector(REPLY_FAILURE_SELECTOR);
+      if (root && typeof root.cloneNode === "function") node = root.cloneNode(true);
+    }
+    if (!node && typeof doc.createElement === "function") {
+      node = doc.createElement("span");
+      node.setAttribute("data-reply-failure", "");
+      node.setAttribute("role", "alert");
+      const textEl = doc.createElement("span");
+      textEl.setAttribute("data-reply-failure-message", "");
+      textEl.textContent = FAILURE_TEXT;
+      node.appendChild(textEl);
+      const detailEl = doc.createElement("span");
+      detailEl.setAttribute("data-reply-failure-detail", "");
+      detailEl.hidden = true;
+      node.appendChild(detailEl);
+      const retryEl = doc.createElement("button");
+      retryEl.setAttribute("type", "button");
+      retryEl.setAttribute("data-reply-retry", "");
+      retryEl.textContent = "Retry";
+      node.appendChild(retryEl);
+    }
+    if (!node) return null;
+    if (typeof node.setAttribute === "function") {
+      node.setAttribute("data-reply-event-id", eventId);
+    }
+    return node;
+  }
+
+  function updateFailureNode(node, eventId, failure) {
+    if (!node) return;
+    if (typeof node.setAttribute === "function") {
+      node.setAttribute("data-reply-event-id", eventId);
+    }
+    const detail = failure && failure.detail ? failure.detail : "";
+    let detailEl = null;
+    let retryEl = null;
+    if (typeof node.querySelector === "function") {
+      detailEl = node.querySelector("[data-reply-failure-detail]");
+      retryEl = node.querySelector(REPLY_RETRY_SELECTOR);
+    }
+    if (detailEl) {
+      detailEl.textContent = detail;
+      try {
+        detailEl.hidden = detail === "";
+      } catch {
+        // ignore
+      }
+    }
+    if (retryEl) retryEl.disabled = recording;
+  }
+
+  function detachFailureNode(node) {
+    if (!node) return;
+    const parent = node.parentNode || null;
+    if (parent && typeof parent.removeChild === "function") {
+      try {
+        parent.removeChild(node);
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  function placeFailureNode(button, node) {
+    if (!button || !node) return;
+    const parent = button.parentNode || null;
+    if (!parent || typeof parent.insertBefore !== "function") return;
+    const next = typeof button.nextSibling !== "undefined" ? button.nextSibling : null;
+    if (node.parentNode === parent && next === node) return;
+    try {
+      parent.insertBefore(node, next);
+    } catch {
+      // Placement is best-effort.
+    }
+  }
+
+  function clearFailure(eventId) {
+    if (!failures.has(eventId)) return;
+    failures.delete(eventId);
+    const node = failureNodes.get(eventId);
+    if (node) {
+      detachFailureNode(node);
+      failureNodes.delete(eventId);
+    }
+  }
+
+  function recordFailure(eventId, detail, offset) {
+    if (!eventId) return;
+    failures.set(eventId, {
+      detail: detail || "",
+      offset: typeof offset === "number" && offset >= 0 ? offset : 0,
+    });
+  }
+
+  function renderFailureNodes() {
+    if (!doc || typeof doc.querySelectorAll !== "function") return;
+    const buttons = doc.querySelectorAll(REPLY_PLAY_SELECTOR);
+    const buttonByEvent = new Map();
+    for (let i = 0; i < buttons.length; i++) {
+      const id = eventIdOf(buttons[i]);
+      if (id && !buttonByEvent.has(id)) buttonByEvent.set(id, buttons[i]);
+    }
+    for (const [eventId, node] of failureNodes) {
+      if (!failures.has(eventId)) {
+        detachFailureNode(node);
+        failureNodes.delete(eventId);
+      } else if (!buttonByEvent.has(eventId)) {
+        detachFailureNode(node);
+      }
+    }
+    for (const [eventId, failure] of failures) {
+      const button = buttonByEvent.get(eventId);
+      if (!button) continue;
+      let node = failureNodes.get(eventId);
+      if (!node) {
+        node = createFailureNode(eventId);
+        if (!node) continue;
+        failureNodes.set(eventId, node);
+      }
+      updateFailureNode(node, eventId, failure);
+      placeFailureNode(button, node);
+    }
   }
 
   function activeEventId() {
@@ -174,6 +350,7 @@ export function createPlayer(deps = {}) {
         focusTarget = button;
       }
     }
+    renderFailureNodes();
     if (
       focusTarget &&
       typeof focusTarget.focus === "function" &&
@@ -230,8 +407,56 @@ export function createPlayer(deps = {}) {
     }
   }
 
+  function clearPartTimer(token) {
+    if (!token) return;
+    if (token.partTimer != null && typeof clearTimer === "function") {
+      try {
+        clearTimer(token.partTimer);
+      } catch {
+        // ignore
+      }
+    }
+    token.partTimer = null;
+  }
+
+  function armPartTimer(token, offset) {
+    if (!token) return;
+    clearPartTimer(token);
+    token.neededOffset = offset;
+    if (typeof setTimer !== "function") return;
+    try {
+      const timer = setTimer(() => {
+        token.partTimer = null;
+        if (active !== token || token.aborted) return;
+        if (token.neededOffset !== offset) return;
+        abortInFlight(token);
+        failActive(token, FAILED_MESSAGE, "");
+      }, REPLY_PART_TIMEOUT_MS);
+      // Node's timer handle exposes unref; browser timers do not.
+      if (timer && typeof timer.unref === "function") timer.unref();
+      token.partTimer = timer;
+    } catch {
+      token.partTimer = null;
+    }
+  }
+
+  function markSoundStarted(token, part) {
+    if (active !== token || token.aborted) return;
+    const offset =
+      part && typeof part.offset === "number" ? part.offset : token.neededOffset;
+    if (token.neededOffset !== null && offset !== token.neededOffset) return;
+    clearPartTimer(token);
+    token.neededOffset = null;
+    if (failures.has(token.eventId)) {
+      clearFailure(token.eventId);
+      sync();
+    }
+  }
+
   function clearToken(token) {
     token.aborted = true;
+    clearPartTimer(token);
+    token.neededOffset = null;
     abortInFlight(token);
     releasePart(token.currentPart);
     releasePart(token.bufferedPart);
@@ -250,13 +475,15 @@ export function createPlayer(deps = {}) {
     emitOutcome(eventId, outcome);
   }
 
-  function failActive(token, text) {
+  function failActive(token, text, detail) {
     if (active !== token || token.aborted) return;
     const eventId = token.eventId;
+    const resumeOffset = token.resumeOffset;
     clearToken(token);
     active = null;
     message = text || FAILED_MESSAGE;
     resetAudio();
+    recordFailure(eventId, detail || "", resumeOffset);
     sync();
     emitOutcome(eventId, PLAYBACK_OUTCOMES.FAILED);
   }
@@ -286,16 +513,23 @@ export function createPlayer(deps = {}) {
       try {
         played = typeof audio.play === "function" ? audio.play() : undefined;
       } catch {
-        failActive(token, FAILED_MESSAGE);
+        failActive(token, FAILED_MESSAGE, "");
         return;
       }
-      if (played && typeof played.catch === "function") {
-        played.catch(() => {
-          if (active === token && !token.aborted) {
-            failActive(token, FAILED_MESSAGE);
-          }
-        });
+      if (played && typeof played.then === "function") {
+        played.then(
+          () => markSoundStarted(token, part),
+          () => {
+            if (active === token && !token.aborted) {
+              failActive(token, FAILED_MESSAGE, "");
+            }
+          },
+        );
+      } else {
+        markSoundStarted(token, part);
       }
+    } else {
+      markSoundStarted(token, part);
     }
     if (!part.isLast) {
       requestPart(token, part.nextOffset);
@@ -306,7 +540,7 @@ export function createPlayer(deps = {}) {
     if (active !== token || token.aborted) return;
     if (token.inFlight) return;
     if (!fetchFn) {
-      failActive(token, FAILED_MESSAGE);
+      failActive(token, FAILED_MESSAGE, "");
       return;
     }
     let controller = null;
@@ -331,23 +565,25 @@ export function createPlayer(deps = {}) {
       });
     } catch {
       token.inFlight = null;
-      failActive(token, FAILED_MESSAGE);
+      failActive(token, FAILED_MESSAGE, "");
       return;
     }
     Promise.resolve(pending)
       .then(async (response) => {
         if (!isCurrentRequest(token, inFlight)) return;
         if (isSignInRedirect(response)) {
-          failActive(token, SIGNIN_MESSAGE);
+          failActive(token, SIGNIN_MESSAGE, SIGNIN_MESSAGE);
           return;
         }
         if (!response || !response.ok) {
-          failActive(token, FAILED_MESSAGE);
+          const detail = await readErrorDetail(response);
+          if (!isCurrentRequest(token, inFlight)) return;
+          failActive(token, FAILED_MESSAGE, detail);
           return;
         }
         const nextOffset = parseNextOffset(response);
         if (nextOffset === null) {
-          failActive(token, FAILED_MESSAGE);
+          failActive(token, FAILED_MESSAGE, "");
           return;
         }
         const isLast = parseDone(response);
@@ -355,7 +591,9 @@ export function createPlayer(deps = {}) {
         try {
           blob = await response.blob();
         } catch {
-          if (isCurrentRequest(token, inFlight)) failActive(token, FAILED_MESSAGE);
+          if (isCurrentRequest(token, inFlight)) {
+            failActive(token, FAILED_MESSAGE, "");
+          }
           return;
         }
         if (!isCurrentRequest(token, inFlight)) return;
@@ -364,7 +602,7 @@ export function createPlayer(deps = {}) {
         try {
           objectUrl = createObjectURL(blob);
         } catch {
-          failActive(token, FAILED_MESSAGE);
+          failActive(token, FAILED_MESSAGE, "");
           return;
         }
         const part = {
@@ -384,7 +622,7 @@ export function createPlayer(deps = {}) {
       .catch(() => {
         if (!isCurrentRequest(token, inFlight)) return;
         token.inFlight = null;
-        failActive(token, FAILED_MESSAGE);
+        failActive(token, FAILED_MESSAGE, "");
       });
   }
 
@@ -393,11 +631,16 @@ export function createPlayer(deps = {}) {
     if (!token || token.aborted) return;
     const finishedPart = token.currentPart;
     token.currentPart = null;
+    clearPartTimer(token);
     resetAudio();
-    if (finishedPart) releasePart(finishedPart);
+    if (finishedPart) {
+      token.resumeOffset = finishedPart.nextOffset;
+      releasePart(finishedPart);
+    }
     if (token.bufferedPart) {
       const next = token.bufferedPart;
       token.bufferedPart = null;
+      if (finishedPart) armPartTimer(token, next.offset);
       startPart(token, next);
       return;
     }
@@ -406,18 +649,23 @@ export function createPlayer(deps = {}) {
       return;
     }
     token.state = PLAYER_STATES.LOADING;
+    if (finishedPart) armPartTimer(token, finishedPart.nextOffset);
     sync();
+  }
+
+  function handleAudioPlaying() {
+    const token = active;
+    if (!token || token.aborted) return;
+    markSoundStarted(token, token.currentPart);
   }
 
   function handleAudioError() {
     const token = active;
     if (!token || token.aborted || !token.currentPart) return;
-    failActive(token, FAILED_MESSAGE);
+    failActive(token, FAILED_MESSAGE, "");
   }
 
-  function playReply(eventId) {
-    if (!eventId || recording) return;
-    if (active) finishActive(PLAYBACK_OUTCOMES.STOPPED);
+  function startReply(eventId, startOffset) {
     const token = {
       id: ++generation,
       eventId,
@@ -427,11 +675,31 @@ export function createPlayer(deps = {}) {
       bufferedPart: null,
       inFlight: null,
       finishedAll: false,
+      resumeOffset: startOffset,
+      neededOffset: null,
+      partTimer: null,
     };
     active = token;
     message = "";
     sync();
-    requestPart(token, 0);
+    armPartTimer(token, startOffset);
+    requestPart(token, startOffset);
+  }
+
+  function playReply(eventId) {
+    if (!eventId || recording) return;
+    if (active) finishActive(PLAYBACK_OUTCOMES.STOPPED);
+    startReply(eventId, 0);
+  }
+
+  function retryReply(eventId, offset) {
+    if (!eventId || recording) return;
+    if (active) finishActive(PLAYBACK_OUTCOMES.STOPPED);
+    const startOffset =
+      typeof offset === "number" && Number.isInteger(offset) && offset >= 0
+        ? offset
+        : 0;
+    startReply(eventId, startOffset);
   }
 
   function stop() {
@@ -441,6 +709,16 @@ export function createPlayer(deps = {}) {
 
   function handleClick(event) {
     const target = event && event.target;
+    const retryButton = closestMatch(target, REPLY_RETRY_SELECTOR);
+    if (retryButton) {
+      if (typeof event.preventDefault === "function") event.preventDefault();
+      const failureRoot = closestMatch(retryButton, REPLY_FAILURE_SELECTOR);
+      const failedId = failureRoot ? eventIdOf(failureRoot) : "";
+      const failure = failedId ? failures.get(failedId) : null;
+      if (!failure || recording) return;
+      retryReply(failedId, failure.offset);
+      return;
+    }
     const button = closestReplyButton(target);
     if (!button) return;
     if (typeof event.preventDefault === "function") event.preventDefault();
@@ -495,6 +773,7 @@ export function createPlayer(deps = {}) {
   if (audio && typeof audio.addEventListener === "function") {
     audio.addEventListener("ended", handleAudioEnded);
     audio.addEventListener("error", handleAudioError);
+    audio.addEventListener("playing", handleAudioPlaying);
   }
   listenDoc("click", handleClick);
   listenDoc("focusin", handleFocusIn);
@@ -518,6 +797,11 @@ export function createPlayer(deps = {}) {
     },
     getMessage() {
       return message;
+    },
+    getReplyFailure(eventId) {
+      const failure = failures.get(eventId);
+      if (!failure) return null;
+      return { detail: failure.detail, offset: failure.offset };
     },
     isRecording() {
       return recording;
@@ -545,6 +829,7 @@ export function createPlayer(deps = {}) {
         try {
           audio.removeEventListener("ended", handleAudioEnded);
           audio.removeEventListener("error", handleAudioError);
+          audio.removeEventListener("playing", handleAudioPlaying);
         } catch {
           // ignore
         }
