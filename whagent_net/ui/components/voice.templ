@@ -68,6 +68,7 @@ templ VoiceStatus(sessionID string) {
 	<script type="module">
 		import { createRecorder, RECORDER_STATES } from "/static/voice/recorder.js";
 		import { openAudioStore } from "/static/voice/audio_store.js";
+		import { createLevelSource } from "/static/voice/level_source.js";
 		import { getPref, setPref } from "/static/voice/voice_prefs.js";
 		(function() {
 			if (window.__whagentVoiceWired) { return; }
@@ -148,6 +149,11 @@ templ VoiceStatus(sessionID string) {
 			var recorder = createRecorder({
 				sessionId: region.getAttribute("data-voice-session") || "",
 				audioStore: audioStore,
+				levelSource: function(stream) {
+					return createLevelSource(stream, {
+						AudioContext: window.AudioContext || window.webkitAudioContext,
+					});
+				},
 				MediaRecorder: window.MediaRecorder,
 				navigator: window.navigator,
 				document: document,

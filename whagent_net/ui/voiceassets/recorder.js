@@ -3,6 +3,7 @@
 // drive every state without a DOM or microphone.
 
 import { AUDIO_TTL_MS } from "./audio_store.js";
+import { AUTO_STOP_SAMPLE_MS, createSilenceDetector } from "./auto_stop.js";
 import { getPref } from "./voice_prefs.js";
 
 export const RECORDER_STATES = Object.freeze({
@@ -40,6 +41,7 @@ const NO_SPEECH_MESSAGE = "No speech was heard. Nothing was added.";
 const SIGNIN_MESSAGE =
   "You were redirected to sign in. Sign in again, then try again.";
 const LIMIT_MESSAGE = "Recording stopped at the 5-minute limit.";
+const AUTO_STOP_MESSAGE = "Recording stopped because you stopped speaking.";
 const ADDED_MESSAGE = "Transcription added.";
 const KEPT_WAITING_MESSAGE = "A saved recording is waiting to be transcribed.";
 const KEPT_FIRST_MESSAGE =
@@ -133,7 +135,9 @@ function stopStreamTracks(stream) {
  * getUserMedia/mediaDevices), document (for dispatching DOM events),
  * fetch, now, setTimeout, clearTimeout. Optional getTextarea resolves the
  * current composer textarea (looked up on every insertion so a composer
- * swap keeps working); onChange receives state updates.
+ * swap keeps working); onChange receives state updates. Optional
+ * levelSource(stream) returns { sample(), close() } for auto-stop and is
+ * closed on every recording end path.
  */
 export function createRecorder(deps = {}) {
   const doc = resolveDep(deps, "document", "document");
@@ -150,6 +154,8 @@ export function createRecorder(deps = {}) {
   const audioStore = deps.audioStore || null;
   let audioStoreUsable = Boolean(audioStore);
   const readPref = typeof deps.getPref === "function" ? deps.getPref : getPref;
+  const levelSourceFactory =
+    typeof deps.levelSource === "function" ? deps.levelSource : null;
 
   let state = {
     status: RECORDER_STATES.IDLE,
@@ -170,6 +176,9 @@ export function createRecorder(deps = {}) {
   let chunks = [];
   let tickTimer = null;
   let limitTimer = null;
+  let levelTimer = null;
+  let levelHandle = null;
+  let silenceDetector = null;
   let activeTake = null;
   let activeUpload = null;
   let keptRecording = null;
@@ -269,6 +278,27 @@ export function createRecorder(deps = {}) {
       }
     }
     limitTimer = null;
+    if (levelTimer != null && typeof clearTimer === "function") {
+      try {
+        clearTimer(levelTimer);
+      } catch {
+        // ignore
+      }
+    }
+    levelTimer = null;
+  }
+
+  function closeLevelSource() {
+    const handle = levelHandle;
+    levelHandle = null;
+    silenceDetector = null;
+    if (handle && typeof handle.close === "function") {
+      try {
+        handle.close();
+      } catch {
+        // Releasing the analyser is best-effort.
+      }
+    }
   }
 
   function scheduleTimer(fn, ms) {
@@ -444,6 +474,46 @@ export function createRecorder(deps = {}) {
     stopRecording(take);
   }
 
+  function triggerAutoStop(take) {
+    if (
+      activeTake !== take ||
+      take.cancelled ||
+      take.failed ||
+      take.limitReached ||
+      take.autoStopped
+    ) {
+      return;
+    }
+    take.autoStopped = true;
+    patchState({ message: AUTO_STOP_MESSAGE });
+    stopRecording(take);
+  }
+
+  function scheduleLevelSampling(take) {
+    if (!levelHandle || !silenceDetector) return;
+    const handle = levelHandle;
+    const detector = silenceDetector;
+    const sample = () => {
+      levelTimer = null;
+      if (activeTake !== take || take.autoStopped || take.limitReached) return;
+      const at = nowMs();
+      let level = 0;
+      try {
+        level = handle.sample();
+      } catch {
+        level = 0;
+      }
+      if (activeTake !== take || levelHandle !== handle) return;
+      detector.feed(level, at);
+      if (detector.shouldStop(at)) {
+        triggerAutoStop(take);
+        return;
+      }
+      levelTimer = scheduleTimer(sample, AUTO_STOP_SAMPLE_MS);
+    };
+    levelTimer = scheduleTimer(sample, AUTO_STOP_SAMPLE_MS);
+  }
+
   function stopRecording(take) {
     clearTimers();
     if (!mediaRecorder) {
@@ -580,7 +650,7 @@ export function createRecorder(deps = {}) {
     finishUpload(upload);
     setStatus(RECORDER_STATES.MESSAGE_SHOWN, {
       error: code,
-      message: joinMessages(upload.limitMessage, message),
+      message: joinMessages(upload.noticeMessage, message),
       limitReached: upload.limitReached,
       canRetry: keptRecording != null,
     });
@@ -589,7 +659,7 @@ export function createRecorder(deps = {}) {
   function finishUploadSuccess(upload) {
     finishUpload(upload);
     removeKeptMemory();
-    const message = joinMessages(upload.limitMessage, ADDED_MESSAGE);
+    const message = joinMessages(upload.noticeMessage, ADDED_MESSAGE);
     const finalize = () => {
       if (disposed) return;
       setStatus(RECORDER_STATES.MESSAGE_SHOWN, {
@@ -622,7 +692,7 @@ export function createRecorder(deps = {}) {
     abortUpload(upload);
     setStatus(RECORDER_STATES.MESSAGE_SHOWN, {
       error: "timeout",
-      message: joinMessages(upload.limitMessage, TIMEOUT_MESSAGE),
+      message: joinMessages(upload.noticeMessage, TIMEOUT_MESSAGE),
       limitReached: upload.limitReached,
       canRetry: keptRecording != null,
     });
@@ -684,12 +754,17 @@ export function createRecorder(deps = {}) {
     finishUploadSuccess(upload);
   }
 
+  function takeNotice(take) {
+    if (take && take.limitReached) return LIMIT_MESSAGE;
+    if (take && take.autoStopped) return AUTO_STOP_MESSAGE;
+    return "";
+  }
+
   function markTranscribing(take) {
     const limitReached = !!(take && take.limitReached);
-    const limitMessage = limitReached ? LIMIT_MESSAGE : "";
     setStatus(RECORDER_STATES.TRANSCRIBING, {
       error: "",
-      message: limitMessage,
+      message: takeNotice(take),
       limitReached,
       elapsedMs: limitReached ? RECORDING_MAX_MS : state.elapsedMs,
     });
@@ -727,13 +802,12 @@ export function createRecorder(deps = {}) {
 
   function beginUpload(blob, mimeType, take, statusAlreadySet) {
     const limitReached = !!(take && take.limitReached);
-    const limitMessage = limitReached ? LIMIT_MESSAGE : "";
     const upload = {
       done: false,
       controller: null,
       timer: null,
       limitReached,
-      limitMessage,
+      noticeMessage: takeNotice(take),
     };
     activeUpload = upload;
 
@@ -782,6 +856,7 @@ export function createRecorder(deps = {}) {
     if (activeTake !== take) return;
     activeTake = null;
     clearTimers();
+    closeLevelSource();
     stopStreamTracks(stream);
     stream = null;
     const recorder = mediaRecorder;
@@ -811,6 +886,7 @@ export function createRecorder(deps = {}) {
     take.failed = true;
     activeTake = null;
     clearTimers();
+    closeLevelSource();
     stopStreamTracks(stream);
     stream = null;
     const recorder = mediaRecorder;
@@ -916,6 +992,7 @@ export function createRecorder(deps = {}) {
       started: false,
       endDispatched: false,
       limitReached: false,
+      autoStopped: false,
       mimeType,
       startedAt: 0,
     };
@@ -980,6 +1057,14 @@ export function createRecorder(deps = {}) {
     }
 
     take.started = true;
+    silenceDetector = createSilenceDetector();
+    if (levelSourceFactory) {
+      try {
+        levelHandle = levelSourceFactory(stream);
+      } catch {
+        levelHandle = null;
+      }
+    }
     setStatus(RECORDER_STATES.RECORDING, {
       error: "",
       message: "",
@@ -988,6 +1073,7 @@ export function createRecorder(deps = {}) {
     });
     dispatchDomEvent(RECORDING_START_EVENT);
     scheduleRecordingTimers(take);
+    scheduleLevelSampling(take);
     return getState();
   }
 
@@ -1021,6 +1107,7 @@ export function createRecorder(deps = {}) {
     take.cancelled = true;
     activeTake = null;
     clearTimers();
+    closeLevelSource();
     stopStreamTracks(stream);
     stream = null;
     const recorder = mediaRecorder;
@@ -1118,6 +1205,7 @@ export function createRecorder(deps = {}) {
       const take = activeTake;
       take.cancelled = true;
       activeTake = null;
+      closeLevelSource();
       stopStreamTracks(stream);
       stream = null;
       const recorder = mediaRecorder;
@@ -1141,6 +1229,7 @@ export function createRecorder(deps = {}) {
       });
       return;
     }
+    closeLevelSource();
     stopStreamTracks(stream);
     stream = null;
   }

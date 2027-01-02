@@ -2,6 +2,11 @@ import assert from "node:assert/strict";
 
 import { AUDIO_TTL_MS } from "./audio_store.js";
 import {
+  AUTO_STOP_SAMPLE_MS,
+  AUTO_STOP_SILENCE_MS,
+  AUTO_STOP_SPEECH_LEVEL,
+} from "./auto_stop.js";
+import {
   AUDIO_BITS_PER_SECOND,
   MIME_PREFERENCES,
   RECORDER_STATES,
@@ -259,6 +264,26 @@ function makeStream() {
   };
 }
 
+function makeScriptedLevelSource(levelAt) {
+  const state = { closeCalls: 0, sampleCalls: 0, stream: null };
+  return {
+    state,
+    factory(stream) {
+      state.stream = stream;
+      return {
+        sample() {
+          state.sampleCalls += 1;
+          const elapsed = state.sampleCalls * AUTO_STOP_SAMPLE_MS;
+          return levelAt(elapsed, state.sampleCalls);
+        },
+        close() {
+          state.closeCalls += 1;
+        },
+      };
+    },
+  };
+}
+
 class FakeTextarea {
   constructor(value = "") {
     this.value = value;
@@ -385,6 +410,7 @@ function buildHarness(overrides = {}) {
     now: scheduler.now,
     getTextarea: overrides.getTextarea || (() => textareaRef.current),
     onChange: (state) => onChangeStates.push(state),
+    ...(overrides.levelSource ? { levelSource: overrides.levelSource } : {}),
     ...(overrides.getPref ? { getPref: overrides.getPref } : {}),
     ...(composerForm ? { getComposerForm: () => composerForm } : {}),
   });
@@ -1277,6 +1303,352 @@ test("recording start and end events fire on stopped, cancelled, limit and error
   assert.equal(countEvents(errored, RECORDING_START_EVENT), 1);
   erroredRec.emitError();
   assert.equal(countEvents(errored, RECORDING_END_EVENT), 1, "error fires recording-end");
+});
+
+function countRecordingEvents(h, type) {
+  return h.domEvents.filter((event) => event.type === type).length;
+}
+
+test("silence auto-stop ends the recording, uploads the same bytes, inserts the text and auto-sends once", async () => {
+  const scheduler = makeClockScheduler();
+  const levels = makeScriptedLevelSource((ms) => (ms <= 500 ? 0.1 : 0));
+  const pref = makePrefHandle(true);
+  const textarea = new FakeTextarea("existing");
+  const submitted = [];
+  const composerForm = {
+    submitCalls: 0,
+    requestSubmit() {
+      this.submitCalls += 1;
+      submitted.push(textarea.value);
+    },
+  };
+  const h = buildHarness({
+    scheduler,
+    textarea,
+    levelSource: levels.factory,
+    composerForm,
+    getPref: pref.getPref,
+  });
+  const rec = await startRecording(h);
+  rec.emitChunk("one");
+  rec.emitChunk("two");
+
+  scheduler.advance(2400);
+  assert.equal(
+    h.recorder.getState().status,
+    RECORDER_STATES.RECORDING,
+    "1.9 s of silence must not stop the recording",
+  );
+  scheduler.advance(200);
+
+  const state = h.recorder.getState();
+  assert.equal(state.status, RECORDER_STATES.TRANSCRIBING);
+  assert.equal(state.message, "Recording stopped because you stopped speaking.");
+  assert.equal(state.limitReached, false);
+  assert.ok(
+    h.onChangeStates.some(
+      (s) =>
+        s.status === RECORDER_STATES.TRANSCRIBING &&
+        s.message === "Recording stopped because you stopped speaking.",
+    ),
+    "the auto-stop status should be announced while transcribing",
+  );
+  assert.equal(rec.stopCalls, 1);
+  assert.equal(levels.state.closeCalls, 1);
+  assert.equal(h.streams[0].track.stopped, true, "microphone should be released");
+  assert.equal(countRecordingEvents(h, RECORDING_END_EVENT), 1);
+
+  assert.equal(h.fetchCalls.length, 1);
+  const call = h.fetchCalls[0];
+  assert.equal(call.url, "/sessions/sess-1/transcriptions");
+  assert.equal(call.options.method, "POST");
+  assert.equal(call.options.body.type, MIME_PREFERENCES[0]);
+  assert.deepEqual(call.options.body.parts, ["one", "two"]);
+
+  const samplesAtStop = levels.state.sampleCalls;
+  scheduler.advance(10_000);
+  assert.equal(levels.state.sampleCalls, samplesAtStop, "no sampling after auto-stop");
+  assert.equal(levels.state.closeCalls, 1);
+  assert.equal(h.fetchCalls.length, 1, "a second auto-stop cannot start another upload");
+  assert.equal(countRecordingEvents(h, RECORDING_END_EVENT), 1);
+
+  await resolvePending(h, jsonResponse({ text: "spoken words" }));
+  await flushMicrotasks();
+  assert.equal(textarea.value, "existing spoken words");
+  assert.equal(composerForm.submitCalls, 1, "with auto-send on exactly one submit");
+  assert.deepEqual(submitted, ["existing spoken words"]);
+  assert.equal(h.fetchCalls.some((c) => c.url.includes("/turns")), false);
+  const finalState = h.recorder.getState();
+  assert.equal(finalState.status, RECORDER_STATES.MESSAGE_SHOWN);
+  assert.equal(
+    finalState.message,
+    "Recording stopped because you stopped speaking. Transcription added.",
+  );
+  assert.equal(countRecordingEvents(h, RECORDING_END_EVENT), 1);
+});
+
+test("silence from the start of a recording never auto-stops it after 10 s", async () => {
+  const scheduler = makeClockScheduler();
+  const levels = makeScriptedLevelSource(() => 0);
+  const h = buildHarness({
+    scheduler,
+    levelSource: levels.factory,
+    initialValue: "box",
+  });
+  const rec = await startRecording(h);
+  rec.emitChunk("quiet audio");
+
+  scheduler.advance(10_000);
+  const state = h.recorder.getState();
+  assert.equal(state.status, RECORDER_STATES.RECORDING);
+  assert.equal(state.elapsedMs, 10_000);
+  assert.equal(h.fetchCalls.length, 0);
+  assert.equal(levels.state.closeCalls, 0);
+  assert.equal(h.streams[0].track.stopped, false);
+
+  const stopping = h.recorder.stop();
+  assert.equal(h.recorder.getState().status, RECORDER_STATES.TRANSCRIBING);
+  assert.equal(h.recorder.getState().message, "", "manual stop keeps its current message");
+  assert.equal(levels.state.closeCalls, 1);
+  assert.equal(h.streams[0].track.stopped, true);
+  await resolvePending(h, jsonResponse({ text: "quiet words" }));
+  await stopping;
+  assert.equal(h.textareaRef.current.value, "box quiet words");
+  assert.equal(h.recorder.getState().message, "Transcription added.");
+  assert.equal(countRecordingEvents(h, RECORDING_END_EVENT), 1);
+});
+
+test("a pause shorter than the silence window and noise around the threshold do not stop", async () => {
+  const scheduler = makeClockScheduler();
+  const levels = makeScriptedLevelSource((ms) => {
+    if (ms <= 500) return 0.1;
+    if (ms >= 2000 && ms <= 2400) return 0.1;
+    return 0;
+  });
+  const h = buildHarness({ scheduler, levelSource: levels.factory });
+  await startRecording(h);
+
+  scheduler.advance(3900);
+  assert.equal(
+    h.recorder.getState().status,
+    RECORDER_STATES.RECORDING,
+    "a 1.5 s pause must not stop the recording",
+  );
+  scheduler.advance(600);
+  assert.equal(
+    h.recorder.getState().status,
+    RECORDER_STATES.TRANSCRIBING,
+    "2 s after the last speech stops the recording",
+  );
+  assert.equal(h.fetchCalls.length, 1);
+  await resolvePending(h, jsonResponse({ text: "resumed" }));
+  await flushMicrotasks();
+
+  const hoverScheduler = makeClockScheduler();
+  const above = AUTO_STOP_SPEECH_LEVEL * 1.2;
+  const below = AUTO_STOP_SPEECH_LEVEL * 0.8;
+  const hoverLevels = makeScriptedLevelSource((ms, call) => {
+    if (ms <= 500) return 0.1;
+    return call % 2 === 0 ? above : below;
+  });
+  const hover = buildHarness({
+    scheduler: hoverScheduler,
+    levelSource: hoverLevels.factory,
+  });
+  const hoverRec = await startRecording(hover);
+  hoverRec.emitChunk("hover");
+  hoverScheduler.advance(8000);
+  assert.equal(
+    hover.recorder.getState().status,
+    RECORDER_STATES.RECORDING,
+    "noise hovering around the threshold must not stop the recording",
+  );
+  assert.equal(hover.fetchCalls.length, 0);
+  await hover.recorder.cancel();
+  assert.equal(hoverLevels.state.closeCalls, 1);
+});
+
+test("cancel during recording with auto-stop active stores and uploads nothing", async () => {
+  const scheduler = makeClockScheduler();
+  const levels = makeScriptedLevelSource(() => 0.1);
+  const audioStore = makeFakeAudioStore(scheduler);
+  const h = buildHarness({
+    scheduler,
+    levelSource: levels.factory,
+    audioStore,
+    initialValue: "keep me",
+  });
+  const rec = await startRecording(h);
+  scheduler.advance(1000);
+  assert.equal(h.recorder.getState().status, RECORDER_STATES.RECORDING);
+  rec.emitChunk("ignored");
+
+  const state = await h.recorder.cancel();
+  assert.equal(state.status, RECORDER_STATES.IDLE);
+  assert.equal(state.message, "");
+  assert.equal(h.fetchCalls.length, 0);
+  assert.equal(audioStore.state.putCalls, 0);
+  assert.equal(h.textareaRef.current.value, "keep me");
+  assert.equal(levels.state.closeCalls, 1);
+  assert.equal(h.streams[0].track.stopped, true);
+  assert.equal(countRecordingEvents(h, RECORDING_END_EVENT), 1);
+
+  const samplesAfterCancel = levels.state.sampleCalls;
+  scheduler.advance(10_000);
+  assert.equal(levels.state.sampleCalls, samplesAfterCancel);
+  assert.equal(levels.state.closeCalls, 1);
+  assert.equal(h.fetchCalls.length, 0);
+  assert.equal(audioStore.state.putCalls, 0);
+});
+
+test("the 5-minute limit keeps its message and behaviour while auto-stop is watching", async () => {
+  const scheduler = makeClockScheduler();
+  const levels = makeScriptedLevelSource(() => 0.1);
+  const h = buildHarness({
+    scheduler,
+    levelSource: levels.factory,
+    initialValue: "before",
+  });
+  const rec = await startRecording(h);
+  rec.emitChunk("one");
+
+  scheduler.advance(RECORDING_MAX_MS - 1000);
+  assert.equal(h.recorder.getState().status, RECORDER_STATES.RECORDING);
+  scheduler.advance(1000);
+  const state = h.recorder.getState();
+  assert.equal(state.status, RECORDER_STATES.TRANSCRIBING);
+  assert.equal(state.limitReached, true);
+  assert.equal(state.message, "Recording stopped at the 5-minute limit.");
+  assert.equal(levels.state.closeCalls, 1);
+  assert.equal(h.streams[0].track.stopped, true);
+  assert.equal(countRecordingEvents(h, RECORDING_END_EVENT), 1);
+  assert.equal(h.fetchCalls.length, 1);
+
+  const samplesAtLimit = levels.state.sampleCalls;
+  scheduler.advance(5000);
+  assert.equal(levels.state.sampleCalls, samplesAtLimit);
+  assert.equal(h.recorder.getState().status, RECORDER_STATES.TRANSCRIBING);
+  assert.equal(h.fetchCalls.length, 1);
+
+  await resolvePending(h, jsonResponse({ text: "whole take" }));
+  await flushMicrotasks();
+  assert.equal(h.textareaRef.current.value, "before whole take");
+  const finalState = h.recorder.getState();
+  assert.match(finalState.message, /5-minute limit/);
+  assert.match(finalState.message, /Transcription added/);
+  assert.doesNotMatch(finalState.message, /stopped speaking/);
+});
+
+test("leaving the page during recording closes the level source and releases the microphone", async () => {
+  const scheduler = makeClockScheduler();
+  const levels = makeScriptedLevelSource(() => 0.1);
+  const h = buildHarness({ scheduler, levelSource: levels.factory });
+  const rec = await startRecording(h);
+  rec.emitChunk("unsent");
+  scheduler.advance(1000);
+
+  h.recorder.dispose();
+  assert.equal(h.recorder.getState().status, RECORDER_STATES.IDLE);
+  assert.equal(levels.state.closeCalls, 1);
+  assert.equal(h.streams[0].track.stopped, true);
+  assert.equal(countRecordingEvents(h, RECORDING_END_EVENT), 1);
+  assert.equal(h.fetchCalls.length, 0);
+
+  const samplesAtDispose = levels.state.sampleCalls;
+  scheduler.advance(10_000);
+  assert.equal(levels.state.sampleCalls, samplesAtDispose);
+  assert.equal(levels.state.closeCalls, 1);
+  assert.equal(h.fetchCalls.length, 0);
+});
+
+test("a missing, failing or throwing level source does not stop recording or manual Stop", async () => {
+  const throwing = buildHarness({
+    levelSource: () => {
+      throw new Error("no analyser");
+    },
+  });
+  await startRecording(throwing);
+  throwing.scheduler.advance(10_000);
+  assert.equal(throwing.recorder.getState().status, RECORDER_STATES.RECORDING);
+  const stopThrowing = throwing.recorder.stop();
+  assert.equal(throwing.recorder.getState().status, RECORDER_STATES.TRANSCRIBING);
+  await resolvePending(throwing, jsonResponse({ text: "first" }));
+  await stopThrowing;
+  assert.equal(throwing.textareaRef.current.value, "first");
+
+  const absent = buildHarness({ levelSource: () => null });
+  await startRecording(absent);
+  absent.scheduler.advance(10_000);
+  assert.equal(absent.recorder.getState().status, RECORDER_STATES.RECORDING);
+  const stopAbsent = absent.recorder.stop();
+  await resolvePending(absent, jsonResponse({ text: "second" }));
+  await stopAbsent;
+  assert.equal(absent.textareaRef.current.value, "second");
+
+  let closeCalls = 0;
+  const broken = buildHarness({
+    levelSource: () => ({
+      sample() {
+        throw new Error("analyser gone");
+      },
+      close() {
+        closeCalls += 1;
+      },
+    }),
+  });
+  await startRecording(broken);
+  broken.scheduler.advance(10_000);
+  assert.equal(
+    broken.recorder.getState().status,
+    RECORDER_STATES.RECORDING,
+    "a throwing sample reads as silence",
+  );
+  const stopBroken = broken.recorder.stop();
+  assert.equal(closeCalls, 1);
+  await resolvePending(broken, jsonResponse({ text: "third" }));
+  await stopBroken;
+  assert.equal(broken.textareaRef.current.value, "third");
+});
+
+test("an auto-stopped recording that fails is kept and retried like a manual stop", async () => {
+  const scheduler = makeClockScheduler();
+  const audioStore = makeFakeAudioStore(scheduler);
+  const levels = makeScriptedLevelSource((ms) => (ms <= 500 ? 0.1 : 0));
+  const h = buildHarness({
+    scheduler,
+    audioStore,
+    levelSource: levels.factory,
+    initialValue: "box",
+  });
+  const rec = await startRecording(h);
+  rec.emitChunk("take");
+
+  scheduler.advance(2600);
+  await flushMicrotasks();
+  assert.equal(h.recorder.getState().status, RECORDER_STATES.TRANSCRIBING);
+  assert.equal(audioStore.state.putCalls, 1);
+  assert.equal(audioStore.count(), 1);
+  assert.equal(h.fetchCalls.length, 1);
+
+  await resolvePending(h, jsonResponse({ error: "busy" }, { ok: false, status: 502 }));
+  await flushMicrotasks();
+  const failed = h.recorder.getState();
+  assert.equal(failed.status, RECORDER_STATES.MESSAGE_SHOWN);
+  assert.equal(failed.error, "failed");
+  assert.equal(failed.canRetry, true);
+  assert.match(failed.message, /stopped speaking/);
+  assert.match(failed.message, /Transcription failed/);
+  assert.equal(h.textareaRef.current.value, "box");
+  assert.equal(audioStore.count(), 1, "the auto-stopped recording stays kept");
+
+  const retrying = h.recorder.retry();
+  await flushMicrotasks();
+  assert.equal(h.fetchCalls.length, 2);
+  assert.deepEqual(h.fetchCalls[1].options.body.parts, ["take"]);
+  await resolvePending(h, jsonResponse({ text: "retried words" }));
+  await retrying;
+  assert.equal(h.textareaRef.current.value, "box retried words");
+  assert.equal(audioStore.count(), 0);
 });
 
 function makeFakeComposerForm(onSubmit) {
