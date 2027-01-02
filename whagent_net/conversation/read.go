@@ -58,41 +58,65 @@ type Conversation struct {
 // record only. Read does not write the record, so Replaced holds until the
 // next accepted turn clears it.
 func (c *Client) Read(ctx context.Context, user User) (Conversation, error) {
+	sr, err := c.readSession(ctx, user, true)
+	return sr.conv, err
+}
+
+// sessionRead is a user's conversation and where it stands on whagent-net.
+type sessionRead struct {
+	conv Conversation
+	// sessionID is the user's session; empty when there is none.
+	sessionID string
+	// latest is the latest accepted turn, stored or in the transcript.
+	latest int32
+	// nextSeq is the seq after the transcript's last event, zero when it is empty.
+	nextSeq int64
+}
+
+// readSession does Read's work and keeps the session and transcript position
+// Follow needs. report is false when a failed read must not be logged, so a
+// poll during an outage does not flood the log.
+func (c *Client) readSession(ctx context.Context, user User, report bool) (sessionRead, error) {
 	if user.ID == "" || strings.TrimSpace(user.Issuer) == "" || strings.TrimSpace(user.Subject) == "" {
-		return Conversation{}, ErrNotLinked
+		return sessionRead{}, ErrNotLinked
 	}
 	if c.rpc == nil || c.cfg.Store == nil {
-		return Conversation{}, ErrUnavailable
+		return sessionRead{}, ErrUnavailable
 	}
 	rec, found, err := c.cfg.Store.Get(ctx, user.ID)
 	if err != nil {
-		c.logReadUnavailable(ctx, user, "", status.Code(err))
-		return Conversation{}, ErrUnavailable
+		c.logReadUnavailable(ctx, user, "", status.Code(err), report)
+		return sessionRead{}, ErrUnavailable
 	}
 	if !found || rec.SessionID == "" || rec.Issuer != user.Issuer || rec.Subject != user.Subject {
 		// No conversation for this identity: read nothing. The next send
 		// starts one.
-		return Conversation{Turn: TurnComplete}, nil
+		return sessionRead{conv: Conversation{Turn: TurnComplete}}, nil
 	}
 	sess, err := c.getSession(ctx, rec.SessionID)
 	if status.Code(err) == codes.NotFound {
 		// The session no longer exists; the next send replaces it.
-		return Conversation{Turn: TurnComplete, Replaced: rec.Replaced}, nil
+		return sessionRead{conv: Conversation{Turn: TurnComplete, Replaced: rec.Replaced}}, nil
 	}
 	if err != nil {
-		c.logReadUnavailable(ctx, user, rec.SessionID, status.Code(err))
-		return Conversation{}, ErrUnavailable
+		c.logReadUnavailable(ctx, user, rec.SessionID, status.Code(err), report)
+		return sessionRead{}, ErrUnavailable
 	}
 	evs, err := c.readTranscriptAll(ctx, rec.SessionID)
 	if err != nil {
-		c.logReadUnavailable(ctx, user, rec.SessionID, status.Code(err))
-		return Conversation{}, ErrUnavailable
+		c.logReadUnavailable(ctx, user, rec.SessionID, status.Code(err), report)
+		return sessionRead{}, ErrUnavailable
 	}
 	msgs := transcriptReadMessages(evs)
-	return Conversation{
-		Messages: msgs,
-		Turn:     latestTurnState(evs, msgs, rec.LatestTurn, sess.GetState()),
-		Replaced: rec.Replaced,
+	return sessionRead{
+		conv: Conversation{
+			Messages: msgs,
+			Turn:     latestTurnState(evs, msgs, rec.LatestTurn, sess.GetState()),
+			Replaced: rec.Replaced,
+		},
+		sessionID: rec.SessionID,
+		latest:    latestTurn(evs, rec.LatestTurn),
+		nextSeq:   nextSeqAfter(evs),
 	}, nil
 }
 
@@ -149,12 +173,7 @@ func transcriptReadMessages(evs []*whagentpb.TranscriptEvent) []Message {
 // turn is the stored accepted turn or a later one the transcript shows, so a
 // turn accepted but not yet in the transcript reads as pending.
 func latestTurnState(evs []*whagentpb.TranscriptEvent, msgs []Message, stored int32, state whagentpb.SessionState) TurnState {
-	latest := stored
-	for _, ev := range evs {
-		if ev.GetTurn() > latest {
-			latest = ev.GetTurn()
-		}
-	}
+	latest := latestTurn(evs, stored)
 	if latest == 0 {
 		return TurnComplete
 	}
@@ -175,6 +194,29 @@ func latestTurnState(evs []*whagentpb.TranscriptEvent, msgs []Message, stored in
 	return TurnPending
 }
 
+// latestTurn is the latest accepted turn: the stored one or a later one the
+// transcript shows.
+func latestTurn(evs []*whagentpb.TranscriptEvent, stored int32) int32 {
+	latest := stored
+	for _, ev := range evs {
+		if ev.GetTurn() > latest {
+			latest = ev.GetTurn()
+		}
+	}
+	return latest
+}
+
+// nextSeqAfter is the seq a stream starts from to see only events after evs.
+func nextSeqAfter(evs []*whagentpb.TranscriptEvent) int64 {
+	var next int64
+	for _, ev := range evs {
+		if ev.GetSeq()+1 > next {
+			next = ev.GetSeq() + 1
+		}
+	}
+	return next
+}
+
 // isTurnFailureEvent reports whether ev records a turn that ended without a
 // reply: a failed or capped session, or an exhausted response contract.
 func isTurnFailureEvent(ev *whagentpb.TranscriptEvent) bool {
@@ -189,7 +231,10 @@ func isTurnFailureEvent(ev *whagentpb.TranscriptEvent) bool {
 
 // logReadUnavailable reports a Read that could not reach whagent-net or the
 // store. It carries no message or reply text.
-func (c *Client) logReadUnavailable(ctx context.Context, user User, sessionID string, code codes.Code) {
+func (c *Client) logReadUnavailable(ctx context.Context, user User, sessionID string, code codes.Code, report bool) {
+	if !report {
+		return
+	}
 	attrs := []slog.Attr{
 		slog.String(events.AttrCause, string(events.CauseUnavailable)),
 		slog.String(events.AttrUserIss, user.Issuer),

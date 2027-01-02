@@ -3,6 +3,7 @@ package conversation
 import (
 	"context"
 	"fmt"
+	"io"
 	"sync"
 
 	"google.golang.org/grpc"
@@ -46,7 +47,8 @@ func (s *fakeSession) snapshot() *whagentpb.Session {
 }
 
 // FakeWhagent is an in-memory whagent-net SessionService for host tests. It
-// implements StartSession, GetSession, SendTurn and ReadTranscript; any other
+// implements StartSession, GetSession, SendTurn, ReadTranscript and
+// StreamEvents; any other
 // RPC reaches the nil embedded client and panics. New sessions are private
 // unless SetPrivateSessions says otherwise. SendTurn commits no transcript
 // event; CommitTranscript does, so a test decides when a turn shows up.
@@ -61,6 +63,10 @@ type FakeWhagent struct {
 	calls      map[string]int
 	failures   map[string]error
 	starts     []*whagentpb.StartSessionRequest
+
+	// wake is closed and replaced on each change a stream waits for.
+	wake        chan struct{}
+	openStreams int
 }
 
 // NewFakeWhagent returns an empty FakeWhagent whose new sessions are private.
@@ -70,6 +76,7 @@ func NewFakeWhagent() *FakeWhagent {
 		sessions:   make(map[string]*fakeSession),
 		calls:      make(map[string]int),
 		failures:   make(map[string]error),
+		wake:       make(chan struct{}),
 	}
 }
 
@@ -116,6 +123,7 @@ func (f *FakeWhagent) CommitTranscript(sessionID string, ev *whagentpb.Transcrip
 		Payload:         ev.GetPayload(),
 		ResponseOutcome: ev.GetResponseOutcome(),
 	})
+	f.wakeLocked()
 }
 
 // EndSession moves a session to state, clearing any cap kind.
@@ -126,6 +134,7 @@ func (f *FakeWhagent) EndSession(sessionID string, state whagentpb.SessionState)
 		s.state = state
 		s.capKind = whagentpb.CapKind_CAP_KIND_UNSPECIFIED
 	}
+	f.wakeLocked()
 }
 
 // CapSession caps a session with kind; unknown ids are ignored.
@@ -136,6 +145,7 @@ func (f *FakeWhagent) CapSession(sessionID string, kind whagentpb.CapKind) {
 		s.state = whagentpb.SessionState_SESSION_STATE_CAPPED
 		s.capKind = kind
 	}
+	f.wakeLocked()
 }
 
 // CapOnNextSend caps a session with kind just before its next SendTurn, which
@@ -189,6 +199,103 @@ func (f *FakeWhagent) SentTurns(sessionID string) []*whagentpb.SendTurnRequest {
 		return append([]*whagentpb.SendTurnRequest(nil), s.sent...)
 	}
 	return nil
+}
+
+// wakeLocked wakes every open stream to re-check its session. The caller holds f.mu.
+func (f *FakeWhagent) wakeLocked() {
+	close(f.wake)
+	f.wake = make(chan struct{})
+}
+
+// OpenStreams counts StreamEvents streams that have neither ended nor had
+// their context cancelled.
+func (f *FakeWhagent) OpenStreams() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.openStreams
+}
+
+// StreamEvents streams sessionID's events from req's from_seq: the committed
+// ones first, then each new commit, and io.EOF once the session has ended.
+// The stream counts as open until it ends or its context does.
+func (f *FakeWhagent) StreamEvents(ctx context.Context, req *whagentpb.StreamEventsRequest, _ ...grpc.CallOption) (whagentpb.SessionService_StreamEventsClient, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.enter("StreamEvents"); err != nil {
+		return nil, err
+	}
+	if _, ok := f.sessions[req.GetSessionId()]; !ok {
+		return nil, status.Error(codes.NotFound, "session not found")
+	}
+	next := req.GetFromSeq()
+	if next < 1 {
+		next = 1
+	}
+	st := &fakeEventStream{f: f, ctx: ctx, sessionID: req.GetSessionId(), next: next, done: make(chan struct{})}
+	f.openStreams++
+	go func() {
+		select {
+		case <-ctx.Done():
+			st.close()
+		case <-st.done:
+		}
+	}()
+	return st, nil
+}
+
+// fakeEventStream is the stream StreamEvents returns.
+type fakeEventStream struct {
+	grpc.ClientStream
+
+	f         *FakeWhagent
+	ctx       context.Context
+	sessionID string
+	// next is the seq Recv sends next.
+	next      int64
+	done      chan struct{}
+	closeOnce sync.Once
+}
+
+// close ends the stream once and releases its open count.
+func (s *fakeEventStream) close() {
+	s.closeOnce.Do(func() {
+		s.f.mu.Lock()
+		s.f.openStreams--
+		s.f.mu.Unlock()
+		close(s.done)
+	})
+}
+
+// Recv returns the next event, blocking until one commits. It returns io.EOF
+// once the session has ended and every event is sent, and the context's error
+// once ctx ends.
+func (s *fakeEventStream) Recv() (*whagentpb.TranscriptEvent, error) {
+	for {
+		s.f.mu.Lock()
+		if err := s.ctx.Err(); err != nil {
+			s.f.mu.Unlock()
+			s.close()
+			return nil, status.FromContextError(err).Err()
+		}
+		sess := s.f.sessions[s.sessionID]
+		if s.next <= int64(len(sess.transcript)) {
+			ev := sess.transcript[s.next-1]
+			s.next++
+			s.f.mu.Unlock()
+			return ev, nil
+		}
+		if isEndedState(sess.state) {
+			s.f.mu.Unlock()
+			s.close()
+			return nil, io.EOF
+		}
+		wake := s.f.wake
+		s.f.mu.Unlock()
+		select {
+		case <-wake:
+		case <-s.ctx.Done():
+		}
+	}
 }
 
 // enter counts a call to method and returns the error FailRPC set for it.
@@ -279,6 +386,7 @@ func (f *FakeWhagent) SendTurn(_ context.Context, req *whagentpb.SendTurnRequest
 		s.state = whagentpb.SessionState_SESSION_STATE_CAPPED
 		s.capKind = s.pendingCap
 		s.pendingCap = whagentpb.CapKind_CAP_KIND_UNSPECIFIED
+		f.wakeLocked()
 	}
 	if isEndedState(s.state) {
 		return nil, status.Errorf(codes.FailedPrecondition, "session %s is already ended", s.id)

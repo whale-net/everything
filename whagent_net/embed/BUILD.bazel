@@ -25,6 +25,7 @@ go_test(
     srcs = [
         "conversation_panel_test.go",
         "guard_test.go",
+        "live_test.go",
         "mount_test.go",
     ],
     embed = [":embed"],

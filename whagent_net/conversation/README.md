@@ -39,6 +39,14 @@ one. A refused or unaccepted send keeps the same session. A session capped
 for spend is kept too: a fresh one would reset the cap. A hook error refuses
 the send and releases nothing. An empty `HostContext` sends no context.
 
+## Follow
+
+`Follow` waits for the user's latest turn to end and returns its state. With
+no turn in flight it returns at once and opens no stream. Otherwise it follows
+the session through `StreamEvents` from the end of the transcript and closes
+that stream when the turn ends. When the stream is unavailable it polls `Read`
+once a second, so the reply still arrives. It takes no session id.
+
 ## Read
 
 `Read` returns the user's messages, the latest accepted turn's state and
@@ -77,7 +85,8 @@ unavailable and misconfigured are ERROR.
   `NewClientWithRPC`. It starts sessions private unless
   `SetPrivateSessions(false)`; `SetSessionPrivate`, `EndSession`, `CapSession`
   and `CapOnNextSend` shape a session, and `FailRPC` makes an RPC fail. `Calls`,
-  `Sessions`, `StartRequests` and `SentTurns` read back what was sent.
+  `Sessions`, `StartRequests` and `SentTurns` read back what was sent, and
+  `OpenStreams` counts the open `StreamEvents` streams.
 - `CommitTranscript` adds a committed event to a session's transcript, which
   `ReadTranscript` returns. `SendTurn` commits nothing, so a test decides when a
   turn shows up. `SetTranscriptPageSize` pages `ReadTranscript`.

@@ -29,6 +29,7 @@ go_test(
     size = "small",
     srcs = [
         "conversation_test.go",
+        "follow_test.go",
         "read_test.go",
     ],
     embed = [":conversation"],
