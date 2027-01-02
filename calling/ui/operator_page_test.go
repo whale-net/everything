@@ -481,8 +481,12 @@ func TestOperatorPageStartCall(t *testing.T) {
 		}{
 			{"daily call limit", &dial.Refusal{Reason: store.ReasonDailyCallLimit}, "Nobody was rung: daily call limit reached."},
 			{"daily reserved-minute limit", &dial.Refusal{Reason: store.ReasonDailyMinuteLimit}, "Nobody was rung: daily reserved-minute limit reached."},
+			{"limits not set", &dial.Refusal{Reason: store.ReasonLimitsNotSet}, "Nobody was rung: daily limits not set."},
 			{"sessions not private", &dial.Refusal{Reason: store.ReasonSessionsNotPrivate}, "Nobody was rung: sessions not private."},
 			{"calling stopped", &dial.Refusal{Reason: store.ReasonCallingStopped}, "Nobody was rung: calling stopped."},
+			{"start key already used", &dial.Refusal{Reason: store.ReasonStartKeyUsed}, "Nobody was rung: start key already used."},
+			{"number could not be read", &dial.Refusal{Reason: store.ReasonNumberNotRead}, "Nobody was rung: number could not be read."},
+			{"no usable number", &dial.Refusal{Reason: store.ReasonNoUsableNumber}, "Nobody was rung: no usable number."},
 			{"not configured", dial.ErrNotConfigured, "Calling is not set up to dial, so nobody was rung."},
 			{"unexpected error", errors.New("boom"), "The call could not be started. Check the call list before trying again."},
 		}
