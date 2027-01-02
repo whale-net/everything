@@ -640,11 +640,11 @@ func (app *App) setupRoutes(mux routeRegistrar) {
 	// Models page assets (handlers_model_assets.go): versioned, self-hosted
 	// files; no RPC is called, so no access token is attached.
 	mux.HandleFunc("GET /models/assets/{version}/{name}", app.auth.RequireAuthFunc(app.handleModelAsset))
-	// Model pages (handlers_models.go): the list and one model's page; no RPC
-	// is called, so no access token is attached.
-	mux.HandleFunc("GET /models", app.auth.RequireAuthFunc(app.handleModels))
-	mux.HandleFunc("GET /models/{id}", app.auth.RequireAuthFunc(app.handleModelDetail))
-	mux.HandleFunc("GET /models/licences", app.auth.RequireAuthFunc(app.handleModelLicences))
+	// Model pages (handlers_models.go): the list and one model's page. The
+	// access token is only for the shared layout's support notice.
+	mux.HandleFunc("GET /models", app.auth.RequireAuthFunc(app.withAccessToken(app.handleModels)))
+	mux.HandleFunc("GET /models/{id}", app.auth.RequireAuthFunc(app.withAccessToken(app.handleModelDetail)))
+	mux.HandleFunc("GET /models/licences", app.auth.RequireAuthFunc(app.withAccessToken(app.handleModelLicences)))
 	// Setup help page (handlers_setup_help.go).
 	mux.HandleFunc("GET /help/setup", app.auth.RequireAuthFunc(app.withAccessToken(app.handleSetupHelpPage)))
 	mux.HandleFunc("POST /help/setup/messages", app.auth.RequireAuthFunc(app.withAccessToken(app.handleSetupHelpSend)))

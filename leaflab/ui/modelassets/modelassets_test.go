@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/whale-net/everything/leaflab/models"
+	"github.com/whale-net/everything/libs/go/htmxbase"
 	"github.com/whale-net/everything/libs/go/htmxui"
 )
 
@@ -27,6 +28,11 @@ func TestRegistryAPIServesBaseAssets(t *testing.T) {
 	assert.NotEmpty(t, daisy.Data)
 	assert.Equal(t, "daisyui", daisy.Component)
 	assert.True(t, strings.HasPrefix(daisy.ContentType, "text/css"))
+
+	tailwind := assetByName(t, "tailwind.css")
+	assert.Equal(t, "tailwindcss", tailwind.Component)
+	assert.True(t, strings.HasPrefix(tailwind.ContentType, "text/css"))
+	assert.Equal(t, htmxbase.TailwindBrowserVersion, tailwindVersionPinned, "the compiled and browser Tailwind builds must match")
 
 	themes := assetByName(t, "themes.css")
 	assert.Equal(t, htmxui.ThemesCSS, string(themes.Data))

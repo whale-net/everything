@@ -1,10 +1,12 @@
 load("@rules_go//go:def.bzl", "go_library", "go_test")
+load("//tools/tailwind:tailwind.bzl", "tailwind_css")
 
 exports_files(
     [
         "model_customize.js",
         "model_gallery.js",
         "model_renderer.js",
+        "model_scene.js",
         "model_viewer.js",
     ],
     visibility = ["//leaflab/ui/modelassets/repro:__pkg__"],
@@ -27,6 +29,20 @@ genrule(
     outs = ["daisyui.css"],
     cmd = "cp $< $@",
     visibility = ["//leaflab/ui/modelassets/repro:__pkg__"],
+)
+
+# daisyui.css holds components only; this is every Tailwind utility the
+# /models markup and scripts use.
+tailwind_css(
+    name = "tailwind_css",
+    srcs = [
+        "model_customize.js",
+        "model_viewer.js",
+        "//leaflab/ui/components:layout_class_sources",
+        "//leaflab/ui/pages:models_class_sources",
+        "//libs/go/htmxui:class_sources",
+    ],
+    out = "tailwind.css",
 )
 
 genrule(
@@ -57,7 +73,9 @@ openscad=$$(sed -n 's/^OPENSCAD_VERSION = "\\(.*\\)"$$/\\1/p' $(location //:MODU
 test -n "$$three"
 test -n "$$daisy"
 test -n "$$openscad"
-printf 'package modelassets\n\nconst (\n\tdaisyUIVersionPinned  = "%s"\n\tthreeVersionPinned    = "%s"\n\topenscadVersionPinned = "%s"\n)\n' "$$daisy" "$$three" "$$openscad" > $@
+tailwind=$$(sed -n 's/^TAILWIND_VERSION = "\\(.*\\)"$$/\\1/p' $(location //:MODULE.bazel))
+test -n "$$tailwind"
+printf 'package modelassets\n\nconst (\n\tdaisyUIVersionPinned  = "%s"\n\tthreeVersionPinned    = "%s"\n\topenscadVersionPinned = "%s"\n\ttailwindVersionPinned = "%s"\n)\n' "$$daisy" "$$three" "$$openscad" "$$tailwind" > $@
 """,
 )
 
@@ -112,12 +130,14 @@ genrule(
     srcs = [
         "@leaflab_models_three_license//file",
         "@leaflab_models_daisyui_license//file",
+        "@tailwindcss//:LICENSE",
     ],
     outs = [
         "licences/three/LICENSE.txt",
         "licences/daisyui/LICENSE.txt",
+        "licences/tailwindcss/LICENSE.txt",
     ],
-    cmd = "mkdir -p $(@D)/licences/three $(@D)/licences/daisyui && cp $(location @leaflab_models_three_license//file) $(@D)/licences/three/LICENSE.txt && cp $(location @leaflab_models_daisyui_license//file) $(@D)/licences/daisyui/LICENSE.txt",
+    cmd = "mkdir -p $(@D)/licences/three $(@D)/licences/daisyui $(@D)/licences/tailwindcss && cp $(location @leaflab_models_three_license//file) $(@D)/licences/three/LICENSE.txt && cp $(location @leaflab_models_daisyui_license//file) $(@D)/licences/daisyui/LICENSE.txt && cp $(location @tailwindcss//:LICENSE) $(@D)/licences/tailwindcss/LICENSE.txt",
     visibility = ["//leaflab/ui:__pkg__"],
 )
 
@@ -136,14 +156,17 @@ go_library(
         "daisyui.css",
         "engine_libraries.json",
         "licences/daisyui/LICENSE.txt",
+        "licences/tailwindcss/LICENSE.txt",
         "licences/three/LICENSE.txt",
         "model_customize.js",
         "model_gallery.js",
         "model_renderer.js",
+        "model_scene.js",
         "model_viewer.js",
         "openscad.js",
         "openscad_worker.js",
         "openscad.wasm",
+        "tailwind.css",
         "theme.js",
         "three.core.min.js",
         "three.module.min.js",
@@ -171,6 +194,7 @@ go_test(
     embed = [":modelassets"],
     deps = [
         "//leaflab/models",
+        "//libs/go/htmxbase",
         "//libs/go/htmxui",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
@@ -186,6 +210,7 @@ sh_test(
         ":three_module_min_js",
         ":three_orbit_controls_js",
         ":three_stl_loader_js",
+        "model_scene.js",
         "model_viewer.js",
         "model_viewer_test.mjs",
         "//leaflab/models:packaged",
@@ -222,12 +247,26 @@ go_test(
 )
 
 sh_test(
+    name = "model_scene_node_test",
+    size = "small",
+    srcs = ["model_scene_node_test.sh"],
+    data = [
+        ":three_core_min_js",
+        ":three_module_min_js",
+        "model_scene.js",
+        "model_scene_test.mjs",
+        "//tools/openscad:node_bin",
+    ],
+)
+
+sh_test(
     name = "model_gallery_node_test",
     size = "small",
     srcs = ["model_gallery_node_test.sh"],
     data = [
         "model_gallery.js",
         "model_gallery_test.mjs",
+        "model_scene.js",
         "//tools/openscad:node_bin",
     ],
 )

@@ -70,7 +70,7 @@
       "enabled": false
     },
     {
-      "matchDepNames": ["htmx.org", "alpinejs", "daisyui", "@tailwindcss/browser"],
+      "matchDepNames": ["htmx.org", "alpinejs", "daisyui", "@tailwindcss/browser", "tailwindcss"],
       "groupName": "htmx ui assets"
     },
     {

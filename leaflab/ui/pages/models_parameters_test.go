@@ -7,14 +7,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/whale-net/everything/libs/go/htmxui"
 )
 
 func renderModelParametersDetailPageForTest(t *testing.T, data ModelDetailPageData) string {
 	t.Helper()
-	data.Title = data.Title + " · 3D models · LeafLab"
-	data.Themes = htmxui.Themes
+	data.Layout = modelsLayoutForTest(data.Layout.Title + " · 3D models · LeafLab")
 	data.ViewerScriptURL = "/models/assets/v1/model_viewer.js"
 	data.CustomizeScriptURL = "/models/assets/v1/model_customize.js"
 	data.AssetBase = "/models/assets/v1/"

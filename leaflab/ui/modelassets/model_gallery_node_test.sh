@@ -1,6 +1,6 @@
 #!/bin/bash
 # Runs model_gallery_test.mjs with the pinned node binary against a flat copy
-# of model_gallery.js.
+# of model_gallery.js and model_scene.js.
 set -euo pipefail
 
 root="$TEST_SRCDIR/$TEST_WORKSPACE"
@@ -14,7 +14,7 @@ fi
 
 work="$TEST_TMPDIR/flat"
 mkdir -p "$work"
-for f in model_gallery.js model_gallery_test.mjs; do
+for f in model_gallery.js model_scene.js model_gallery_test.mjs; do
   cp "$pkg/$f" "$work/$f"
 done
 printf '{"type":"module"}\n' > "$work/package.json"

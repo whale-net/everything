@@ -31,6 +31,7 @@ Build, release, and development tooling.
 - [client_codegen/README.md](client_codegen/README.md) — test that exercises a generated OpenAPI client; codegen targets themselves live under `//generated/...`
 - [openapi/README.md](openapi/README.md) — OpenAPI tooling
 - [openscad/README.md](openscad/README.md) — Hermetic OpenSCAD rules: render `.scad` models to STL and sweep simulation constraints, unintended-merge and printable-mesh checks with a pinned binary
+- [tailwind/README.md](tailwind/README.md) — Compile the Tailwind utilities a page uses into a static stylesheet at build time, for pages whose CSP blocks the browser runtime
 
 ## Platform-Specific
 

@@ -88,8 +88,8 @@ function makeThumb(id, url) {
 	thumb.setAttribute("data-stl-url", url);
 	const canvas = makeElement("canvas");
 	canvas.setAttribute("data-model-canvas", "");
-	canvas.width = 320;
-	canvas.height = 240;
+	canvas.width = 640;
+	canvas.height = 480;
 	canvas.hidden = true;
 	const draws = [];
 	const ctx = {
@@ -247,6 +247,7 @@ function makeFakeModules({ webglThrows = false } = {}) {
 		lookAt(target) {
 			this.lookAtTarget = target;
 		}
+		add() {}
 		updateProjectionMatrix() {}
 	}
 	class Light {
@@ -279,6 +280,19 @@ function makeFakeModules({ webglThrows = false } = {}) {
 			this.geometry = geometry;
 			this.material = material;
 		}
+	}
+	class Group {
+		constructor() {
+			this.children = [];
+		}
+		add(object) {
+			this.children.push(object);
+		}
+	}
+	class LineSegments extends Mesh {}
+	class LineBasicMaterial extends MeshStandardMaterial {}
+	class EdgesGeometry {
+		dispose() {}
 	}
 	class WebGLRenderer {
 		constructor(options) {
@@ -317,6 +331,10 @@ function makeFakeModules({ webglThrows = false } = {}) {
 		DirectionalLight,
 		MeshStandardMaterial,
 		Mesh,
+		Group,
+		LineSegments,
+		LineBasicMaterial,
+		EdgesGeometry,
 		WebGLRenderer,
 		DoubleSide: 2,
 	};
@@ -455,7 +473,7 @@ test("renders only visible cards and copies frames into their 2D canvases", asyn
 		assert.equal(card.ctx.cleared, 1);
 		assert.deepEqual(
 			{ x: card.ctx.draws[0].x, y: card.ctx.draws[0].y, w: card.ctx.draws[0].width, h: card.ctx.draws[0].height },
-			{ x: 0, y: 0, w: 320, h: 240 },
+			{ x: 0, y: 0, w: 640, h: 480 },
 		);
 	}
 	assert.equal(a.ctx.draws[0].source, b.ctx.draws[0].source, "frames copied from one shared canvas");

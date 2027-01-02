@@ -19,6 +19,7 @@ sh_binary(
         "$(rlocationpath //leaflab/ui/modelassets:daisyui_css)",
         "$(rlocationpath //leaflab/ui/modelassets:model_customize.js)",
         "$(rlocationpath //leaflab/ui/modelassets:model_renderer.js)",
+        "$(rlocationpath //leaflab/ui/modelassets:model_scene.js)",
     ],
     data = [
         ":harness.mjs",
@@ -26,6 +27,7 @@ sh_binary(
         "//leaflab/ui/modelassets:daisyui_css",
         "//leaflab/ui/modelassets:model_customize.js",
         "//leaflab/ui/modelassets:model_renderer.js",
+        "//leaflab/ui/modelassets:model_scene.js",
         "//leaflab/ui/modelassets:model_viewer.js",
         "//leaflab/ui/modelassets:three_core_min_js",
         "//leaflab/ui/modelassets:three_module_min_js",

@@ -346,6 +346,7 @@ function makeFakeModules({ webglThrows = false } = {}) {
 			this.position = new Vector3();
 			state.camera = this;
 		}
+		add() {}
 		updateProjectionMatrix() {}
 	}
 	class Light {
@@ -380,6 +381,27 @@ function makeFakeModules({ webglThrows = false } = {}) {
 			this.geometry = geometry;
 			this.material = material;
 		}
+	}
+	class Group {
+		constructor() {
+			this.children = [];
+		}
+		add(object) {
+			this.children.push(object);
+		}
+	}
+	class LineSegments extends Mesh {}
+	class LineBasicMaterial extends MeshStandardMaterial {}
+	class EdgesGeometry {
+		dispose() {}
+	}
+	class GridHelper {
+		constructor() {
+			this.rotation = new Vector3();
+			this.position = new Vector3();
+			this.material = {};
+		}
+		dispose() {}
 	}
 	class WebGLRenderer {
 		constructor(options) {
@@ -443,6 +465,11 @@ function makeFakeModules({ webglThrows = false } = {}) {
 		DirectionalLight,
 		MeshStandardMaterial,
 		Mesh,
+		Group,
+		LineSegments,
+		LineBasicMaterial,
+		EdgesGeometry,
+		GridHelper,
 		WebGLRenderer,
 		DoubleSide: 2,
 		SRGBColorSpace: "srgb",
