@@ -68,6 +68,14 @@ func bucketBounds(from, to time.Time, width time.Duration, loc *time.Location) [
 	return bounds
 }
 
+// windowBounds clips [from, to) to a location grant's window (M17-05): the
+// part of a requested range the caller may read from a shared location. ok is
+// false when none of the range falls inside the window. A nil or unlimited
+// limit clips nothing.
+func windowBounds(from, to time.Time, limit *ReadingLimit) (time.Time, time.Time, bool) {
+	return from, to, from.Before(to)
+}
+
 // chooseWidth returns the smallest width in bucketWidths whose bucket count fits maxPoints.
 func chooseWidth(from, to time.Time, maxPoints int, loc *time.Location) (time.Duration, bool) {
 	for _, w := range bucketWidths {

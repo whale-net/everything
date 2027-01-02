@@ -2234,6 +2234,14 @@ func (s *LeafLabAPIServer) GetRegionTree(ctx context.Context, req *pb.GetRegionT
 			return nil, status.Errorf(codes.NotFound, "region %d not found", req.RootRegionId)
 		}
 	}
+	// Locations shared with the caller's household are listed only with
+	// include_shared or a named shared location (M17-05).
+	includeShared := req.GetIncludeShared()
+	rootShared := req.RootRegionId != 0 && scope.regions[req.RootRegionId].Shared
+	sharedLeftOut, err := s.regionShareLeftOut(ctx, scope, req)
+	if err != nil {
+		return nil, err
+	}
 
 	sensorRows, err := s.visibleSensorRows(ctx, scope, nil)
 	if err != nil {
@@ -2252,6 +2260,9 @@ func (s *LeafLabAPIServer) GetRegionTree(ctx context.Context, req *pb.GetRegionT
 	nodes := make(map[int64]*pb.RegionTreeNode, len(scope.regions))
 	var roots []*pb.RegionTreeNode
 	for id, r := range scope.regions {
+		if r.Shared && !includeShared && !rootShared {
+			continue
+		}
 		if req.RootRegionId != 0 && !slices.Contains(r.PathIDs, req.RootRegionId) {
 			continue
 		}
@@ -2301,7 +2312,7 @@ func (s *LeafLabAPIServer) GetRegionTree(ctx context.Context, req *pb.GetRegionT
 		}
 		s.logger.Info("region tree filtered by name",
 			"root_region_id", req.RootRegionId, "regions", len(nodes), "matches", len(matches))
-		return &pb.GetRegionTreeResponse{Regions: matches}, nil
+		return &pb.GetRegionTreeResponse{Regions: matches, SharedLeftOut: sharedLeftOut}, nil
 	}
 
 	if supportActive {
@@ -2315,7 +2326,7 @@ func (s *LeafLabAPIServer) GetRegionTree(ctx context.Context, req *pb.GetRegionT
 	}
 	s.logger.Info("region tree fetched",
 		"root_region_id", req.RootRegionId, "regions", len(nodes), "roots", len(roots))
-	return &pb.GetRegionTreeResponse{Regions: roots}, nil
+	return &pb.GetRegionTreeResponse{Regions: roots, SharedLeftOut: sharedLeftOut}, nil
 }
 
 // safeDeref returns *p, or 0 when p is nil -- a nil parent_region_id

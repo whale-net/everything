@@ -52,6 +52,10 @@ type exportQueryParams struct {
 	VisibleBoards []VisibleBoard
 	// HiddenSensorIDs are the caller's sensors retired before their ownership began.
 	HiddenSensorIDs []int64
+	// VisibleSensors are the sensors the caller reaches only through a
+	// household location share (M17-05); each contributes only readings inside
+	// its location window and their placement must be recorded there too.
+	VisibleSensors []VisibleSensor
 	// OwnedRegions supply location paths and owner names. Regions absent from
 	// this set are reported as empty location columns.
 	OwnedRegions []VisibleRegion

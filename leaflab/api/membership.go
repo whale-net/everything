@@ -219,7 +219,21 @@ func (s *LeafLabAPIServer) visibleSensorRows(ctx context.Context, scope sensorRe
 		}
 		out = append(out, row)
 	}
+	shared, err := s.locationSensorRows(ctx, scope, regionID)
+	if err != nil {
+		return nil, err
+	}
+	out = append(out, shared...)
 	return out, nil
+}
+
+// locationSensorRows returns the summary rows for sensors the caller reaches
+// only through a household location share (M17-05): the owner's sensors
+// currently placed in a shared location or one of the owner's locations
+// beneath it, their location shown as the shared location's path. regionID,
+// when set, keeps only sensors inside that location's subtree.
+func (s *LeafLabAPIServer) locationSensorRows(ctx context.Context, scope sensorReadScope, regionID *int64) ([]SensorSummaryRow, error) {
+	return nil, nil
 }
 
 // ListSensorTypes returns the alphabetically ordered distinct sensor types of

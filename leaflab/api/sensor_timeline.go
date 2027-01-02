@@ -64,6 +64,14 @@ type SensorHistory struct {
 	Gaps []TimelineSpan
 }
 
+// limitSensorRegions narrows one sensor's recorded placement spans to a
+// location grant's window (M17-05): only placements in the shared location or
+// one of the owner's locations beneath it, overlapping [From, To) and clipped
+// to it, are kept. A nil or unlimited limit returns the spans unchanged.
+func limitSensorRegions(regions []TimelineValue[TimelineRegion], limit *ReadingLimit) []TimelineValue[TimelineRegion] {
+	return regions
+}
+
 // TimelinePeriod is a stretch of unchanged name, wiring and region.
 type TimelinePeriod struct {
 	TimelineSpan

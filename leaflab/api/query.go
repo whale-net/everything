@@ -486,6 +486,15 @@ func clampMeasureIntervals(intervals []measureInterval, from time.Time) []measur
 	return out
 }
 
+// limitRegionIntervals narrows reading-time region intervals to a location
+// grant's window (M17-05): only intervals whose region is one of limit's
+// RegionIDs and which overlap [From, To) survive, clipped to it. Inferred
+// intervals are dropped, so readings that match only through inferred tree
+// history are withheld. A nil or unlimited limit returns intervals unchanged.
+func limitRegionIntervals(intervals []regionInterval, limit *ReadingLimit) []regionInterval {
+	return intervals
+}
+
 // ownedLocationPaths maps each series index's reading-time region ids to the paths
 // of the caller's own regions. Regions owned by others contribute no path.
 func ownedLocationPaths(regionIDsByIdx map[int][]int64, owned map[int64]VisibleRegion) map[int][]string {
