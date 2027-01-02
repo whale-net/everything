@@ -25,7 +25,7 @@ The server calls `logging.Configure` with OTLP and tracing enabled, and
 `logging.Shutdown` runs before the process exits (see
 `docs/skills/architecture-observability/SKILL.md`).
 
-## Out of scope for this scaffold
+## Out of scope
 
 No Twilio, Keycloak or whagent-net code. No abstraction for other speech
 providers or for inbound calls.

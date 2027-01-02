@@ -1,5 +1,5 @@
-// Command server is calling's HTTP service. This scaffold serves /health
-// only, with clean shutdown on SIGTERM/SIGINT.
+// Command server is calling's HTTP service. It serves /health only, with
+// clean shutdown on SIGTERM/SIGINT.
 package main
 
 import (

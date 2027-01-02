@@ -34,7 +34,7 @@ release_app(
     binary_name = ":server",
     language = "go",
     domain = "calling",
-    description = "calling HTTP service: health endpoint (scaffold)",
+    description = "calling HTTP service: health endpoint",
     app_type = "external-api",
     port = 8080,
     replicas = 2,

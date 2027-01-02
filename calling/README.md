@@ -3,7 +3,7 @@
 Lets a whale-net agent talk to a person on the phone through Twilio
 ConversationRelay, using a whagent-net session. Milestone M1 only lets an
 operator ring consenting testers. Nothing places a call yet: this is the
-scaffold (service, migrations, chart, local dev).
+groundwork (service, migrations, chart, local dev).
 
 ## Binaries
 
