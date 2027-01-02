@@ -104,20 +104,28 @@ func TestBoardSharePanel_RendersOutcomeAlerts(t *testing.T) {
 }
 
 // TestBoardDetail_SharePanelOwnerOnly proves the Share panel and its form
-// render only for the board's owner.
+// render only for the board's owner, on the Share tab.
 func TestBoardDetail_SharePanelOwnerOnly(t *testing.T) {
 	owned := renderPage(t, BoardDetail(layoutData(), BoardPageData{
-		Tab:    TabOverview,
+		Tab:    TabShare,
 		Detail: &leaflabapipb.GetBoardDetailResponse{BoardId: 7, DeviceId: "leaflab-0007", BoardName: "Garden Shed", OwnedByCaller: true},
 	}))
-	for _, want := range []string{`id="board-share-panel"`, `action="/boards/7/share"`} {
+	for _, want := range []string{`id="board-share-panel"`, `action="/boards/7/share"`, `href="/boards/7?tab=share"`} {
 		if !strings.Contains(owned, want) {
 			t.Errorf("owner board page missing %q", want)
 		}
 	}
 
-	other := renderPage(t, BoardDetail(layoutData(), BoardPageData{
+	overview := renderPage(t, BoardDetail(layoutData(), BoardPageData{
 		Tab:    TabOverview,
+		Detail: &leaflabapipb.GetBoardDetailResponse{BoardId: 7, DeviceId: "leaflab-0007", BoardName: "Garden Shed", OwnedByCaller: true},
+	}))
+	if strings.Contains(overview, `id="board-share-panel"`) {
+		t.Error("the Share panel belongs on the Share tab, not the overview")
+	}
+
+	other := renderPage(t, BoardDetail(layoutData(), BoardPageData{
+		Tab:    TabShare,
 		Detail: &leaflabapipb.GetBoardDetailResponse{BoardId: 7, DeviceId: "leaflab-0007", BoardName: "Garden Shed", OwnedByCaller: false},
 	}))
 	for _, banned := range []string{`id="board-share-panel"`, "/boards/7/share"} {
@@ -132,7 +140,7 @@ func TestBoardDetail_SharePanelOwnerOnly(t *testing.T) {
 func TestBoardDetail_ShareOutcomeCarriedIntoPanel(t *testing.T) {
 	const refusal = "that email did not match one verified LeafLab account; check the email and have that person sign in on the web once"
 	errBody := renderPage(t, BoardDetail(layoutData(), BoardPageData{
-		Tab:      TabOverview,
+		Tab:      TabShare,
 		Detail:   &leaflabapipb.GetBoardDetailResponse{BoardId: 7, DeviceId: "leaflab-0007", BoardName: "Garden Shed", OwnedByCaller: true},
 		ShareErr: refusal,
 	}))
@@ -141,7 +149,7 @@ func TestBoardDetail_ShareOutcomeCarriedIntoPanel(t *testing.T) {
 	}
 
 	okBody := renderPage(t, BoardDetail(layoutData(), BoardPageData{
-		Tab:          TabOverview,
+		Tab:          TabShare,
 		Detail:       &leaflabapipb.GetBoardDetailResponse{BoardId: 7, DeviceId: "leaflab-0007", BoardName: "Garden Shed", OwnedByCaller: true},
 		ShareSuccess: "Board shared view-only with friend@example.com.",
 	}))

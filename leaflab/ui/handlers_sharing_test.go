@@ -269,8 +269,8 @@ func TestHandleShareBoard_NonHTMXRedirectsWithOutcome(t *testing.T) {
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("success redirect status = %d, want %d", rec.Code, http.StatusSeeOther)
 	}
-	if got := rec.Header().Get("Location"); !strings.HasPrefix(got, "/boards/7?share_success=") {
-		t.Errorf("success Location = %q, want board page with share_success", got)
+	if got := rec.Header().Get("Location"); !strings.HasPrefix(got, "/boards/7?tab=share&share_success=") {
+		t.Errorf("success Location = %q, want board page on the share tab with share_success", got)
 	}
 
 	refuseFake := &sharingHandlerFake{shareBoardErr: status.Error(codes.InvalidArgument, "check the email")}
@@ -279,8 +279,8 @@ func TestHandleShareBoard_NonHTMXRedirectsWithOutcome(t *testing.T) {
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("refusal redirect status = %d, want %d", rec.Code, http.StatusSeeOther)
 	}
-	if got := rec.Header().Get("Location"); !strings.HasPrefix(got, "/boards/7?share_error=") || !strings.Contains(got, "check+the+email") {
-		t.Errorf("refusal Location = %q, want board page with share_error", got)
+	if got := rec.Header().Get("Location"); !strings.HasPrefix(got, "/boards/7?tab=share&share_error=") || !strings.Contains(got, "check+the+email") {
+		t.Errorf("refusal Location = %q, want board page on the share tab with share_error", got)
 	}
 }
 

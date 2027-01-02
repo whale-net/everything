@@ -10,6 +10,7 @@ type Model struct {
 	Name             string      `json:"name"`
 	Description      string      `json:"description"`
 	Enclosure        string      `json:"enclosure"`
+	Family           string      `json:"family"`
 	Quantity         string      `json:"quantity"`
 	QuantityNote     string      `json:"quantity_note,omitempty"`
 	Alternative      bool        `json:"alternative,omitempty"`
@@ -31,6 +32,29 @@ type Enclosure struct {
 	Name   string  `json:"name"`
 	Holds  string  `json:"holds"`
 	Models []Model `json:"models"`
+}
+
+// Family is a named group of like models inside one enclosure.
+type Family struct {
+	Name   string
+	Models []Model
+}
+
+// Families returns the enclosure's models grouped by Family in first-appearance
+// order.
+func (e Enclosure) Families() []Family {
+	var out []Family
+	index := map[string]int{}
+	for _, m := range e.Models {
+		i, ok := index[m.Family]
+		if !ok {
+			i = len(out)
+			index[m.Family] = i
+			out = append(out, Family{Name: m.Family})
+		}
+		out[i].Models = append(out[i].Models, m)
+	}
+	return out
 }
 
 const (
@@ -57,6 +81,7 @@ var catalog = []Enclosure{
 				Name:        "Mux box body",
 				Description: "Mux enclosure body, 36 × 26 × 16 mm inside, with four bosses for the TCA9548A M3 holes, a Ø6 main-bus exit and four Ø4.2 channel exits.",
 				Enclosure:   "breakout_box",
+				Family:      "Mux",
 				Quantity:    "1 per mux build",
 				Orientation: "Bottom down",
 				Supports:    supportsNone,
@@ -79,6 +104,7 @@ var catalog = []Enclosure{
 				Name:        "Mux lid",
 				Description: "Plain friction-fit lid for the mux box.",
 				Enclosure:   "breakout_box",
+				Family:      "Mux",
 				Quantity:    "1 per mux box",
 				Orientation: "Plug up",
 				Supports:    supportsNone,
@@ -96,6 +122,7 @@ var catalog = []Enclosure{
 				Name:        "Sensor box body",
 				Description: "Sensor enclosure body, 22 × 16 × 14 mm inside, with one Ø4.5 cable exit; fits an SHT31-D or BH1750.",
 				Enclosure:   "breakout_box",
+				Family:      "Sensor",
 				Quantity:    "1 per sensor",
 				Orientation: "Bottom down",
 				Supports:    supportsNone,
@@ -117,6 +144,7 @@ var catalog = []Enclosure{
 				Name:        "Sensor lid",
 				Description: "Sensor friction-fit lid with four vent slots for air and light.",
 				Enclosure:   "breakout_box",
+				Family:      "Sensor",
 				Quantity:    "1 per sensor",
 				Orientation: "Plug up",
 				Supports:    supportsNone,
@@ -141,6 +169,7 @@ var catalog = []Enclosure{
 				Name:         "Strip perfboard reference model",
 				Description:  "Parametric generator for the 2 × 8 cm strip perfboard: six drilled rows, 26 drilled columns plus one pad column at each short end, 2.54 mm pitch.",
 				Enclosure:    "breakout_carrier",
+				Family:       "Board reference",
 				Quantity:     "Not printed (reference)",
 				QuantityNote: "Fit and reference model of a bought 2 × 8 cm strip perfboard, not a part to print.",
 				Orientation:  "Flat, pad face up",
@@ -159,6 +188,7 @@ var catalog = []Enclosure{
 				Name:        "Carrier body",
 				Description: "Carrier enclosure body, 92 × 40 × 22 mm inside, with four board posts, corner guides, four 18 × 8 mm cable ports and a Ø6 ESP32 lead entry.",
 				Enclosure:   "breakout_carrier",
+				Family:      "Carrier",
 				Quantity:    "1",
 				Orientation: "Bottom down",
 				Supports:    supportsNone,
@@ -180,6 +210,7 @@ var catalog = []Enclosure{
 				Name:        "Carrier lid",
 				Description: "Plain friction-fit lid for the carrier body; print plug up.",
 				Enclosure:   "breakout_carrier",
+				Family:      "Carrier",
 				Quantity:    "1",
 				Orientation: "Plug up",
 				Supports:    supportsNone,
@@ -197,6 +228,7 @@ var catalog = []Enclosure{
 				Name:             "Cable-port blanking lid",
 				Description:      "Friction-fit blanking lid for an unused 18 × 8 mm cable port.",
 				Enclosure:        "breakout_carrier",
+				Family:           "Accessories",
 				Quantity:         "1 per unused port (0–4)",
 				QuantityNote:     "Print one blank for each unused cable port.",
 				Orientation:      "Plug up",
@@ -219,6 +251,7 @@ var catalog = []Enclosure{
 				Name:         "Sensor hub body (Ø6 bus hole)",
 				Description:  "Fused body with a mux bay (36 × 26 × 16 mm), two sensor pods and two open-topped wire slots; Ø6 main-bus exit in the -X wall.",
 				Enclosure:    "sensor_hub",
+				Family:       "Hub bodies",
 				Quantity:     "1",
 				QuantityNote: "Alternative to hub_body_terminal — print one of the two.",
 				Alternative:  true,
@@ -246,6 +279,7 @@ var catalog = []Enclosure{
 				Name:         "Sensor hub body (terminal block)",
 				Description:  "Fused body variant that swaps the Ø6 bus hole for an open-top tower seating a 4-way 5.08 mm KF301-style screw block, with a pin chase into the mux bay.",
 				Enclosure:    "sensor_hub",
+				Family:       "Hub bodies",
 				Quantity:     "1",
 				QuantityNote: "Alternative to hub_body — print one of the two.",
 				Alternative:  true,
@@ -274,6 +308,7 @@ var catalog = []Enclosure{
 				Name:        "Sensor hub mux lid",
 				Description: "Plain friction-fit lid for the sensor hub mux bay.",
 				Enclosure:   "sensor_hub",
+				Family:      "Lids",
 				Quantity:    "1",
 				Orientation: "Plug up",
 				Supports:    supportsNone,
@@ -291,6 +326,7 @@ var catalog = []Enclosure{
 				Name:             "Sensor hub humidity pod lid",
 				Description:      "Friction-fit lid for the SHT31-D pod with three louver slots starting over the DFN aperture.",
 				Enclosure:        "sensor_hub",
+				Family:           "Lids",
 				Quantity:         "1",
 				Orientation:      "Plug up",
 				Supports:         supportsNone,
@@ -312,6 +348,7 @@ var catalog = []Enclosure{
 				Name:        "Smart-pot outer shell",
 				Description: "Fluted pot shell with a round liner cavity, side mux bay for a TCA9548A, dished drain base and two shared dovetail rim rails.",
 				Enclosure:   "smart_pot",
+				Family:      "Shell",
 				Quantity:    "1",
 				Orientation: "Upright",
 				Supports:    supportsNone,
@@ -335,6 +372,7 @@ var catalog = []Enclosure{
 				Name:        "Clip-on sensor housing",
 				Description: "Clip-on housing that slides onto either pot rim rail, with open-front nooks for the SHT31-D and BH1750 and a centre soil-probe exit.",
 				Enclosure:   "smart_pot",
+				Family:      "Sensor clip",
 				Quantity:    "1",
 				Orientation: "Upright",
 				Supports:    supportsNone,
@@ -357,6 +395,7 @@ var catalog = []Enclosure{
 				Name:             "Glue-in feet",
 				Description:      "Optional glue-in pegs for the four sockets in the dished base; the file contains all four feet.",
 				Enclosure:        "smart_pot",
+				Family:           "Feet",
 				Quantity:         "1 print (4 pegs)",
 				QuantityNote:     "Optional; print the file once, it already contains all four feet.",
 				Orientation:      "Upright",

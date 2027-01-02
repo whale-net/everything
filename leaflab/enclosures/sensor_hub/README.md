@@ -60,7 +60,7 @@ fixed size.
 2. **Mux:** the TCA9548A screws down onto the four 3 mm bosses (M3 self-tapping
    into the 2.8 mm pilots). Both 12-pin rows stay clear of the walls.
 3. **Internal:** one 6 mm open-topped slot through the divider feeds each pod,
-   cut full height to the top of the bay so the leads lay in from above. The
+   cut full height to the top of the pods so the leads lay in from above. The
    humidity slot lines up with the SHT31-D header row, the light slot with the
    BH1750 header row, so each 4-wire lead runs straight from the mux channel
    pins to the sensor without leaving the box.

@@ -33,6 +33,9 @@ var themeJS []byte
 //go:embed model_viewer.js
 var modelViewerJS []byte
 
+//go:embed model_gallery.js
+var modelGalleryJS []byte
+
 //go:embed model_renderer.js
 var modelRendererJS []byte
 
@@ -128,6 +131,7 @@ func buildAssets() []Asset {
 		{Name: "themes.css", ContentType: contentTypeCSS, Data: []byte(htmxui.ThemesCSS)},
 		{Name: "theme.js", ContentType: contentTypeJS, Data: themeJS},
 		{Name: "model_viewer.js", ContentType: contentTypeJS, Data: modelViewerJS},
+		{Name: "model_gallery.js", ContentType: contentTypeJS, Data: modelGalleryJS},
 		{Name: "model_renderer.js", ContentType: contentTypeJS, Data: modelRendererJS},
 		{Name: "model_customize.js", ContentType: contentTypeJS, Data: modelCustomizeJS},
 		{Name: "openscad_worker.js", ContentType: contentTypeJS, Data: openscadWorkerJS},

@@ -40,6 +40,8 @@ const (
 	TabEdit     BoardTab = "edit"
 	// Owner only: submitted sensor changes and every sensor's wiring history.
 	TabSensorHistory BoardTab = "sensor-history"
+	// Owner only: sharing this board view-only.
+	TabShare BoardTab = "share"
 )
 
 // BoardPageData is everything one view of the board page renders. Only the
@@ -137,7 +139,7 @@ templ BoardPage(page BoardPageData) {
 				case TabEdit:
 					@boardLiveRegion(page)
 					@boardEditTab(page)
-				default:
+				case TabShare:
 					if page.Detail.GetOwnedByCaller() {
 						@BoardSharePanel(BoardSharePanelData{
 							BoardID:   page.Detail.GetBoardId(),
@@ -145,7 +147,10 @@ templ BoardPage(page BoardPageData) {
 							Error:     page.ShareErr,
 							Success:   page.ShareSuccess,
 						})
+					} else {
+						@boardLiveRegion(page)
 					}
+				default:
 					@boardLiveRegion(page)
 			}
 		}
@@ -220,6 +225,7 @@ templ boardTabs(page BoardPageData) {
 		if page.Detail.GetOwnedByCaller() {
 			@boardTabLink(id, TabHistory, "Build history", page.Tab, page.SupportPrefix)
 			@boardTabLink(id, TabSensorHistory, "Sensor changes", page.Tab, page.SupportPrefix)
+			@boardTabLink(id, TabShare, "Share", page.Tab, page.SupportPrefix)
 		}
 		if page.Tab == TabEdit {
 			@boardTabLink(id, TabEdit, "Edit", page.Tab, page.SupportPrefix)

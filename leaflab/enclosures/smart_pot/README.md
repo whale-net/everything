@@ -62,7 +62,7 @@ All values are millimetres and live at the top of the relevant file.
 | Bottom drain + liner standoffs | Ø34 drain, four Ø9 × 6 standoffs on a Ø64 ring |
 | Dished underside | 4 mm raised center so the base never sits flat in runoff; prints upright without supports |
 | Optional feet | Four Ø8 × 2.6 sockets in the dished base for the printable feet |
-| Mux bay | 34 × 38 × 20 inside, for a 21.4 × 31.5 TCA9548A (HW-617) on 4 mm bosses |
+| Mux bay | 34 × 38 × 20 inside, for a 21.4 × 31.5 TCA9548A (HW-617) on 4 mm bosses; roof ramped 45° toward the outer face |
 | Mount rails | Dovetail 20 × 4 mm, 14 tall, at angles 0° and 180°, bottom fixed 18 mm below the rim (82–96 above the base at the default height) |
 | Sensor clip | 54 wide × 22 tall × 30 deep, clips over either rail |
 
@@ -90,8 +90,11 @@ bazel build //leaflab/enclosures/smart_pot:all
 
 Or open the `.scad` files directly in OpenSCAD, render (F6), and export. Print
 the pot and clip upright with PLA or PETG, three walls, 0.2 mm layers. Nothing
-needs supports. If you want extra height off wet surfaces, print the four pegs
-in `feet.scad` and glue them into the underside sockets.
+needs supports. Rim-down (top of the pot on the bed) also works: the bay roof
+and the bay's opening lip are ramped at 45°, so the bay carries itself; the
+liner cavity's floor is the one overhang that still wants support. If you want
+extra height off wet surfaces, print the four pegs in `feet.scad` and glue them
+into the underside sockets.
 
 1. (Optional) Glue the four printed feet into the underside sockets.
 2. Drop the liner in and check that its rim sits above the shell and its base

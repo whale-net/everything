@@ -31,6 +31,13 @@ defined by `Parameter` in `params.go`).
 4. List the model's parameters and mates in `params_test.go`, and add the
    model and its parameter names to the table in `param_render_test.mjs`.
 
+## Model families
+
+Each `Model` belongs to a non-empty `Family`; `Enclosure.Families()` groups an
+enclosure's models by family in first-appearance order so `/models` and the
+detail page's sibling list keep like parts together. Add a new part to an
+existing family name where one fits, and keep families non-empty.
+
 The Go tests check that the parameter list, ranges and mates match the
 packaged scripts. The render test runs the pinned OpenSCAD engine over the
 packaged scripts (sharded across four runs) and proves that each parameter

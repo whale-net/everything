@@ -235,6 +235,38 @@ func TestCatalogueDisplayFields(t *testing.T) {
 	assert.NotEmpty(t, portBlank.QuantityNote, "port_blank quantity depends on unused ports")
 }
 
+func TestCatalogueFamiliesGroupLikeModels(t *testing.T) {
+	want := map[string][]string{
+		"breakout_box":     {"Mux", "Sensor"},
+		"breakout_carrier": {"Board reference", "Carrier", "Accessories"},
+		"sensor_hub":       {"Hub bodies", "Lids"},
+		"smart_pot":        {"Shell", "Sensor clip", "Feet"},
+	}
+	for _, enc := range Enclosures() {
+		for _, m := range enc.Models {
+			assert.NotEmptyf(t, m.Family, "model %s must belong to a family", m.ID)
+		}
+		families := enc.Families()
+		require.Equal(t, families, enc.Families(), "enclosure %s families must be stable", enc.ID)
+		var names []string
+		var flat []string
+		for _, family := range families {
+			require.NotEmptyf(t, family.Name, "enclosure %s has an unnamed family", enc.ID)
+			require.NotEmptyf(t, family.Models, "family %q in %s is empty", family.Name, enc.ID)
+			names = append(names, family.Name)
+			for _, m := range family.Models {
+				flat = append(flat, m.ID)
+			}
+		}
+		assert.Equalf(t, want[enc.ID], names, "enclosure %s family names", enc.ID)
+		var ids []string
+		for _, m := range enc.Models {
+			ids = append(ids, m.ID)
+		}
+		assert.Equalf(t, ids, flat, "enclosure %s families must cover every model once in order", enc.ID)
+	}
+}
+
 func TestPackagedSTLsMatchScadOutputsAndParse(t *testing.T) {
 	enclosuresDir := catalogTestEnclosuresDir(t)
 	decls := catalogTestDeclaredObjects(t, enclosuresDir)

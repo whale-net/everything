@@ -23,3 +23,31 @@ func modelsLayoutTheme(theme string) string {
 	}
 	return theme
 }
+
+// modelPageFamilies returns an enclosure's families, falling back to one
+// unnamed group when only a flat model list was supplied.
+func modelPageFamilies(enclosure ModelPageEnclosure) []ModelPageFamily {
+	if len(enclosure.Families) > 0 {
+		return enclosure.Families
+	}
+	if len(enclosure.Models) == 0 {
+		return nil
+	}
+	return []ModelPageFamily{{Models: enclosure.Models}}
+}
+
+// modelPageSiblingFamilies groups sibling parts by family in first-seen order.
+func modelPageSiblingFamilies(parts []ModelPagePart) []ModelPageFamily {
+	var out []ModelPageFamily
+	index := map[string]int{}
+	for _, part := range parts {
+		i, ok := index[part.Family]
+		if !ok {
+			i = len(out)
+			index[part.Family] = i
+			out = append(out, ModelPageFamily{Name: part.Family})
+		}
+		out[i].Models = append(out[i].Models, part)
+	}
+	return out
+}

@@ -82,11 +82,11 @@ func (app *App) handleShareBoard(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if r.Header.Get("HX-Request") != "true" {
-		target := fmt.Sprintf("/boards/%d", boardID)
+		target := fmt.Sprintf("/boards/%d?tab=%s", boardID, pages.TabShare)
 		if shareErr != "" {
-			target += "?share_error=" + url.QueryEscape(shareErr)
+			target += "&share_error=" + url.QueryEscape(shareErr)
 		} else {
-			target += "?share_success=" + url.QueryEscape(success)
+			target += "&share_success=" + url.QueryEscape(success)
 		}
 		http.Redirect(w, r, target, http.StatusSeeOther)
 		return

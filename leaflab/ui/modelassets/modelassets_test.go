@@ -39,6 +39,12 @@ func TestRegistryAPIServesBaseAssets(t *testing.T) {
 	assert.True(t, strings.HasPrefix(themeJS.ContentType, "text/javascript"))
 	assert.Contains(t, string(themeJS.Data), "data-htmxui-theme-storage-key")
 	assert.Contains(t, string(themeJS.Data), "data-htmxui-theme-value")
+
+	gallery := assetByName(t, "model_gallery.js")
+	assert.NotEmpty(t, gallery.Data)
+	assert.Equal(t, "", gallery.Component)
+	assert.True(t, strings.HasPrefix(gallery.ContentType, "text/javascript"))
+	assert.Contains(t, string(gallery.Data), "mountGallery")
 }
 
 func TestRegistryIncludesEveryDefaultSTL(t *testing.T) {

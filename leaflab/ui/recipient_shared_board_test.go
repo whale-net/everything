@@ -552,7 +552,7 @@ func assertNoRecipientSharedOwnerControls(t *testing.T, body string) {
 		`/boards/7/rename`, `/boards/7/release`, `/boards/7/share`, `/boards/7/region`,
 		`/boards/7/chips`, `/boards/7/firmware`, `/sensors/10/place`, `/sensors/10/retire`,
 		`/sensors/10/rename`, `id="add-chip"`, `rewire-chip-`, `id="board-share-panel"`,
-		`tab=edit`, `tab=history`, `tab=sensor-history`,
+		`tab=edit`, `tab=history`, `tab=sensor-history`, `tab=share`,
 		"Wiring history", "Share this board", "Build history", "Sensor changes",
 	} {
 		assert.NotContains(t, body, marker, "owner-only control or section leaked to a friend")
