@@ -228,9 +228,12 @@ whagent_oidc_audience = os.environ.get('WHAGENT_OIDC_AUDIENCE', '')
 # Keycloak needs no manual allowlist edit. An unset/empty override still
 # fails closed (NFR1), and api's GRPC_AUTH_MODE="none" default refuses
 # on_behalf_of either way because dev claims carry no client_id. In dev and
-# prod, list leaflab-ui's service-account client_id (plus fcm's
-# WHAGENT_CLIENT_ID where fcm delegates); only that service account holds
-# the whagent-leaflab-setup-help role -- see leaflab/SETUP-HELP.md.
+# prod, list leaflab-ui's service-account client_id and leave any other entry
+# (fcm's WHAGENT_CLIENT_ID included) in the current list as found; fcm's
+# production entry is standing only after its supervised run passes -- see
+# friendly_computing_machine/docs/oidc_link_e2e_verification.md. Only that
+# service account holds the whagent-leaflab-setup-help role -- see
+# leaflab/SETUP-HELP.md.
 leaflab_setup_help_client_id = os.environ.get('LEAFLAB_SETUP_HELP_CLIENT_ID', 'leaflab-ui-local')
 whagent_on_behalf_of_allowed_client_ids = os.environ.get(
     'WHAGENT_ON_BEHALF_OF_ALLOWED_CLIENT_IDS',

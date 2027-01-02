@@ -137,8 +137,11 @@ client id. An empty value fails closed.
 
 1. Add that environment's leaflab-ui setup-help service-account `client_id`
    to whagent-net `api`'s comma-separated
-   `WHAGENT_ON_BEHALF_OF_ALLOWED_CLIENT_IDS`; keep fcm's
-   `WHAGENT_CLIENT_ID` there if fcm delegates in that environment.
+   `WHAGENT_ON_BEHALF_OF_ALLOWED_CLIENT_IDS` in the current list; leave any
+   other entry (fcm's `WHAGENT_CLIENT_ID` included) as found — never empty
+   or overwrite the list. FCM's production entry is standing only after its
+   own supervised run passes
+   (`friendly_computing_machine/docs/oidc_link_e2e_verification.md`).
 2. Do not add any human-facing client id or any other agent's client id.
 
 ### How its absence shows up
