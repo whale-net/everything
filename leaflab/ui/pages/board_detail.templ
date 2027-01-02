@@ -209,7 +209,7 @@ templ boardPageHeader(page BoardPageData) {
 	{{ d := page.Detail }}
 	<div class="mb-4 flex flex-wrap items-start justify-between gap-3">
 		<div class="min-w-0">
-			@BoardHeader(d.GetBoardId(), d.GetDeviceId(), d.GetBoardName(), d.GetOwnedByCaller(), page.Tab == TabEdit, "")
+			@BoardHeader(d.GetBoardId(), d.GetDeviceId(), d.GetBoardName(), page.canChange(), page.Tab == TabEdit, "")
 			<div class="flex flex-wrap items-center gap-2 text-sm">
 				if len(d.GetSensors()) > 0 {
 					@htmxui.Badge(boardStateLabel(boardReportingState(d)), boardStateVariant(boardReportingState(d)), htmxui.BadgeSizeMD, true, nil)
