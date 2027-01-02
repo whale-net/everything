@@ -451,8 +451,12 @@ func (s *LeafLabAPIServer) ExportReadings(req *pb.ExportReadingsRequest, stream 
 	case len(sensorIDs) > 0:
 		selectedBoards = map[int64]VisibleBoard{}
 		for _, sensor := range explicitSensors {
-			if canSeeSensor(sensor.SensorID, sensor.BoardID) {
-				selectedBoards[sensor.BoardID] = visibleBoards[sensor.BoardID]
+			if !canSeeSensor(sensor.SensorID, sensor.BoardID) {
+				continue
+			}
+			// A sensor reached only through a location share has no visible board.
+			if board, ok := visibleBoards[sensor.BoardID]; ok {
+				selectedBoards[sensor.BoardID] = board
 			}
 		}
 	}

@@ -68,7 +68,7 @@ var apiAccessRules = map[string]apiAccessRule{
 	"GetBoardDetail":           {apiRuleCurrent, "ANY: any board with owner contact, sensors, latest readings; CRED: OWN", apiSharedNamedRead, apiSupportServed},
 	"ListSensors":              {apiRuleCurrent, "ANY: all sensors with board and location; CRED: OWN", apiSharedOptInRead, apiSupportServed},
 	"ListSensorTypes":          {apiRuleCurrent, "ANY: types in use by anyone; CRED: types of own sensors", apiSharedOptInRead, apiSupportServed},
-	"GetRegionTree":            {apiRuleCurrent, "OWN: own locations and own sensor counts; include_shared or a named shared root adds household location shares with access levels and sensor counts", apiSharedOptInRead, apiSupportServed},
+	"GetRegionTree":            {apiRuleCurrent, "OWN: own locations and own sensor counts; include_shared or a named shared root adds household location shares with access levels and sensor counts", apiSharedCallerOwn, apiSupportServed},
 	"ListOwnedBoards":          {apiRuleCurrent, "unchanged (admin only; CRED refused)", apiSharedRoleOnly, apiSupportRefused},
 	"ListUsers":                {apiRuleCurrent, "unchanged (admin only; CRED refused)", apiSharedRoleOnly, apiSupportRefused},
 	"GetUserSettings":          {apiRuleCurrent, "unchanged (own zone; CRED refused)", apiSharedCallerOwn, apiSupportRefused},

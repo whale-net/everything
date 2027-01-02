@@ -572,7 +572,8 @@ func (r *Repository) QuerySeriesLocationPaths(
 }
 
 // VisibleSensorTypeNames returns the names in names that userID can see: a sensor type
-// the caller's visible, non-hidden sensors have now or within their history window.
+// the caller's visible, non-hidden sensors have now or within their history window,
+// including sensors reached only through a household location share (M17-05).
 // Types only other owners' sensors have are absent, as if no sensor had them.
 func (r *Repository) VisibleSensorTypeNames(ctx context.Context, userID int64, names []string) ([]string, error) {
 	if userID == 0 || len(names) == 0 {
@@ -582,7 +583,11 @@ func (r *Repository) VisibleSensorTypeNames(ctx context.Context, userID int64, n
 	if err != nil {
 		return nil, fmt.Errorf("visible sensor type names: %w", err)
 	}
-	if len(visibleBoards) == 0 {
+	locationSensors, err := r.ListVisibleSensors(ctx, userID)
+	if err != nil {
+		return nil, fmt.Errorf("visible sensor type names: %w", err)
+	}
+	if len(visibleBoards) == 0 && len(locationSensors) == 0 {
 		return nil, nil
 	}
 	hidden, err := r.HiddenSensorIDs(ctx, userID)
@@ -600,29 +605,65 @@ func (r *Repository) VisibleSensorTypeNames(ctx context.Context, userID int64, n
 			historyFrom = append(historyFrom, &from)
 		}
 	}
+	locSensorIDs := make([]int64, 0, len(locationSensors))
+	locFroms := make([]*time.Time, 0, len(locationSensors))
+	locTos := make([]*time.Time, 0, len(locationSensors))
+	for id, sensor := range locationSensors {
+		locSensorIDs = append(locSensorIDs, id)
+		var fromPtr, toPtr *time.Time
+		if sensor.Limit != nil {
+			if !sensor.Limit.From.IsZero() {
+				from := sensor.Limit.From
+				fromPtr = &from
+			}
+			if sensor.Limit.To != nil {
+				to := *sensor.Limit.To
+				toPtr = &to
+			}
+		}
+		locFroms = append(locFroms, fromPtr)
+		locTos = append(locTos, toPtr)
+	}
 	hiddenIDs := make([]int64, 0, len(hidden))
 	for id := range hidden {
 		hiddenIDs = append(hiddenIDs, id)
 	}
 	rows, err := r.db.Query(ctx, `
-		SELECT DISTINCT st.name
-		FROM sensor s
-		JOIN unnest($1::bigint[], $2::timestamptz[]) AS vb(board_id, history_from)
-		  ON vb.board_id = s.board_id
-		JOIN sensor_type st ON st.name = ANY($3::text[])
-		WHERE NOT (s.sensor_id = ANY($4::bigint[]))
-		  AND (
-			st.sensor_type_id = s.sensor_type_id
-			OR EXISTS (
+		SELECT name FROM (
+			SELECT DISTINCT st.name
+			FROM sensor s
+			JOIN unnest($1::bigint[], $2::timestamptz[]) AS vb(board_id, history_from)
+			  ON vb.board_id = s.board_id
+			JOIN sensor_type st ON st.name = ANY($3::text[])
+			WHERE NOT (s.sensor_id = ANY($4::bigint[]))
+			  AND (
+				st.sensor_type_id = s.sensor_type_id
+				OR EXISTS (
+					SELECT 1
+					FROM sensor_measure_history smh
+					WHERE smh.sensor_id = s.sensor_id
+					  AND smh.sensor_type_id = st.sensor_type_id
+					  AND (vb.history_from IS NULL OR smh.valid_to IS NULL OR smh.valid_to > vb.history_from)
+				)
+			  )
+			UNION
+			SELECT DISTINCT st.name
+			FROM sensor s
+			JOIN unnest($5::bigint[], $6::timestamptz[], $7::timestamptz[])
+			  AS ls(sensor_id, from_t, to_t) ON ls.sensor_id = s.sensor_id
+			JOIN sensor_type st ON st.name = ANY($3::text[])
+			WHERE st.sensor_type_id = s.sensor_type_id
+			   OR EXISTS (
 				SELECT 1
 				FROM sensor_measure_history smh
 				WHERE smh.sensor_id = s.sensor_id
 				  AND smh.sensor_type_id = st.sensor_type_id
-				  AND (vb.history_from IS NULL OR smh.valid_to IS NULL OR smh.valid_to > vb.history_from)
+				  AND (ls.from_t IS NULL OR smh.valid_to IS NULL OR smh.valid_to > ls.from_t)
+				  AND (ls.to_t IS NULL OR smh.valid_from < ls.to_t)
 			)
-		  )
-		ORDER BY st.name
-	`, boardIDs, historyFrom, names, hiddenIDs)
+		) visible_types
+		ORDER BY name
+	`, boardIDs, historyFrom, names, hiddenIDs, locSensorIDs, locFroms, locTos)
 	if err != nil {
 		return nil, fmt.Errorf("visible sensor type names: %w", err)
 	}

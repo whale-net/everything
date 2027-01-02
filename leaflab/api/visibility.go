@@ -474,7 +474,7 @@ func (s *LeafLabAPIServer) visibleRegion(ctx context.Context, regionID int64) (V
 		return VisibleRegion{}, status.Errorf(codes.Internal, "list visible regions: %v", err)
 	}
 	v, ok := regions[regionID]
-	if !ok {
+	if !ok || v.Shared {
 		return VisibleRegion{}, status.Errorf(codes.NotFound, "region %d not found", regionID)
 	}
 	return v, nil

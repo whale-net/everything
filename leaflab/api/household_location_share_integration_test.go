@@ -809,7 +809,9 @@ func TestHouseholdLocationShare_RealDB_SensorTypeFilterReachesLocationSensor(t *
 	s := newHouseholdShareScene(t)
 	now := time.Now()
 	base := now.Add(-48 * time.Hour)
-	typeID := seedSensorType(t, s.pool, "temperature")
+	// A distinct type keeps the probe the only visible sensor of it: the scene's
+	// own sensor is also temperature and also sits in the shared location.
+	typeID := seedSensorType(t, s.pool, "pressure")
 	shareID := s.shareRegion(s.regionID)
 	householdLocationShareBackdateShare(t, s.pool, shareID, base)
 	householdLocationShareBackdateOwnership(t, s.pool, s.boardID, base)
@@ -818,10 +820,10 @@ func TestHouseholdLocationShare_RealDB_SensorTypeFilterReachesLocationSensor(t *
 
 	types, err := s.srv.ListSensorTypes(s.memberCtx, &pb.ListSensorTypesRequest{IncludeShared: true})
 	require.NoError(t, err)
-	require.Equal(t, []string{"temperature"}, types.GetSensorTypes())
+	require.Equal(t, []string{"pressure", "temperature"}, types.GetSensorTypes())
 
 	query, err := s.srv.QueryReadings(s.memberCtx, &pb.QueryReadingsRequest{
-		Filter: &pb.ReadingFilter{SensorTypes: []string{"temperature"}},
+		Filter: &pb.ReadingFilter{SensorTypes: []string{"pressure"}},
 		From:   timestamppb.New(base), To: timestamppb.New(now.Add(time.Hour)),
 		IncludeShared: true,
 	})
@@ -830,7 +832,7 @@ func TestHouseholdLocationShare_RealDB_SensorTypeFilterReachesLocationSensor(t *
 	assert.Equal(t, probe, query.GetSeries()[0].GetSensorId())
 
 	csvText, _, err := householdShareExport(t, s.srv, s.memberCtx, &pb.ExportReadingsRequest{
-		Filter: &pb.ReadingFilter{SensorTypes: []string{"temperature"}},
+		Filter: &pb.ReadingFilter{SensorTypes: []string{"pressure"}},
 		From:   timestamppb.New(base), To: timestamppb.New(now.Add(time.Hour)),
 		Format: pb.ExportFormat_EXPORT_FORMAT_CSV, IncludeShared: true,
 	})
