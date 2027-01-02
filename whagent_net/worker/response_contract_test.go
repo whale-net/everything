@@ -714,17 +714,15 @@ func TestEnforceResponseContractPathViolationAndDefaultLimit(t *testing.T) {
 	assert.Contains(t, err.Error(), "attempt limit 11 invalid")
 }
 
-func TestEnforceResponseContractContextCancelledBeforeWork(t *testing.T) {
+func TestEnforceResponseContractContextCancelledAfterRecordedResponse(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	a := &Activities{}
 	contract := &ResponseContract{Schema: rcStringSchema("text"), AttemptLimit: 3}
-	_, err := a.enforceResponseContract(ctx,
-		CallModelInput{Model: "test-model", ResponseContract: contract},
-		nil,
-		llm.Response{Message: llm.Message{Role: llm.RoleAssistant, Content: `{"text":"ok"}`}, Usage: llm.UsageReport{ProviderCostUSD: rcProviderCost(1)}})
-	require.Error(t, err)
-	assert.True(t, errors.Is(err, context.Canceled))
+	_, err := enforceResponseContractWithOps(ctx,
+		CallModelInput{Model: "test-model", ResponseContract: contract}, nil,
+		llm.Response{Message: llm.Message{Role: llm.RoleAssistant, Content: `{"text":"ok"}`}, Usage: llm.UsageReport{ProviderCostUSD: rcProviderCost(1)}},
+		responseContractOps{recordCall: func(context.Context, llm.UsageReport, int) bool { return true }})
+	require.ErrorIs(t, err, context.Canceled)
 }
 
 // rcCapture records the workflow's activity inputs for assertions.
@@ -1347,6 +1345,42 @@ func TestEnforceResponseContract_CorrectionErrorPreservesOnlyUnrecordedUsage(t *
 			require.NotNil(t, res.UnrecordedUsage)
 			assert.Equal(t, 0.000020, res.UnrecordedUsage.CostUSD)
 			assert.Equal(t, int64(3), res.UnrecordedUsage.PromptTokens)
+		})
+	}
+}
+
+func TestEnforceResponseContract_StopDuringFailedCorrectionWriteReturnsUsage(t *testing.T) {
+	first := llm.Response{
+		Message: llm.Message{Role: llm.RoleAssistant, Content: "not JSON"},
+		Usage:   llm.UsageReport{PromptTokens: 2, CompletionTokens: 1, ProviderCostUSD: rcProviderCost(10)},
+	}
+	for _, providerErr := range []error{nil, errors.New("no choices")} {
+		t.Run(fmt.Sprintf("provider_error_%t", providerErr != nil), func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			ops := responseContractOps{
+				complete: func(context.Context, llm.Request) (llm.Response, error) {
+					return llm.Response{
+						Message: llm.Message{Role: llm.RoleAssistant, Content: `{"text":"ok"}`},
+						Usage:   llm.UsageReport{PromptTokens: 3, CompletionTokens: 1, ProviderCostUSD: rcProviderCost(20)},
+					}, providerErr
+				},
+				recordProgress: func(context.Context, uuid.UUID, int, events.ResponseProgress) error { return nil },
+				recordCall: func(_ context.Context, usage llm.UsageReport, _ int) bool {
+					if *usage.ProviderCostUSD == 10 {
+						return true
+					}
+					cancel()
+					return false
+				},
+			}
+			in := CallModelInput{SessionID: uuid.New(), Turn: 1, Model: "test-model", ResponseContract: &ResponseContract{Schema: rcStringSchema("text"), AttemptLimit: 3}}
+			res, err := enforceResponseContractWithOps(ctx, in, nil, first, ops)
+			require.NoError(t, err, "the cancelled activity must return its pending charge")
+			require.NotNil(t, res.UnrecordedUsage)
+			assert.Equal(t, 0.000020, res.UnrecordedUsage.CostUSD)
+			assert.Equal(t, int64(3), res.UnrecordedUsage.PromptTokens)
+			assert.Nil(t, res.ResponseOutcome, "Stop must not commit an accepted answer")
 		})
 	}
 }

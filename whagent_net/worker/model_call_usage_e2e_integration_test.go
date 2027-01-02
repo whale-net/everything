@@ -290,6 +290,18 @@ func TestSessionWorkflow_StopWhileSecondCallRuns_ChargeOfFirstKept(t *testing.T)
 	assertUsageE2EEveryResponseOnce(t, r, 0.01, 1, 1, 1)
 }
 
+func TestSessionWorkflow_StopSettlesUnrecordedToolResponse(t *testing.T) {
+	reached := make(chan struct{})
+	r := runUsageE2E(t, usageE2ECase{def: usageE2EDef("usage-e2e-stop-unrecorded"), refuseLedgerWrite: true, stopAt: reached, replies: []usageE2EReply{
+		usageE2EToolCall(0.02),
+		usageE2EHang(reached),
+	}})
+
+	assert.Equal(t, "stopped", r.status)
+	assert.Equal(t, int64(2), r.hits.Load())
+	assertUsageE2EEveryResponseOnce(t, r, 0.02, 1, 1, 1)
+}
+
 func TestSessionWorkflow_CorrectionWriteFailureSettlesUsageWithoutProviderRetry(t *testing.T) {
 	def := usageE2EDef("usage-e2e-correction-write")
 	attemptLimit := int32(3)
@@ -366,27 +378,46 @@ func TestSessionWorkflow_CorrectionDoesNotEstimateSearchCharges(t *testing.T) {
 		"web_search": {"usd_per_search": 0.007}}`), 0o600))
 	prices, err := llm.LoadPriceTable(path)
 	require.NoError(t, err)
-	r := runUsageE2E(t, usageE2ECase{def: def, prices: prices, replies: []usageE2EReply{
-		usageE2EBody(modelCallUsageBody("not JSON", 0.01)),
-		usageE2EBody(`{"id":"correction","object":"chat.completion","choices":[{"index":0,"finish_reason":"stop",` +
-			`"message":{"role":"assistant","content":"{\"text\":\"valid\"}"}}],"usage":{"prompt_tokens":10,"completion_tokens":5}}`),
-	}})
-	require.Equal(t, int64(2), r.hits.Load())
-	ctx := context.Background()
-	var cost float64
-	var estimated, incomplete bool
-	var searches int64
-	require.NoError(t, r.db.Pool.QueryRow(ctx, `SELECT cost_usd, cost_estimated, web_search_requests, web_search_count_incomplete
-		FROM model_call_usage WHERE session_id = $1 AND generation_id = 'correction'`, r.sessionID).Scan(&cost, &estimated, &searches, &incomplete))
-	assert.InDelta(t, 0.000020, cost, 0.0000001, "only tokens should be charged for the correction")
-	assert.True(t, estimated)
-	assert.Zero(t, searches)
-	assert.False(t, incomplete, "the correction could not search")
-	summary, err := r.store.Usage().Summary(ctx, r.sessionID)
-	require.NoError(t, err)
-	assert.InDelta(t, 0.010020, summary.CostUSD, 0.0000001)
-	assert.Equal(t, int64(1), summary.WebSearchRequests, "the initial search still counts")
-	assert.False(t, summary.WebSearchCountIncomplete)
+	for _, tc := range []struct {
+		name        string
+		quote       float64
+		refuseWrite bool
+	}{
+		{name: "all recorded", quote: 0.01},
+		{name: "provider quote settled at commit", quote: 0.02, refuseWrite: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := runUsageE2E(t, usageE2ECase{def: def, prices: prices, refuseLedgerWrite: tc.refuseWrite, replies: []usageE2EReply{
+				usageE2EBody(modelCallUsageBody("not JSON", tc.quote)),
+				usageE2EBody(`{"id":"correction","object":"chat.completion","choices":[{"index":0,"finish_reason":"stop",` +
+					`"message":{"role":"assistant","content":"{\"text\":\"valid\"}"}}],"usage":{"prompt_tokens":10,"completion_tokens":5}}`),
+			}})
+			require.Equal(t, "stopped", r.status, "the accepted answer returned to awaiting input")
+			require.Equal(t, int64(2), r.hits.Load())
+			ctx := context.Background()
+			var cost float64
+			var estimated, incomplete bool
+			var searches int64
+			require.NoError(t, r.db.Pool.QueryRow(ctx, `SELECT cost_usd, cost_estimated, web_search_requests, web_search_count_incomplete
+				FROM model_call_usage WHERE session_id = $1 AND generation_id = 'correction'`, r.sessionID).Scan(&cost, &estimated, &searches, &incomplete))
+			assert.InDelta(t, 0.000020, cost, 0.0000001, "only tokens should be charged for the correction")
+			assert.True(t, estimated)
+			assert.Zero(t, searches)
+			assert.False(t, incomplete, "the correction could not search")
+			summary, err := r.store.Usage().Summary(ctx, r.sessionID)
+			require.NoError(t, err)
+			assert.InDelta(t, 0.007040, summary.CostUSD, 0.0000001, "an accepted mixed-cost answer keeps the aggregate estimate: all tokens and the first call's search")
+			assert.Equal(t, int64(1), summary.WebSearchRequests, "the initial search still counts")
+			assert.False(t, summary.WebSearchCountIncomplete)
+			assert.True(t, summary.CostEstimated)
+			api := handlers.NewSessionServer(ctx, r.store, "", nil, "", nil, nil, nil)
+			report, err := api.GetUsageReport(ctx, &pb.GetUsageReportRequest{Period: pb.UsagePeriod_USAGE_PERIOD_ALL_TIME})
+			require.NoError(t, err)
+			assert.InDelta(t, 0.007040, report.GetTotal().GetCostUsd(), 0.0000001)
+			assert.Equal(t, int64(20), report.GetTotal().GetPromptTokens())
+			assert.Equal(t, int64(10), report.GetTotal().GetCompletionTokens())
+		})
+	}
 }
 
 func TestSessionWorkflow_ToolLoopTerminalEventsSettleUnrecordedUsage(t *testing.T) {

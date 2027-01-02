@@ -15,8 +15,10 @@ import (
 
 	"go.temporal.io/sdk/converter"
 	"go.temporal.io/sdk/worker"
+	"go.temporal.io/sdk/workflow"
 
 	"github.com/whale-net/everything/whagent_net/llm"
+	"github.com/whale-net/everything/whagent_net/session"
 	"github.com/whale-net/everything/whagent_net/worker/tools"
 )
 
@@ -211,4 +213,58 @@ func TestSessionWorkflow_ReplayRecordedHistory_TurnInFlightUsageRecorded_NoNonDe
 
 	replaySessionWorkflowHistory(t, turnInFlightAfterToolIterationHistory(t, firstCall),
 		"the current SessionWorkflow code must replay a turn in flight whose response was recorded on arrival without a non-determinism error")
+}
+
+// A started CallModel can complete with usage after Temporal receives the cancellation request.
+func TestRunTurn_ReplayStopWaitsForUnrecordedModelCharge(t *testing.T) {
+	dc := converter.GetDefaultDataConverter()
+	input, err := dc.ToPayloads(SessionWorkflowInput{SessionID: testSessionID()})
+	require.NoError(t, err)
+	charged := session.TurnUsage{Model: "replay-model", CostUSD: 0.02, PromptTokens: 3}
+	result, err := dc.ToPayloads(CallModelResult{UnrecordedUsage: &charged, Failure: "context canceled"})
+	require.NoError(t, err)
+
+	b := newHistoryFixtureBuilder()
+	b.started("StopUsageReplay", TaskQueue, input)
+	b.marker(stoppedTurnUsageChangeID, 1, b.decision())
+	b.activity(ActivityResolveAgentDefinition, ResolveAgentDefinitionResult{Model: charged.Model})
+	b.decision()
+	b.activity(ActivityBuildContext, BuildContextResult{})
+	b.decision()
+	b.activityInFlight(ActivityCallModel)
+	scheduled, started := b.events[len(b.events)-2].EventId, b.events[len(b.events)-1].EventId
+	b.signal(SignalStop, nil)
+	cancelDecision := b.decision()
+	b.events = append(b.events, &historypb.HistoryEvent{
+		EventId:   b.nextEventID(),
+		EventType: enumspb.EVENT_TYPE_ACTIVITY_TASK_CANCEL_REQUESTED,
+		Attributes: &historypb.HistoryEvent_ActivityTaskCancelRequestedEventAttributes{
+			ActivityTaskCancelRequestedEventAttributes: &historypb.ActivityTaskCancelRequestedEventAttributes{
+				ScheduledEventId: scheduled, WorkflowTaskCompletedEventId: cancelDecision,
+			},
+		},
+	})
+	b.events = append(b.events, &historypb.HistoryEvent{
+		EventId:   b.nextEventID(),
+		EventType: enumspb.EVENT_TYPE_ACTIVITY_TASK_COMPLETED,
+		Attributes: &historypb.HistoryEvent_ActivityTaskCompletedEventAttributes{
+			ActivityTaskCompletedEventAttributes: &historypb.ActivityTaskCompletedEventAttributes{
+				ScheduledEventId: scheduled, StartedEventId: started, Result: result,
+			},
+		},
+	})
+	b.workflowCompleted()
+
+	var outcome turnOutcome
+	replayer := worker.NewWorkflowReplayer()
+	replayer.RegisterWorkflowWithOptions(func(ctx workflow.Context, in SessionWorkflowInput) error {
+		ctx = workflow.WithActivityOptions(ctx, defaultActivityOptions)
+		var err error
+		outcome, err = runTurn(ctx, workflow.GetSignalChannel(ctx, SignalStop), in.SessionID, 1, SendTurnSignal{}, workflow.GetLogger(ctx))
+		return err
+	}, workflow.RegisterOptions{Name: "StopUsageReplay"})
+	require.NoError(t, replayer.ReplayWorkflowHistory(nil, b.build()))
+	require.True(t, outcome.stopped)
+	require.NotNil(t, outcome.stoppedUsage)
+	require.Equal(t, &charged, outcome.stoppedUsage.UnrecordedUsage)
 }
