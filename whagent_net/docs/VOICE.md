@@ -379,8 +379,8 @@ Measured 2027-01-02 (UTC) with synthetic speech: 17 runs, USD 0.438. Runs are
 made by `whagent_net/nativeprobe`; message shapes with audio and ids removed
 are in `whagent_net/llm/testdata/native/`, for the latest run of each scenario
 only. Run 17 was pinned to `openai` on purpose, to see a wrong pin refused; it
-never connected and cost nothing. Run 4 stopped on a 30 s timeout during a long
-reply that had started.
+never connected and cost nothing. Run 4 stopped when a reply did not finish
+within 30 s; its messages were not kept, so the cause is not recorded.
 
 | # | Check | Result | Runs |
 |---|---|---|---|
@@ -428,20 +428,23 @@ client must wait for `response.created` and ask again when it does not come.
   a run began, which only bounds the delay.
 - The charges of all 17 runs add up to the key's own usage total: both read USD
   0.438237 at 05:20:20 UTC, over seven minutes after the last connection
-  closed. The key's total can lag: before runs 6, 9-11 and 13-15 it still
+  closed. The key's total can lag: before runs 6-11 and 13-15 it still
   missed one or more earlier charges.
 - Price: USD 0.08 per minute, billed by the millisecond, plus a small token
   charge. Idle time costs the same as speech: 75.8 s of silence was USD 0.101.
 - Billing ran about 0.1 s past the close in 5 of the 10 runs measured (7-10 and
   16), and about 3.1 s past it in the other 5 (11-15). Those 5 had cancelled a
-  long reply. Run 7 also cancelled a reply, with other instructions, and had no
-  such tail. The live
+  reply. So had run 7, which had no such tail; the difference is not explained.
+  The live
   `openrouter.session.cost` estimate does not include this.
 
 ### Limits and timing
 
-- First audio came 259-287 ms after the commit was acknowledged, for spoken
-  prompts. This leaves out the time to notice that the speaker has stopped.
+- First audio came 259-287 ms after the commit was acknowledged, in the 4 kept
+  replies to speech that were asked for at once (3 in run 6, 1 in run 10). Left
+  out: a reply held back 3 s on purpose (run 6, 3464 ms) and two whose first
+  request was dropped (runs 14 and 15, about 4270 ms). None of this includes the
+  time to notice that the speaker has stopped.
 - Opening a connection took 1.2-4.0 s.
 - Audio in and out was 24 kHz 16-bit mono PCM.
 - The session reports a maximum of 600 seconds. OpenRouter's documents say 30
