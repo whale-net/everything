@@ -1277,6 +1277,8 @@ test("recording start and end events fire on stopped, cancelled, limit and error
   assert.equal(countEvents(errored, RECORDING_START_EVENT), 1);
   erroredRec.emitError();
   assert.equal(countEvents(errored, RECORDING_END_EVENT), 1, "error fires recording-end");
+});
+
 function makeFakeComposerForm(onSubmit) {
   return {
     submitCalls: 0,
