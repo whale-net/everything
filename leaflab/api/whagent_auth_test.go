@@ -15,6 +15,7 @@ import (
 	"time"
 
 	jose "github.com/go-jose/go-jose/v4"
+	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
@@ -706,6 +707,10 @@ func (r *whagentTwoOwnerRepo) CreateBoardShare(_ context.Context, _, _, _ int64)
 
 func (r *whagentTwoOwnerRepo) EndBoardShare(_ context.Context, _, _ int64) error {
 	return ErrBoardShareNotFound
+}
+
+func (r *whagentTwoOwnerRepo) BoardShareBoardID(_ context.Context, _ int64) (int64, error) {
+	return 0, pgx.ErrNoRows
 }
 
 func newWhagentTwoOwnerRepo(t *testing.T) (*whagentTwoOwnerRepo, time.Time, time.Time) {

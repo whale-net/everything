@@ -139,6 +139,67 @@ func (s *LeafLabAPIServer) authorizeBoardPlacementRegion(ctx context.Context, ca
 	return nil
 }
 
+// householdMemberUnshareRefusal returns ownerOnlyRefusal when callerUserID
+// reaches the item behind a share through a household grant: a member may not
+// share or unshare the owner's board or location (FR 97f0781c). Nil leaves the
+// caller's answer what it was, so nobody outside the household learns the
+// share exists.
+func (s *LeafLabAPIServer) householdMemberUnshareRefusal(ctx context.Context, callerUserID, boardID, regionID int64, action string) error {
+	if boardID > 0 {
+		household, err := s.callerHoldsHouseholdBoard(ctx, callerUserID, boardID)
+		if err != nil {
+			return err
+		}
+		if household {
+			return ownerOnlyRefusal(action)
+		}
+		return nil
+	}
+	if regionID <= 0 {
+		return nil
+	}
+	ans, err := s.repo.Access(ctx, callerUserID, Thing{Kind: ThingRegion, ID: regionID})
+	if err != nil {
+		return status.Errorf(codes.Internal, "check region access: %v", err)
+	}
+	if ans.Grant != nil && ans.Grant.Kind == GrantHouseholdLocation {
+		return ownerOnlyRefusal(action)
+	}
+	return nil
+}
+
+// memberBoardShareEndRefusal is the owner-only refusal for a household member
+// ending a friend share of the board they help run; nil keeps the NotFound
+// answer, so nobody outside the household learns the share exists.
+func (s *LeafLabAPIServer) memberBoardShareEndRefusal(ctx context.Context, callerUserID int64, store sharingStore, shareID int64) error {
+	boardID, err := store.BoardShareBoardID(ctx, shareID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		return status.Errorf(codes.Internal, "look up board share %d: %v", shareID, err)
+	}
+	return s.householdMemberUnshareRefusal(ctx, callerUserID, boardID, 0, "unshare the board")
+}
+
+// memberHouseholdShareEndRefusal is the owner-only refusal for a household
+// member ending a household share of the owner's board or location; nil keeps
+// the NotFound answer.
+func (s *LeafLabAPIServer) memberHouseholdShareEndRefusal(ctx context.Context, callerUserID int64, store householdShareStore, shareID int64) error {
+	target, err := store.HouseholdShareTargetOf(ctx, shareID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		return status.Errorf(codes.Internal, "look up household share %d: %v", shareID, err)
+	}
+	action := "unshare the location"
+	if target.BoardID > 0 {
+		action = "unshare the board"
+	}
+	return s.householdMemberUnshareRefusal(ctx, callerUserID, target.BoardID, target.RegionID, action)
+}
+
 // refuseHiddenMemberPlacement refuses a household member changing a placement
 // they cannot see: a board or sensor placed in one of the owner's locations not
 // shared with the household. That placement stays with the owner (FR 385f7559).

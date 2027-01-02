@@ -282,12 +282,16 @@ func TestHouseholdMemberChange_RealDB_OwnerOnlyRefusals(t *testing.T) {
 			_, err := s.srv.CreateRegion(ctx, &pb.CreateRegionRequest{Name: "hh-member-hijacked-child", ParentRegionId: s.regionID})
 			return err
 		}},
-		{"end the owner's friend share", codes.NotFound, false, func(ctx context.Context) error {
+		{"end the owner's friend share", codes.PermissionDenied, true, func(ctx context.Context) error {
 			_, err := s.srv.EndBoardShare(ctx, &pb.EndBoardShareRequest{BoardShareId: friendShare.BoardShareID})
 			return err
 		}},
-		{"withdraw the owner's household share", codes.NotFound, false, func(ctx context.Context) error {
+		{"withdraw the owner's household share", codes.PermissionDenied, true, func(ctx context.Context) error {
 			_, err := s.srv.EndHouseholdShare(ctx, &pb.EndHouseholdShareRequest{HouseholdShareId: boardShareID})
+			return err
+		}},
+		{"withdraw the owner's location household share", codes.PermissionDenied, true, func(ctx context.Context) error {
+			_, err := s.srv.EndHouseholdShare(ctx, &pb.EndHouseholdShareRequest{HouseholdShareId: locationShareID})
 			return err
 		}},
 	}

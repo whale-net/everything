@@ -90,12 +90,12 @@ var apiAccessRules = map[string]apiAccessRule{
 
 	// Board sharing (M15-04)
 	"ShareBoard":    {apiRuleOwnershipWrite, "board owner, web sign-in only, exact verified email; no CRED", apiSharedOwnerOnly, apiSupportRefused},
-	"EndBoardShare": {apiRuleOwnershipWrite, "board owner or recipient, web sign-in only; no CRED", apiSharedOwnerOnly, apiSupportRefused},
+	"EndBoardShare": {apiRuleOwnershipWrite, "board owner or recipient, web sign-in only; no CRED; a household member gets the belongs-to-the-owner refusal", apiSharedOwnerOnly, apiSupportRefused},
 	"ListShares":    {apiRuleCurrent, "both directions of caller's friend and household board and location shares; CRED allowed", apiSharedShares, apiSupportRefused},
 
 	// Household shares (M17-04)
 	"ShareWithHousehold": {apiRuleOwnershipWrite, "board or location owner, caller's own household, web sign-in only; no CRED", apiSharedOwnerOnly, apiSupportRefused},
-	"EndHouseholdShare":  {apiRuleOwnershipWrite, "owner withdraws a household share of their board or location, web sign-in only; no CRED", apiSharedOwnerOnly, apiSupportRefused},
+	"EndHouseholdShare":  {apiRuleOwnershipWrite, "owner withdraws a household share of their board or location, web sign-in only; no CRED; a household member gets the belongs-to-the-owner refusal", apiSharedOwnerOnly, apiSupportRefused},
 
 	// Households (M17-02)
 	"GetHousehold":        {apiRuleCurrent, "caller's own household, members and manager, or invitee's own invitation; web sign-in only, no CRED", apiSharedOwnerOnly, apiSupportRefused},

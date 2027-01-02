@@ -414,10 +414,15 @@ func TestHouseholdShare_RealDB_ShareListWithdrawKeepsHistory(t *testing.T) {
 	assert.Equal(t, s.ownerID, *endedBy)
 	assert.Equal(t, 2, householdIntegCount(t, s.pool, `SELECT count(*) FROM household_share`))
 
-	// A second withdraw is NotFound; another user's withdraw is NotFound and closes nothing.
+	// A second withdraw is NotFound; a household member is told the share
+	// belongs to the owner, and a stranger's withdraw is NotFound; neither
+	// closes anything.
 	_, err = s.srv.EndHouseholdShare(s.ownerCtx, &pb.EndHouseholdShareRequest{HouseholdShareId: boardShareID})
 	assert.Equal(t, codes.NotFound, status.Code(err))
 	_, err = s.srv.EndHouseholdShare(s.memberCtx, &pb.EndHouseholdShareRequest{HouseholdShareId: locationShareID})
+	assert.Equal(t, codes.PermissionDenied, status.Code(err))
+	assert.Contains(t, status.Convert(err).Message(), "belongs to the owner")
+	_, err = s.srv.EndHouseholdShare(s.strangerCtx, &pb.EndHouseholdShareRequest{HouseholdShareId: locationShareID})
 	assert.Equal(t, codes.NotFound, status.Code(err))
 	assert.Nil(t, householdShareValidTo(t, s.pool, locationShareID), "a refused withdraw ends nothing")
 
@@ -1095,7 +1100,7 @@ func TestHouseholdShare_RealDB_MemberOwnerOnlyWritesRefused(t *testing.T) {
 			_, err := s.srv.ShareBoard(ctx, &pb.ShareBoardRequest{BoardId: s.boardID, RecipientEmail: householdShareStrangerEmail})
 			return err
 		}},
-		{"end the owner's friend share", codes.NotFound, func(ctx context.Context) error {
+		{"end the owner's friend share", codes.PermissionDenied, func(ctx context.Context) error {
 			_, err := s.srv.EndBoardShare(ctx, &pb.EndBoardShareRequest{BoardShareId: friendShare.BoardShareID})
 			return err
 		}},
@@ -1111,7 +1116,7 @@ func TestHouseholdShare_RealDB_MemberOwnerOnlyWritesRefused(t *testing.T) {
 			})
 			return err
 		}},
-		{"withdraw the owner's household share", codes.NotFound, func(ctx context.Context) error {
+		{"withdraw the owner's household share", codes.PermissionDenied, func(ctx context.Context) error {
 			_, err := s.srv.EndHouseholdShare(ctx, &pb.EndHouseholdShareRequest{HouseholdShareId: boardShareID})
 			return err
 		}},

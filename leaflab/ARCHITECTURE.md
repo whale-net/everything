@@ -359,8 +359,10 @@ stay with the owner are refused for a member by every route with one message
 saying the action belongs to the owner (`ownerOnlyRefusal`,
 `household_member_change.go`): release, repair code, web flash
 (`CheckBrowserFlashBoard` refuses before anything is sent to the device),
-approve firmware, request or queue a development build, share or unshare, and
-creating, renaming or moving the owner's locations. Friend grants and
+approve firmware, request or queue a development build, share or unshare
+(`ShareBoard`, `ShareWithHousehold`, `EndBoardShare`,
+`EndHouseholdShare`), and creating, renaming or moving the owner's locations.
+Friend grants and
 location-only viewers stay view-only for every write, and the admin role gains
 nothing. A caller holding both a
 household and a friend grant on one board gets the wider household answer.
@@ -477,8 +479,10 @@ credentials, setup-agent claims and agent/export grant sign-ins are refused,
 and an admin gains nothing). A board share binds the board's current ownership
 period; a location share names a region the sharer owns. `EndHouseholdShare`
 closes one open share of the caller's own item, recording the end time and
-ender; ended rows are kept and never reopen. Any other caller gets the same
-`NotFound` as an unknown share id, and the next request, existing credential
+ender; ended rows are kept and never reopen. A household member who helps run
+the shared item gets the belongs-to-the-owner refusal (`ownerOnlyRefusal`);
+any other caller gets the same `NotFound` as an unknown share id, and the next
+request, existing credential
 or open export stream gets nothing: the item reads as nonexistent.
 `ListShares` returns both directions for friend and household shares alike,
 naming the owner, the shared item, whether access is view or help-run (a
