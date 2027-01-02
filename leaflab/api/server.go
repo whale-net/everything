@@ -159,6 +159,7 @@ type repositoryStore interface {
 	membershipStore
 	exportStore
 	sensorChangeStore
+	boardChangeStore
 }
 
 // configPublisher is the one *rmq.Publisher method PushDeviceConfig calls,
@@ -465,6 +466,17 @@ func (s *LeafLabAPIServer) PushDeviceConfig(ctx context.Context, req *pb.PushDev
 		return nil, status.Errorf(codes.Internal, "record config push: %v", err)
 	}
 
+	// Record the sensor changes and retirements first and the push itself
+	// last, so the board's last change reads as the push that carried them.
+	recs, err := s.writeSensorChangeRecords(ctx, boardID, input, consent)
+	if err != nil {
+		return nil, err
+	}
+	recs = append(recs, boardConfigPushChange(boardID, version))
+	if err := s.recordBoardChanges(ctx, recs...); err != nil {
+		return nil, err
+	}
+
 	// Re-marshal with the real version for the wire payload.
 	cfgProto.Version = uint64(version)
 	if err := s.publishDeviceConfig(ctx, cfgProto); err != nil {
@@ -670,6 +682,10 @@ func (s *LeafLabAPIServer) ListBoardsWithState(ctx context.Context, req *pb.List
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "list boards with state: %v", err)
 	}
+	hidden, err := s.repo.HiddenSensorIDs(ctx, callerUserID)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "list hidden sensors: %v", err)
+	}
 
 	includeShared := req.GetIncludeShared()
 	now := time.Now()
@@ -715,6 +731,10 @@ func (s *LeafLabAPIServer) ListBoardsWithState(ctx context.Context, req *pb.List
 			} else if v.HidesPlacement() {
 				bw.PlacedSomewhereNotShared = true
 			}
+		}
+		bw.LastChange, err = s.boardLatestChange(ctx, r.BoardID, v, hidden)
+		if err != nil {
+			return nil, err
 		}
 		boards = append(boards, bw)
 	}
@@ -799,6 +819,11 @@ func (s *LeafLabAPIServer) GetBoardDetail(ctx context.Context, req *pb.GetBoardD
 	}
 
 	disabled, err := s.disabledSensorIDs(ctx, req.BoardId, identity.DeviceID)
+	if err != nil {
+		return nil, err
+	}
+
+	lastChange, recentChanges, err := s.boardChangesForDetail(ctx, req.BoardId, visible, hidden)
 	if err != nil {
 		return nil, err
 	}
@@ -897,6 +922,8 @@ func (s *LeafLabAPIServer) GetBoardDetail(ctx context.Context, req *pb.GetBoardD
 		OwnerDisplayName:         ownerDisplayName,
 		AccessLevel:              boardAccessLevelString(visible),
 		PlacedSomewhereNotShared: placedElsewhere,
+		LastChange:               lastChange,
+		RecentChanges:            recentChanges,
 	}, nil
 }
 
@@ -1616,14 +1643,16 @@ func (s *LeafLabAPIServer) RenameBoard(ctx context.Context, req *pb.RenameBoardR
 	if err := s.refuseSupportCall(ctx); err != nil {
 		return nil, err
 	}
-	if _, err := s.repo.GetBoardIdentity(ctx, req.BoardId); err != nil {
+	identity, err := s.repo.GetBoardIdentity(ctx, req.BoardId)
+	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, status.Errorf(codes.NotFound, "board %d not found", req.BoardId)
 		}
 		return nil, status.Errorf(codes.Internal, "get board identity: %v", err)
 	}
 
-	if _, err := s.authorizeBoardWrite(ctx, req.BoardId); err != nil {
+	callerUserID, err := s.authorizeBoardWrite(ctx, req.BoardId)
+	if err != nil {
 		return nil, err
 	}
 
@@ -1633,6 +1662,10 @@ func (s *LeafLabAPIServer) RenameBoard(ctx context.Context, req *pb.RenameBoardR
 
 	if err := s.repo.RenameBoard(ctx, req.BoardId, req.Name); err != nil {
 		return nil, status.Errorf(codes.Internal, "rename board: %v", err)
+	}
+
+	if err := s.recordBoardChange(ctx, boardRenameChange(req.BoardId, boardNameOrEmpty(identity.BoardName), req.Name, callerUserID)); err != nil {
+		return nil, err
 	}
 
 	s.logger.Info("board renamed", "board_id", req.BoardId, "name", req.Name)
@@ -1745,6 +1778,14 @@ func (s *LeafLabAPIServer) RenameSensor(ctx context.Context, req *pb.RenameSenso
 		return nil, status.Errorf(codes.Internal, "rename sensor: %v", err)
 	}
 
+	recs, err := s.writeSensorChangeRecords(ctx, boardID, input, consent)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.recordBoardChanges(ctx, recs...); err != nil {
+		return nil, err
+	}
+
 	s.logger.Info("sensor renamed", "sensor_id", req.SensorId, "board_id", boardID, "retired_sensor_ids", consent.RetireIDs())
 	return &pb.RenameSensorResponse{}, nil
 }
@@ -1787,6 +1828,11 @@ func (s *LeafLabAPIServer) PlaceSensor(ctx context.Context, req *pb.PlaceSensorR
 		return nil, err
 	}
 
+	sensorName, currentRegionID, err := s.sensorPlacement(ctx, boardID, req.SensorId)
+	if err != nil {
+		return nil, err
+	}
+
 	if err := s.repo.PlaceSensor(ctx, req.SensorId, req.RegionId); err != nil {
 		if errors.Is(err, ErrRegionNotFound) {
 			return nil, status.Errorf(codes.NotFound, "region %d not found", req.RegionId)
@@ -1795,6 +1841,15 @@ func (s *LeafLabAPIServer) PlaceSensor(ctx context.Context, req *pb.PlaceSensorR
 			return nil, status.Errorf(codes.NotFound, "sensor %d not found", req.SensorId)
 		}
 		return nil, status.Errorf(codes.Internal, "place sensor: %v", err)
+	}
+
+	// Placing a sensor in the region it already occupies writes nothing, so
+	// there is no change to record.
+	if currentRegionID == nil || *currentRegionID != req.RegionId {
+		rec := boardSensorPlacementChange(boardID, req.SensorId, sensorName, currentRegionID, req.RegionId)
+		if err := s.recordBoardChange(ctx, rec); err != nil {
+			return nil, err
+		}
 	}
 
 	s.logger.Info("sensor placed", "sensor_id", req.SensorId, "region_id", req.RegionId, "board_id", boardID)
@@ -2200,6 +2255,10 @@ func (s *LeafLabAPIServer) SetBoardRegion(ctx context.Context, req *pb.SetBoardR
 
 	if err := s.repo.SetBoardRegion(ctx, req.BoardId, req.RegionId); err != nil {
 		return nil, status.Errorf(codes.Internal, "set board region: %v", err)
+	}
+
+	if err := s.recordBoardChange(ctx, boardPlacementChange(req.BoardId, currentRegionID, req.RegionId, callerUserID)); err != nil {
+		return nil, err
 	}
 
 	// Post-write state for the response. GetCurrentBoardRegion cannot miss

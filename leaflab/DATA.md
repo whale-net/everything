@@ -71,6 +71,19 @@ erDiagram
         timestamptz first_reading_at
     }
 
+    board_change_log {
+        bigserial   board_change_log_id PK
+        bigint      board_id FK
+        timestamptz changed_at
+        bigint      actor_user_id FK
+        uuid        actor_credential_id "no FK"
+        text        change_kind
+        bigint      sensor_id "no FK"
+        text        summary
+        jsonb       previous_value
+        jsonb       new_value
+    }
+
     sensor_measure_history {
         bigserial   history_id PK
         bigint      sensor_id FK
@@ -323,6 +336,8 @@ erDiagram
     sensor           ||--o{ sensor_hw_history    : "wiring history"
     board            ||--o{ sensor_change         : "submitted changes"
     leaflab_user     ||--o{ sensor_change         : "submits"
+    board            ||--o{ board_change_log     : "recorded changes"
+    leaflab_user     ||--o{ board_change_log     : "makes"
     sensor           ||--o{ sensor_measure_history : "unit and type history"
     sensor           ||--o{ sensor_region_history: "location history"
     region           ||--o{ sensor_region_history: "hosts"
@@ -449,6 +464,29 @@ never through `inferred` parent-history rows; a sensor is covered while its open
 `board_owner_history` row belongs to the location's owner, within that
 ownership's start and the share's `valid_from`. No new columns or migration are
 needed beyond 047.
+
+`board_change_log` (migration 048) is an append-only event log of who changed
+a board: one row per board write (`board_rename`, `sensor_add`,
+`sensor_rewire`, `sensor_rename`, `sensor_retire`, `sensor_unretire`,
+`sensor_enable`, `sensor_poll_interval`, `config_push`, `board_placement`,
+`sensor_placement`) with the actor user, `actor_credential_id` when an API
+token or agent made the change (no foreign key, so the record survives the
+credential), the time (`changed_at`), the sensor when the change is about one,
+a short `summary`, and `previous_value` / `new_value` JSONB detailed enough to
+undo the change by hand. Rows are never updated or deleted (a trigger refuses
+UPDATE and DELETE). Nothing is backfilled, so after upgrade a board has no
+recorded changes until its next write. `previous_value` and `new_value` are
+small JSON objects naming only what changed: `{"name": ...}` for a rename,
+`{"region_id": ...}` for a placement (the location id, never its name),
+`{"retired": ...}`, `{"enabled": ...}`, `{"poll_interval_ms": ...}`, a
+sensor's wiring (`i2c_address`, `mux_path`, `chip_type`, `sensor_type`) and
+`{"version": ...}` for a config push, the `device_config` row holding the
+whole configuration sent. A change applied by an approved setup-agent
+proposal is recorded under the approving user, who is the actor. Reads show
+the last change and a recent change list, by display name only and never
+email, to the board's owner and to household members through the access
+rule's `board_changes` field class; friends and location-only viewers never
+see it.
 
 Audited support access (migration 045) is an append-only record of an admin
 viewing another user's content. `support_access` holds the admin, target,

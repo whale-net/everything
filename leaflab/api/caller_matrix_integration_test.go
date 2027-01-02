@@ -131,6 +131,19 @@ var apiSharedMatrixProbes = map[string]apiMatrixProbe{
 		m, err := f.client.GetBoardDetail(f.as(c), &pb.GetBoardDetailRequest{BoardId: f.boardA})
 		return matrixUnary(m, err)
 	}},
+	"ListBoardChanges": {
+		setup: func(t *testing.T, f *twoOwnerFixture) {
+			twoOwnerHistoryExec(t, f, `INSERT INTO board_change_log
+				(board_id, changed_at, actor_user_id, change_kind, summary, previous_value, new_value)
+				VALUES ($1, NOW(), $2, 'board_rename', 'renamed board from "matrix-old" to "Matrix Owner A Board"',
+				        '{"name":"matrix-old"}'::jsonb, '{"name":"Matrix Owner A Board"}'::jsonb)`,
+				f.boardA, f.ownerAID)
+		},
+		call: func(t *testing.T, f *twoOwnerFixture, c twoOwnerCaller, shared bool) matrixObservation {
+			m, err := f.client.ListBoardChanges(f.as(c), &pb.ListBoardChangesRequest{BoardId: f.boardA})
+			return matrixUnary(m, err)
+		},
+	},
 	"ListSensors": {call: func(t *testing.T, f *twoOwnerFixture, c twoOwnerCaller, shared bool) matrixObservation {
 		m, err := f.client.ListSensors(f.as(c), &pb.ListSensorsRequest{IncludeShared: shared})
 		return matrixUnary(m, err)

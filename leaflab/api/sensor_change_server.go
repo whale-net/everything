@@ -62,6 +62,13 @@ func (s *LeafLabAPIServer) AddSensorChip(ctx context.Context, req *pb.AddSensorC
 	if err != nil {
 		return nil, err
 	}
+	recs, err := s.writeSensorChangeRecords(ctx, req.BoardId, in, consent)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.recordBoardChanges(ctx, recs...); err != nil {
+		return nil, err
+	}
 	return &pb.AddSensorChipResponse{ChangeId: changeID}, nil
 }
 
@@ -118,6 +125,13 @@ func (s *LeafLabAPIServer) RewireChip(ctx context.Context, req *pb.RewireChipReq
 	changeID, err := s.submitSensorChange(ctx, deviceID, consent,
 		sensorChangeWrite{Submission: record, ChipName: chip, SupersedeChangeIDs: replaced})
 	if err != nil {
+		return nil, err
+	}
+	recs, err := s.writeSensorChangeRecords(ctx, boardID, in, consent)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.recordBoardChanges(ctx, recs...); err != nil {
 		return nil, err
 	}
 	return &pb.RewireChipResponse{ChangeId: changeID}, nil
