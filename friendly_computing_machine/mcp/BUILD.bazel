@@ -22,8 +22,17 @@ go_binary(
 
 go_test(
     name = "main_test",
-    srcs = ["main_test.go"],
-    data = [":queue_mcp"],
+    srcs = [
+        "main_test.go",
+        "release_config_test.go",
+    ],
+    data = [
+        ":queue_mcp",
+        "//friendly_computing_machine:Tiltfile",
+        "//friendly_computing_machine:ENV.md",
+        "//friendly_computing_machine:.env.example",
+        "//friendly_computing_machine:queue-mcp_metadata",
+    ],
     embed = [":mcp_lib"],
     deps = [
         "@org_golang_google_grpc//:grpc",
