@@ -378,7 +378,7 @@ over OpenRouter Realtime (Alpha, `wss://openrouter.ai/api/alpha/realtime`).
 Measured 2027-01-02 (UTC) with synthetic speech: 17 runs, USD 0.438. Runs are
 made by `whagent_net/nativeprobe`; message shapes with audio and ids removed
 are in `whagent_net/llm/testdata/native/`, for the latest run of each scenario
-only. Run 17 was pinned to `openai` on purpose, to see a wrong pin refused; it
+that connected. Run 17 was pinned to `openai` on purpose, to see a wrong pin refused; it
 never connected and cost nothing. Run 4 stopped when a reply did not finish
 within 30 s; its messages were not kept, so the cause is not recorded.
 
@@ -442,8 +442,9 @@ client must wait for `response.created` and ask again when it does not come.
 
 - First audio came 259-287 ms after the commit was acknowledged, in the 4 kept
   replies to speech that were asked for at once (3 in run 6, 1 in run 10). Left
-  out: a reply held back 3 s on purpose (run 6, 3464 ms) and two whose first
-  request was dropped (runs 14 and 15, about 4270 ms). None of this includes the
+  out: a reply held back 3 s on purpose (run 6, 3464 ms), two whose first
+  request was dropped (runs 14 and 15, about 4270 ms), and run 9, whose reply
+  began with a tool call (507 ms). None of this includes the
   time to notice that the speaker has stopped.
 - Opening a connection took 1.2-4.0 s.
 - Audio in and out was 24 kHz 16-bit mono PCM.
