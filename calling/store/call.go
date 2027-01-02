@@ -292,8 +292,15 @@ func (s *Store) SetTestCallSessionClosed(ctx context.Context, id uuid.UUID) erro
 
 // GetLiveState reads the live state of a call, or ErrNotFound.
 func (s *Store) GetLiveState(ctx context.Context, callID uuid.UUID) (LiveState, error) {
-	_, _ = s, callID
-	return LiveState{}, ErrNotImplemented
+	var live LiveState
+	err := s.pool.QueryRow(ctx, `
+		SELECT call_id, live_session_id, opening_done, must_end_by, updated_at
+		FROM test_call_live WHERE call_id = $1`, callID).Scan(
+		&live.CallID, &live.LiveSessionID, &live.OpeningDone, &live.MustEndBy, &live.UpdatedAt)
+	if err != nil {
+		return LiveState{}, notFound(err)
+	}
+	return live, nil
 }
 
 // SetLiveState writes the live state of a call as it changes.
