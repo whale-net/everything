@@ -53,3 +53,33 @@ py_test(
         "@pypi//:opentelemetry-sdk",
     ],
 )
+
+# M14 end to end: the real Go tool server, the queue API in the web app and the
+# bot, on real Postgres (three engines, one per simulated process).
+py_test(
+    name = "test_m14_end_to_end",
+    size = "medium",
+    srcs = [
+        "conftest.py",
+        "queue_fixtures.py",
+        "test_m14_end_to_end.py",
+        "//friendly_computing_machine/tests:ping/fake_slack_edits.py",
+        "//friendly_computing_machine/tests:postgres_support.py",
+    ],
+    data = [
+        "//friendly_computing_machine/mcp:queue_mcp",
+        "//friendly_computing_machine/src/migrations:migration_versions",
+    ],
+    env = {
+        "FCM_TEST_QUEUE_MCP": "$(rlocationpath //friendly_computing_machine/mcp:queue_mcp)",
+    },
+    tags = ["fcm-postgres"],
+    deps = [
+        "//friendly_computing_machine/src:fcm_lib",
+        "//friendly_computing_machine/src/migrations:migrations",
+        "@pypi//:cryptography",
+        "@pypi//:grpcio",
+        "@pypi//:opentelemetry-exporter-otlp",
+        "@pypi//:opentelemetry-sdk",
+    ],
+)
