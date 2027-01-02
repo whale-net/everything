@@ -15,6 +15,7 @@ Plant and environment monitoring firmware and data pipeline.
 - [EXPORT.md](EXPORT.md) — Exporting CSV/Parquet readings from notebooks via `/api/v1/export`, creating/revoking notebook credentials, query parameters, and finding IDs
 - [AGENT-LOGIN-CLIENT.md](AGENT-LOGIN-CLIENT.md) — Owner-applied argok8s patch and steps for the `leaflab-agent-{dev,prod}` Keycloak login client that agent and export grants need; read to turn that access on or verify it cannot write
 - [SETUP-HELP.md](SETUP-HELP.md) — Per-environment setup-help wiring and steps (Keycloak client/role, whagent allowlist, UpdateAgent, network, JWKS, env vars, enablement gate) and each missing dependency's page/log/trace symptom
+- [SUPPORT-ACCESS.md](SUPPORT-ACCESS.md) — Audited admin support access: the web-UI-only support-view path, the owner's trail and notice, and the local Tilt dev verification (psql admin grant, dev user cookie, smoke script)
 - [ENV.md](ENV.md) — Domain-level environment variables; currently just the `leaflab-data` Postgres MCP plugin's tilt/dev/prod connection vars
 
 ## Projects

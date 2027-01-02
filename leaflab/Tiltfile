@@ -285,6 +285,10 @@ leaflab_setup_help_whagent_address = os.environ.get(
 )
 leaflab_setup_help_agent_id = os.environ.get('LEAFLAB_SETUP_HELP_AGENT_ID', 'leaflab-setup-help')
 leaflab_setup_help_client_id = os.environ.get('LEAFLAB_SETUP_HELP_CLIENT_ID', 'leaflab-ui-local')
+# Local dev web login client declared to leaflab-api's AuthModeNone claims so
+# admin support access works in the web UI. Set LEAFLAB_DEV_WEB_CLIENT_ID=''
+# to turn it off; see leaflab/SUPPORT-ACCESS.md.
+leaflab_dev_web_client_id = os.environ.get('LEAFLAB_DEV_WEB_CLIENT_ID', 'leaflab-ui-local')
 leaflab_setup_help_client_secret = os.environ.get('LEAFLAB_SETUP_HELP_CLIENT_SECRET', '')
 leaflab_setup_help_token_url = os.environ.get('LEAFLAB_SETUP_HELP_TOKEN_URL', '')
 
@@ -424,8 +428,14 @@ spec:
           value: "{rabbitmq_url}"
         - name: PG_DATABASE_URL
           value: "{pg_url}"
-        # No GRPC_WRITE_CLIENT_IDS / GRPC_WEB_CLIENT_ID: local dev runs
-        # GRPC_AUTH_MODE=none, where empty write clients exempt writes.
+        # Local dev web login client (M16-08): declared azp carried by the
+        # AuthModeNone dev web identity so admin support access works locally.
+        - name: GRPC_WRITE_CLIENT_IDS
+          value: "{leaflab_dev_web_client_id}"
+        - name: GRPC_WEB_CLIENT_ID
+          value: "{leaflab_dev_web_client_id}"
+        - name: LEAFLAB_DEV_WEB_CLIENT_ID
+          value: "{leaflab_dev_web_client_id}"
         # Agent/export login client; empty because local dev runs without OIDC.
         - name: GRPC_GRANT_CLIENT_ID
           value: ""
@@ -464,6 +474,7 @@ spec:
     whagent_issuer=leaflab_whagent_issuer,
     leaflab_mcp_claim_url=leaflab_mcp_claim_url,
     leaflab_api_setup_agent_changes_enabled=leaflab_api_setup_agent_changes_enabled,
+    leaflab_dev_web_client_id=leaflab_dev_web_client_id,
 )))
 
 k8s_resource(

@@ -298,7 +298,10 @@ board-write access beyond those RPCs — `authorizeBoardWrite` never consults
 it (FR5 has no admin exception). The admin role alone grants no access to
 another user's content; audited support access is available in the web UI
 only (started and ended by an admin on `/admin/support`), and no API token,
-agent credential, notebook credential or agent tool carries it. Region and
+agent credential, notebook credential or agent tool carries it. See
+[SUPPORT-ACCESS.md](SUPPORT-ACCESS.md) for the local Tilt verification path
+(declared dev web client, psql admin grant, dev user cookie and smoke script).
+Region and
 placement writes have no admin
 exception either: a location the caller does not own, including one with no
 owner set, is answered `NotFound`, the same as an unknown id.

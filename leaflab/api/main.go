@@ -58,6 +58,7 @@ func run() error {
 	writeClientIDs := parseWriteClientIDs(getEnv("GRPC_WRITE_CLIENT_IDS", ""))
 	grantClientID := strings.TrimSpace(getEnv("GRPC_GRANT_CLIENT_ID", ""))
 	webClientID := strings.TrimSpace(getEnv("GRPC_WEB_CLIENT_ID", ""))
+	devWebClientID := strings.TrimSpace(getEnv(devWebClientEnv, ""))
 	if grpcAuthMode == "none" {
 		logger.Warn("GRPC_AUTH_MODE=none — leaflab-api is running without authentication (development only)")
 	}
@@ -70,10 +71,18 @@ func run() error {
 	if err := validateSupportWebClient(webClientID, grantClientID, writeClientIDs); err != nil {
 		return err
 	}
+	if err := validateDevWebClient(devWebClientID, grantClientID, writeClientIDs); err != nil {
+		return err
+	}
 	if webClientID != "" {
 		logger.Info("admin support access enabled for the web login client", "web_client_id", webClientID)
 	} else if grpcAuthMode == string(grpcauth.AuthModeOIDC) {
 		logger.Warn("GRPC_WEB_CLIENT_ID unset: admin support access is off")
+	}
+	if devWebClientID != "" && grpcAuthMode == string(grpcauth.AuthModeNone) {
+		logger.Info("local dev web login client declared for AuthModeNone claims", "dev_web_client_id", devWebClientID)
+	} else if devWebClientID != "" {
+		logger.Warn("LEAFLAB_DEV_WEB_CLIENT_ID ignored outside GRPC_AUTH_MODE=none", "dev_web_client_id", devWebClientID)
 	}
 
 	pool, err := db.NewPool(ctx, databaseURL)

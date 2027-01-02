@@ -38,6 +38,62 @@ func TestSupportAccessWebClientValidation(t *testing.T) {
 	}
 }
 
+func TestDevWebClientValidation(t *testing.T) {
+	cases := []struct {
+		name      string
+		dev       string
+		grant     string
+		writeIDs  []string
+		wantError string
+	}{
+		{"empty is off by default", "", "agent", nil, ""},
+		{"listed dev web client", "leaflab-ui-local", "agent", []string{"leaflab-ui-local"}, ""},
+		{"unset grant client", "leaflab-ui-local", "", []string{"leaflab-ui-local"}, ""},
+		{"same as grant client", "agent", "agent", []string{"agent"}, "must not equal GRPC_GRANT_CLIENT_ID"},
+		{"not in write clients", "leaflab-ui-local", "agent", []string{"publisher"}, "must be listed in GRPC_WRITE_CLIENT_IDS"},
+		{"empty write clients", "leaflab-ui-local", "", nil, "must be listed in GRPC_WRITE_CLIENT_IDS"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := validateDevWebClient(tc.dev, tc.grant, tc.writeIDs)
+			if tc.wantError == "" {
+				assert.NoError(t, err)
+				return
+			}
+			if assert.Error(t, err) {
+				assert.Contains(t, err.Error(), tc.wantError)
+			}
+		})
+	}
+}
+
+func TestDevWebClaimsStamp(t *testing.T) {
+	t.Run("empty knob leaves dev claims unchanged", func(t *testing.T) {
+		t.Setenv(devWebClientEnv, "")
+		claims := &grpcauth.Claims{Subject: "dev-user", Roles: []string{"admin"}}
+		assert.Equal(t, claims, devWebClaims(claims), "claims pointer must stay unchanged")
+	})
+	t.Run("set knob stamps AuthModeNone dev claims", func(t *testing.T) {
+		t.Setenv(devWebClientEnv, "leaflab-ui-local")
+		claims := &grpcauth.Claims{Subject: "dev-user", Roles: []string{"admin"}}
+		got := devWebClaims(claims)
+		assert.Equal(t, "leaflab-ui-local", got.ClientID)
+		assert.Equal(t, "", claims.ClientID, "input claims must not be mutated")
+	})
+	t.Run("does not widen non-dev identities", func(t *testing.T) {
+		t.Setenv(devWebClientEnv, "leaflab-ui-local")
+		for _, claims := range []*grpcauth.Claims{
+			{Issuer: apitoken.Issuer, Subject: "alice", ClientID: "leaflab-ui-local"},
+			{Issuer: "https://issuer.test", Subject: "alice", ClientID: "leaflab-agent"},
+			{Issuer: "https://issuer.test", Subject: "alice"},
+			{Subject: "svc", IsServiceAccount: true},
+			nil,
+		} {
+			assert.Equal(t, claims, devWebClaims(claims))
+		}
+	})
+}
+
 func TestIsWebUISignInSupportAccess(t *testing.T) {
 	const webClientID = "leaflab-ui"
 	const grantClientID = "leaflab-agent"
