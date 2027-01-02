@@ -1,7 +1,8 @@
 load("@rules_go//go:def.bzl", "go_library", "go_test")
 
-# Small HTTP client for Twilio: create, end and fetch a call. Its errors never
-# carry Twilio's reply text, because that text can quote a number.
+# Small HTTP client for Twilio: create, end and fetch a call, and check
+# Twilio's request signature. Its errors never carry Twilio's reply text,
+# because that text can quote a number.
 go_library(
     name = "twilio",
     srcs = ["twilio.go"],
