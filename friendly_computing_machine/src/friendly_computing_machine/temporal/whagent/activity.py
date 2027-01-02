@@ -149,6 +149,9 @@ class InsertThreadSessionParams:
     slack_channel_id: int
     thread_ts: str
     whagent_session_id: str
+    # default None so in-flight workflow histories still deserialize
+    starter_slack_user_id: Optional[str] = None
+    whagent_agent_id: Optional[str] = None
 
 
 @activity.defn

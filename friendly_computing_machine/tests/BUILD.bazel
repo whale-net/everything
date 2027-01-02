@@ -755,3 +755,21 @@ py_test(
     ],
     deps = ["//friendly_computing_machine/src:fcm_lib"],
 )
+
+# Starter/agent columns on thread sessions, starter_only on channel agent
+# links, and the trigger that forces starter_only back on when the agent changes.
+py_test(
+    name = "test_starter_only_migration",
+    size = "medium",
+    srcs = [
+        "conftest.py",
+        "postgres_support.py",
+        "db/test_starter_only_migration.py",
+    ],
+    data = ["//friendly_computing_machine/src/migrations:migration_versions"],
+    tags = ["fcm-postgres"],
+    deps = [
+        "//friendly_computing_machine/src:fcm_lib",
+        "//friendly_computing_machine/src/migrations:migrations",
+    ],
+)
