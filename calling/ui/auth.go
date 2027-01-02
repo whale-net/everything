@@ -3,6 +3,7 @@ package ui
 import (
 	"net/http"
 
+	"github.com/whale-net/everything/calling/store"
 	"github.com/whale-net/everything/libs/go/htmxauth"
 )
 
@@ -34,4 +35,24 @@ func (a *App) operatorOnly(next http.HandlerFunc) http.HandlerFunc {
 		}
 		next(w, r)
 	})).ServeHTTP
+}
+
+// operatorIdentity is the signed-in operator as a store identity. ok is false
+// when the session carries no subject or the realm issuer is unset, so nothing
+// is ever written with an incomplete identity.
+func (a *App) operatorIdentity(r *http.Request) (store.Identity, bool) {
+	user, err := a.auth.CurrentUser(r)
+	if err != nil || user == nil || user.Sub == "" || a.cfg.Issuer == "" {
+		return store.Identity{}, false
+	}
+	return store.Identity{Iss: a.cfg.Issuer, Sub: user.Sub}, true
+}
+
+// testerIdentity turns the whale-net identity the operator typed into a store
+// identity. ok is false when it is empty or the realm issuer is unset.
+func (a *App) testerIdentity(sub string) (store.Identity, bool) {
+	if sub == "" || a.cfg.Issuer == "" {
+		return store.Identity{}, false
+	}
+	return store.Identity{Iss: a.cfg.Issuer, Sub: sub}, true
 }

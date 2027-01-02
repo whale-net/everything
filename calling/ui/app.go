@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/whale-net/everything/calling/callend"
 	"github.com/whale-net/everything/calling/dial"
 	"github.com/whale-net/everything/calling/store"
@@ -17,10 +19,17 @@ import (
 // Config.OperatorRole is unset.
 const DefaultOperatorRole = "calling-operator"
 
+// WordingVersions are the tester wording versions an entry can record. A
+// change to the wording in calling/README.md adds one.
+var WordingVersions = []string{"v1"}
+
 // Config is the operator page's configuration.
 type Config struct {
 	// OperatorRole is the realm role every page and action requires.
 	OperatorRole string
+	// Issuer is the Keycloak realm issuer stamped on every store.Identity the
+	// page writes. Empty refuses every write that needs an identity.
+	Issuer string
 }
 
 // Authenticator is the part of libs/go/htmxauth the page uses. It is an
@@ -37,6 +46,7 @@ type Authenticator interface {
 type Store interface {
 	AddTesterEntry(ctx context.Context, e store.TesterEntry) (store.TesterEntry, error)
 	ListTesterEntries(ctx context.Context) ([]store.TesterEntry, error)
+	TesterEntryByID(ctx context.Context, id uuid.UUID) (store.TesterEntry, error)
 	ListTestCalls(ctx context.Context) ([]store.TestCall, error)
 	StopSwitch(ctx context.Context) (store.StopSwitchState, error)
 	SetStopSwitch(ctx context.Context, stopped bool, by store.Identity) error

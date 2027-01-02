@@ -20,6 +20,20 @@ workflow engine.
 | `migrate/` | Migration CLI over `libs/go/migrate` |
 | `migrate/schema/` | Embedded golang-migrate SQL. Migration 001 holds `ui_sessions`, the operator's sign-in sessions (`libs/go/htmxauth/db_session.go`) |
 
+## Operator page
+
+`calling/ui` serves one signed-in page: the tester list, starting a test call,
+stopping all calling, and the call list. Every route in its route table
+requires the operator role (`Config.OperatorRole`, default
+`calling-operator`); a session with no roles is refused, and the check runs
+before anything is read, changed or dialled. The server wires it with
+htmxauth's database-backed sessions (`ui_sessions`), because cookie sessions
+carry no roles and the two replicas share no in-memory state.
+`Config.Issuer` is the Keycloak realm issuer stamped on every `(iss, sub)`
+identity the page writes. The page never asks for, shows or addresses a phone
+number; testers are picked from the list, never typed in as ids outside the
+add form.
+
 ## Observability
 
 The server calls `logging.Configure` with OTLP and tracing enabled, and

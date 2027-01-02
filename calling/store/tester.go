@@ -73,6 +73,36 @@ func (s *Store) CurrentTesterEntry(ctx context.Context, tester Identity) (Tester
 	return e, nil
 }
 
+// TesterEntryByID returns one tester entry by its own id, or ErrNotFound.
+func (s *Store) TesterEntryByID(ctx context.Context, id uuid.UUID) (TesterEntry, error) {
+	row := s.pool.QueryRow(ctx, `SELECT `+testerColumns+` FROM tester_entry WHERE id = $1`, id)
+	return scanTesterEntry(row)
+}
+
+// ListTesterEntries returns every tester entry: current entries first, then
+// the most recent agreement first. Ended entries stay in the list.
+func (s *Store) ListTesterEntries(ctx context.Context) ([]TesterEntry, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+testerColumns+` FROM tester_entry
+		ORDER BY (ended_at IS NULL) DESC, agreed_at DESC, id`)
+	if err != nil {
+		return nil, fmt.Errorf("calling/store: list tester entries: %w", err)
+	}
+	defer rows.Close()
+
+	var out []TesterEntry
+	for rows.Next() {
+		e, err := scanTesterEntry(rows)
+		if err != nil {
+			return nil, fmt.Errorf("calling/store: scan tester entry: %w", err)
+		}
+		out = append(out, e)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("calling/store: list tester entries: %w", err)
+	}
+	return out, nil
+}
+
 // scanTesterEntry reads one row selected with testerColumns. A no-row result
 // is ErrNotFound.
 func scanTesterEntry(row interface {

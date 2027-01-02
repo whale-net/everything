@@ -26,7 +26,7 @@ templ Page(data pageData) {
 						action="/calling/resume"
 						hx-post="/calling/resume"
 						hx-target="body"
-						hx-swap="outerHTML"
+						hx-swap="innerHTML"
 					>
 						@htmxui.Button(htmxui.ButtonSuccess, htmxui.ButtonSizeMD, false, templ.Attributes{"type": "submit"}) {
 							Turn calling back on
@@ -39,7 +39,7 @@ templ Page(data pageData) {
 					hx-post="/calling/stop-all"
 					hx-confirm="Stop all calling? Every ringing or live call is ended now, and no new call starts until you turn calling back on."
 					hx-target="body"
-					hx-swap="outerHTML"
+					hx-swap="innerHTML"
 				>
 					@htmxui.Button(htmxui.ButtonError, htmxui.ButtonSizeMD, false, templ.Attributes{"type": "submit"}) {
 						Stop all calling
@@ -116,7 +116,7 @@ templ testersBody(data pageData) {
 										hx-post={ "/testers/" + row.ID + "/end" }
 										hx-confirm="End this tester's entry? They can no longer be called until they are added again."
 										hx-target="body"
-										hx-swap="outerHTML"
+										hx-swap="innerHTML"
 									>
 										@htmxui.Button(htmxui.ButtonError, htmxui.ButtonSizeSM, false, templ.Attributes{"type": "submit"}) {
 											End
@@ -219,7 +219,7 @@ templ startCallBody(data pageData) {
 		hx-post="/calls/start"
 		hx-confirm="Start this test call? The tester's phone rings once."
 		hx-target="body"
-		hx-swap="outerHTML"
+		hx-swap="innerHTML"
 		class="space-y-3"
 	>
 		<input type="hidden" name="start_key" value={ data.StartKey }/>

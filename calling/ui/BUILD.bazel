@@ -15,5 +15,7 @@ templ_library(
         "//libs/go/htmxauth",
         "//libs/go/htmxbase",
         "//libs/go/htmxui",
+        "//libs/go/logging",
+        "@com_github_google_uuid//:uuid",
     ],
 )
