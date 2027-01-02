@@ -95,6 +95,8 @@ func run(logger *slog.Logger) error {
 
 // toolSpecs returns the server's tools. Later tasks append their ToolSpec
 // here; each one reads queue data through queue.
-func toolSpecs(_ *server.QueueClient) []server.ToolSpec {
-	return nil
+func toolSpecs(queue *server.QueueClient) []server.ToolSpec {
+	return []server.ToolSpec{
+		server.ListQueuesTool(queue),
+	}
 }

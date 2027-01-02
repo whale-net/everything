@@ -1,0 +1,37 @@
+load("//tools/bazel:pytest.bzl", "py_test")
+
+package(default_visibility = ["//friendly_computing_machine:__pkg__"])
+
+# Queue API service credential and acting-person contract (FCM's tool-server boundary).
+py_test(
+    name = "test_queue_api_auth",
+    size = "small",
+    srcs = [
+        "conftest.py",
+        "test_auth.py",
+        "test_ingress_rendering.py",
+    ],
+    data = [
+        "@helm_cli_linux_amd64//:helm",
+        "//tools/helm:templates",
+    ],
+    env = {
+        "FCM_TEST_HELM": "$(rlocationpath @helm_cli_linux_amd64//:helm)",
+    },
+    deps = [
+        "//friendly_computing_machine/src:fcm_lib",
+        "@pypi//:pyyaml",
+    ],
+)
+
+# Listing the queues a person could join (Go tool + Python queue API).
+py_test(
+    name = "test_list_queues",
+    size = "small",
+    srcs = [
+        "conftest.py",
+        "queue_fixtures.py",
+        "test_list_queues.py",
+    ],
+    deps = ["//friendly_computing_machine/src:fcm_lib"],
+)

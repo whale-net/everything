@@ -6,7 +6,7 @@ Endpoints added by later tasks go on ``router`` and take their person from
 
 import logging
 
-from fastapi import APIRouter, FastAPI, Request
+from fastapi import APIRouter, Depends, FastAPI, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from opentelemetry import trace
 from opentelemetry.propagate import extract
@@ -19,6 +19,9 @@ from friendly_computing_machine.src.friendly_computing_machine.queue_api.auth im
 )
 from friendly_computing_machine.src.friendly_computing_machine.queue_api.config import (
     QueueApiConfig,
+)
+from friendly_computing_machine.src.friendly_computing_machine.queue_api.list_queues import (
+    list_queues,
 )
 
 logger = logging.getLogger(__name__)
@@ -38,6 +41,18 @@ async def _refusal_response(request: Request, exc: QueueApiRefused) -> Response:
     if exc.code == UNAUTHENTICATED:
         return PlainTextResponse(UNAUTHENTICATED, status_code=exc.status_code)
     return JSONResponse({"code": exc.code}, status_code=exc.status_code)
+
+
+@router.get("/queues")
+async def list_queues_route(
+    request: Request,
+    person: ActingPerson = Depends(acting_person),
+) -> JSONResponse:
+    """List the open queues the verified person could join; changes nothing."""
+    config: QueueApiConfig = request.app.state.queue_api_config
+    # The Slack client provider is wired in the Implementation lane.
+    body = list_queues(person, config)
+    return JSONResponse(body)
 
 
 def mount_queue_api(app: FastAPI, config: QueueApiConfig) -> None:
