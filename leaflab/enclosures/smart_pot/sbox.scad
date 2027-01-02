@@ -63,6 +63,15 @@ module sbox_holders() {
             cube([sbox_board_x + 2 - sbox_cav0, b[1], sbox_hold_h]);
 }
 
+module sbox_cable_exits() {
+    // Leads exit near the back of the top wall and run up to the mux bay.
+    for (y = [sbox_sht_y, sbox_light_y])
+        translate([sbox_cable_x, y, sbox_floor + sbox_nook_h - 1])
+            cylinder(d = 4.5, h = sbox_wall + 2);
+    translate([sbox_cable_x, -1, sbox_floor + sbox_nook_h - 1])
+        cylinder(d = 6, h = sbox_wall + 2);
+}
+
 module sbox_lid() {
     // Friction-fit lid: plate at z >= 0, plug at z < 0 pointing into the box.
     // Local X is the vertical (opening height) axis, local Y the tangent width.

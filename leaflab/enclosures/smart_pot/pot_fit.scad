@@ -57,6 +57,9 @@ module shelf_probe() {
 module floor_collisions() {
     // Bay, rail shelf, drain, sockets and standoffs must not intrude on each
     // other. Each pair is a union so any overlap renders non-empty.
+    intersection() { bay_solid(); drain_cut(); }
+    intersection() { bay_solid(); foot_socket_cuts(); }
+    intersection() { bay_solid(); standoffs(); }
     intersection() { rail_shelves(); drain_cut(); }
     intersection() { rail_shelves(); foot_socket_cuts(); }
     intersection() { rail_shelves(); standoffs(); }

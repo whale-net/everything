@@ -1,6 +1,6 @@
-// Render-only assembled preview: pot shell with the add-on sensor box slid onto
-// the rim expansion rail, holding the SHT31-D (temperature/humidity) and BH1750
-// (light) above the merged TCA9548A mux holder, a soil probe standing in the
+// Render-only assembled preview: pot shell with the mux in its bay, the add-on
+// sensor box slid onto the rim expansion rail holding the SHT31-D
+// (temperature/humidity) and BH1750 (light), a soil probe standing in the
 // liner, and the leads running off to a distant controller board.
 // Not a printed part.
 SMART_POT_SCENARIO = true;
@@ -13,8 +13,6 @@ preview_part = "all";
 
 liner_z0 = floor_t + standoff_h;
 port_y = bay_inner_w/2 + bay_wall;
-port_z = bay_zc;
-
 box_x0 = r_crest(mount_z0);          // add-on sensor box back plane at mount_z0
 box_angle = sbox_clip_angle;
 
@@ -37,26 +35,24 @@ module wire(pts, d = 3.0, col = "#1b1b1b") {
 }
 
 module mux_board() {
-    // TCA9548A HW-617 on the merged bay's boss face, in the addon frame.
-    translate([box_x0, 0, mount_z0]) rotate([0, 0, box_angle]) {
-        translate([bay_x_board + board_standoff, 0, bay_zc]) {
-            color("#1f7a3d")
-                translate([0, -board_w/2, -board_h/2])
-                    cube([1.6, board_w, board_h]);
-            color("#242424")
-                translate([1.6, -board_w/2 + 1, -board_h/2 + 4])
-                    cube([7.5, 2.54, board_h - 8]);
-            color("#242424")
-                translate([1.6, board_w/2 - 3.54, -board_h/2 + 4])
-                    cube([7.5, 2.54, board_h - 8]);
-            color("#0d0d0d")
-                translate([2.2, -2.5, -5]) cube([1.5, 5, 10]);
-            for (sy = [-1, 1], sz = [-1, 1])
-                color("#c8c8c8")
-                    translate([1.6, sy*(board_w/2 - board_hole_inset),
-                               sz*(board_h/2 - board_hole_inset)])
-                        rotate([0, 90, 0]) cylinder(d = 3, h = 1.4);
-        }
+    // TCA9548A HW-617 on the bay's boss face, PCB parallel to the back wall.
+    translate([bay_cav0, 0, bay_z]) {
+        color("#1f7a3d")
+            translate([0, -board_w/2, -board_h/2])
+                cube([1.6, board_w, board_h]);
+        color("#242424")
+            translate([1.6, -board_w/2 + 1, -board_h/2 + 4])
+                cube([7.5, 2.54, board_h - 8]);
+        color("#242424")
+            translate([1.6, board_w/2 - 3.54, -board_h/2 + 4])
+                cube([7.5, 2.54, board_h - 8]);
+        color("#0d0d0d")
+            translate([2.2, -2.5, -5]) cube([1.5, 5, 10]);
+        for (sy = [-1, 1], sz = [-1, 1])
+            color("#c8c8c8")
+                translate([1.6, sy*(board_w/2 - board_hole_inset),
+                           sz*(board_h/2 - board_hole_inset)])
+                    rotate([0, 90, 0]) cylinder(d = 3, h = 1.4);
     }
 }
 
@@ -126,6 +122,19 @@ module remote_board() {
     }
 }
 
+module sensor_leads() {
+    // Both sensor leads leave the box top exits and run down to the bay's +Y
+    // side cable slots.
+    wire([box_pt(sbox_cable_x, sbox_sht_y, sbox_h - 1),
+          box_pt(sbox_cable_x - 1, sbox_sht_y, sbox_h + 8),
+          around(86, 25), around(70, 32), around(56, 36),
+          [port_x, port_y + 0.5, bay_z - 12.5]], 2.6, "#b03030");
+    wire([box_pt(sbox_cable_x, sbox_light_y, sbox_h - 1),
+          box_pt(sbox_cable_x - 1, sbox_light_y, sbox_h + 8),
+          around(86, 18), around(70, 26), around(56, 30),
+          [port_x, port_y + 0.5, bay_z + 12.5]], 2.6, "#c8a020");
+}
+
 module soil_lead() {
     // Soil probe lead out over the rim, down the shell and off to the board.
     wire([[-28, 22, liner_z0 + 54],
@@ -141,9 +150,9 @@ module soil_lead() {
 
 module power_lead() {
     // Main bus (VIN/GND/SDA/SCL) out the power slot to the distant board.
-    wire([box_pt(port_x, -port_y - 0.5, port_z),
-          box_pt(port_x + 8, -port_y - 10, port_z - 6),
-          box_pt(port_x + 6, -port_y - 30, port_z - 20),
+    wire([[port_x, -port_y - 0.5, bay_z],
+          [port_x + 8, -30, bay_z - 6],
+          [port_x + 6, -60, 28],
           [42, -110, 12],
           [18, -158, 6]], 3.4, "#141414");
 }
@@ -158,6 +167,7 @@ module preview_all() {
     soil_fill();
     soil_probe();
     remote_board();
+    sensor_leads();
     soil_lead();
     power_lead();
 }
@@ -173,4 +183,4 @@ else if (preview_part == "liner") liner_ring();
 else if (preview_part == "soilfill") soil_fill();
 else if (preview_part == "probe") soil_probe();
 else if (preview_part == "remote") remote_board();
-else if (preview_part == "cables") { soil_lead(); power_lead(); }
+else if (preview_part == "cables") { sensor_leads(); soil_lead(); power_lead(); }

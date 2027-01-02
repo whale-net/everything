@@ -23,8 +23,8 @@ rail, and a future chopstick light-sensor holder can use the other.
 
 | File | Part |
 | --- | --- |
-| `smart_pot.scad` | Pot shell: optional rim expansion rails, drain, feet sockets |
-| `pot_sensor_box.scad` | Add-on module: sensor box (top board slots) over a merged TCA9548A mux holder with side ports |
+| `smart_pot.scad` | Pot shell: chamfered mux bay with side ports, optional rim expansion rails |
+| `pot_sensor_box.scad` | Add-on sensor box: slides onto a rim rail, boards drop in from the top |
 | `pot_sensor_lid.scad` | Vented friction-fit lid for the add-on sensor box |
 | `cable_blank.scad` | Friction-fit blank for one unused mux-bay cable slot |
 | `power_blank.scad` | Friction-fit blank for the mux-bay power-in slot |
@@ -41,10 +41,9 @@ rail, the same dovetail socket the shell offers. Its back is cut to the fluted
 shell with 0.3 mm clearance. The SHT31-D (temperature/humidity) and BH1750
 (light) each drop in through a narrow slot in the box top and rest on a holder
 ledge inside the cavity; the opening is covered by the vented `pot_sensor_lid.scad`
-(plug 0.3 mm undersize for a friction fit). The TCA9548A mux holder is merged
-into the bottom of the module, its back face set just outside the rail stop
-shelf so the module slides down freely. Sensor and soil leads pass through
-holes in the shared floor straight into the bay.
+(plug 0.3 mm undersize for a friction fit). Two Ø4.5 sensor cable exits and one
+Ø6 soil-probe exit pass through the box top, so the leads run down the shell to
+the mux bay.
 
 ## Mux bay side ports
 
@@ -76,9 +75,9 @@ All values are millimetres and live at the top of the relevant file.
 | Bottom drain + liner standoffs | Ø34 drain, four Ø9 × 6 standoffs on a Ø64 ring |
 | Dished underside | 4 mm raised center so the base never sits flat in runoff; prints upright without supports |
 | Optional feet | Four Ø8 × 2.6 sockets in the dished base for the printable feet |
-| Mux bay | 34 × 38 × 20 inside, for a 21.4 × 31.5 TCA9548A (HW-617) on 4 mm bosses; 45° underside chamfer from the shell |
+| Mux bay | 34 × 38 × 20 inside, for a 21.4 × 31.5 TCA9548A (HW-617) on 4 mm bosses; 45° underside chamfer, top meets the rail stop shelf with no gap so bay and rail fuse solid |
 | Mux bay ports | Power slot 12 × 10 on -Y; two 10 × 8 cable slots per wall |
-| Add-on module | Sensor box 34 × 13 × 12 with top board slots and holder ledges, plus merged mux holder 34 × 38 × 20 inside; both on the rim expansion rail |
+| Add-on sensor box | 34 × 13 × 12 cavity, floor and walls 2.4, rails on the rim expansion tab; top board slots with holder ledges; vented friction-fit lid |
 | Mount rails | Dovetail 20 × 4 mm, 14 tall, 0/1/2 rails, bottom fixed 18 mm below the rim, 45° chamfered underside and stop shelf |
 
 ## Customizing the liner size
