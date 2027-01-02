@@ -31,6 +31,20 @@ out.
 
 ## Cost page and unknown costs
 
+### Unknown cost log
+
+The worker runs a speech cost check every 15 minutes by default
+(`WHAGENT_SPEECH_COST_CHECK_INTERVAL`, at most 45 minutes) on the
+`whagent-net-speech-cost` Temporal schedule. It finds every `speech_usage`
+record whose `cost_usd` is still `NULL` 24 hours after `requested_at`, writes
+one WARNING log entry for it, and marks it `unknown_cost_flagged_at` so later
+runs, restarts, and parallel workers do not log it again. Rows with a cost
+(including `0`) and rows younger than 24 hours are not logged.
+
+Search the worker log for the message `speech cost still unknown after 24 hours`.
+Each matching entry carries `record_id`, `session_id`, `model`, `direction`,
+`requested_at`, and `generation_id` when the record has one.
+
 ### Cost page
 
 The cost page's "/cost" Speech section comes from `GetSpeechReport` and
