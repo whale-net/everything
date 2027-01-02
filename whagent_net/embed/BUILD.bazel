@@ -1,3 +1,4 @@
+load("@rules_go//go:def.bzl", "go_test")
 load("//tools:templ.bzl", "templ_library")
 
 templ_library(
@@ -10,5 +11,17 @@ templ_library(
         "orb.go",
     ],
     visibility = ["//visibility:public"],
+    deps = ["//whagent_net/conversation"],
+)
+
+go_test(
+    name = "embed_test",
+    size = "small",
+    srcs = [
+        "guard_test.go",
+        "mount_test.go",
+        "orb_test.go",
+    ],
+    embed = [":embed"],
     deps = ["//whagent_net/conversation"],
 )
