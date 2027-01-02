@@ -286,6 +286,24 @@ func TestCredentialScope_EveryWriteRPC(t *testing.T) {
 		{"MarkSupportTrailOpened", "mark a support trail opened", func(ctx context.Context) (any, error) {
 			return srv.MarkSupportTrailOpened(ctx, &pb.MarkSupportTrailOpenedRequest{})
 		}},
+		{"CreateHousehold", "create a household", func(ctx context.Context) (any, error) {
+			return srv.CreateHousehold(ctx, &pb.CreateHouseholdRequest{})
+		}},
+		{"InviteToHousehold", "invite to a household", func(ctx context.Context) (any, error) {
+			return srv.InviteToHousehold(ctx, &pb.InviteToHouseholdRequest{RecipientEmail: "friend@example.com"})
+		}},
+		{"RespondToInvitation", "respond to a household invitation", func(ctx context.Context) (any, error) {
+			return srv.RespondToInvitation(ctx, &pb.RespondToInvitationRequest{HouseholdInvitationId: 1, Accept: true})
+		}},
+		{"RemoveMember", "remove a household member", func(ctx context.Context) (any, error) {
+			return srv.RemoveMember(ctx, &pb.RemoveMemberRequest{LeaflabUserId: adminID})
+		}},
+		{"CancelInvitation", "cancel a household invitation", func(ctx context.Context) (any, error) {
+			return srv.CancelInvitation(ctx, &pb.CancelInvitationRequest{HouseholdInvitationId: 1})
+		}},
+		{"LeaveHousehold", "leave a household", func(ctx context.Context) (any, error) {
+			return srv.LeaveHousehold(ctx, &pb.LeaveHouseholdRequest{})
+		}},
 		{"SetUserTimeZone", notAccepted, func(ctx context.Context) (any, error) {
 			return srv.SetUserTimeZone(ctx, &pb.SetUserTimeZoneRequest{TimeZone: "Europe/Paris"})
 		}},
