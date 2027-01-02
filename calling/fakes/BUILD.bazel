@@ -5,6 +5,7 @@ load("@rules_go//go:def.bzl", "go_library")
 go_library(
     name = "fakes",
     srcs = [
+        "conversationrelay.go",
         "numbers.go",
         "twilio.go",
         "whagent.go",
@@ -13,6 +14,7 @@ go_library(
     visibility = ["//visibility:public"],
     deps = [
         "//whagent_net/protos:whagentpb",
+        "@com_github_gorilla_websocket//:websocket",
         "@org_golang_google_grpc//:grpc",
         "@org_golang_google_grpc//codes",
         "@org_golang_google_grpc//status",
