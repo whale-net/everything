@@ -45,4 +45,52 @@ Search the worker log for the message `speech cost still unknown after 24 hours`
 Each matching entry carries `record_id`, `session_id`, `model`, `direction`,
 `requested_at`, and `generation_id` when the record has one.
 
+### Cost page
+
+The cost page's "/cost" Speech section comes from `GetSpeechReport` and
+shows speech_to_text and text_to_speech spend per UTC period, separate from
+the model table: agent and model toggles do not change it, and speech costs
+never enter the model total. Each direction shows the sum of known costs,
+an "N unknown" badge when some requests have no cost, "unknown" when none is
+known (never $0), and "<$0.0001" for a known amount rounding to $0.0000.
+When any speech request still has no cost after 24 hours, an alert-warning
+names the count for every period, even when the page has no rows. If only
+the speech call fails, the model table still renders and the Speech section
+says it is unavailable.
+
 <!-- filled by the cost page task -->
+
+## Web UI route
+
+The standalone `ui` serves `POST /sessions/{id}/transcriptions`. It is
+wrapped in `RequireAuthFunc` + `WithAccessToken` like `POST
+/sessions/{id}/turns`, so the signed-in operator's own access token is
+forwarded to `api`; `ui` never holds the OpenRouter key. The session
+owner is checked before the body is read, and `api` re-checks control
+and session state.
+
+The request body is the raw recording, with Content-Type `audio/webm` or
+`audio/mp4` (parameters such as `;codecs=opus` are allowed). Any other
+content type is rejected with 415 — requiring an audio type also forces a
+CORS preflight, which a cross-site form cannot pass. The body is limited
+to 16 MiB with `http.MaxBytesReader` (413 when exceeded) and is read into
+memory only: nothing is written to disk and audio is never logged.
+
+A successful response is 200 JSON `{"text": "..."}`; empty text means no
+speech was heard. Failures return JSON `{"error": "<plain sentence>"}`
+with a status that separates not allowed (403), session ended or no
+provider (409), too large (413), provider unavailable (503) and timeout
+(504). Only unexpected failures are logged at ERROR, never with audio or
+transcript text.
+
+The `ui` server's `ReadTimeout` and `WriteTimeout` are 15 seconds. This
+route extends both for its own connection through
+`http.NewResponseController` to cover a slow phone upload plus the
+60-second transcription limit; every other route keeps 15 seconds.
+
+Production ingress limits are UNVERIFIED and would break long
+recordings: nginx ingress defaults to a 1 MB body and a 60-second read
+timeout. If the ingress is nginx, set
+`nginx.ingress.kubernetes.io/proxy-body-size: 16m` and
+`nginx.ingress.kubernetes.io/proxy-read-timeout: 90s`. Production is not
+changed by this route; the release-check task has a person verify it.

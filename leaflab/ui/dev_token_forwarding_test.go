@@ -87,6 +87,7 @@ func newDevTokenNoneApp(t *testing.T, backend *devTokenForwardingBackend) (*App,
 		Mode:          htmxauth.AuthModeNone,
 		SessionSecret: devTokenTestSessionSecret,
 		SessionName:   devTokenTestSessionName,
+		DevUsers:      devUsers(),
 	})
 	require.NoError(t, err)
 	app := &App{
@@ -212,4 +213,52 @@ func TestDevTokenForwarding_OIDC_SignedOutStillRedirects(t *testing.T) {
 	require.Equal(t, http.StatusSeeOther, rec.Code)
 	require.True(t, strings.HasPrefix(rec.Header().Get("Location"), "/auth/login"))
 	require.Empty(t, backend.seen())
+}
+
+// TestDevTokenForwarding_AuthModeNone_DevUserSelectsBearer: selecting the
+// non-default dev user (?dev_user=friend or the htmxauth_dev_user cookie) must
+// attach the dev bearer naming that subject on both the route and SSE paths.
+func TestDevTokenForwarding_AuthModeNone_DevUserSelectsBearer(t *testing.T) {
+	backend := &devTokenForwardingBackend{}
+	app, mux := newDevTokenNoneApp(t, backend)
+
+	req := httptest.NewRequest(http.MethodGet, "/boards", nil)
+	req.AddCookie(&http.Cookie{Name: "htmxauth_dev_user", Value: "friend"})
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code, "GET /boards body: %s", rec.Body.String())
+
+	liveReq := httptest.NewRequest(http.MethodGet, "/boards/7/events", nil)
+	liveReq.AddCookie(&http.Cookie{Name: "htmxauth_dev_user", Value: "friend"})
+	_, _ = app.renderBoardLive(liveReq, func() {}, 7, pages.TabOverview)
+
+	want := "Bearer htmxauth-dev:ZGV2LWZyaWVuZA" // base64url("dev-friend")
+	require.Equal(t, []string{want, want}, backend.seen(),
+		"selected dev user must be named by a dev bearer on route and SSE calls")
+}
+
+// TestDevTokenForwarding_AuthModeNone_QuerySelectsBearer: ?dev_user=friend is
+// equivalent to the cookie.
+func TestDevTokenForwarding_AuthModeNone_QuerySelectsBearer(t *testing.T) {
+	backend := &devTokenForwardingBackend{}
+	_, mux := newDevTokenNoneApp(t, backend)
+
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/boards?dev_user=friend", nil))
+	require.Equal(t, http.StatusOK, rec.Code, "GET /boards body: %s", rec.Body.String())
+	require.Equal(t, []string{"Bearer htmxauth-dev:ZGV2LWZyaWVuZA"}, backend.seen())
+}
+
+// TestDevTokenForwarding_OIDC_IgnoresDevUser: a dev_user selection is ignored
+// under OIDC, so no dev bearer is ever attached.
+func TestDevTokenForwarding_OIDC_IgnoresDevUser(t *testing.T) {
+	backend := &devTokenForwardingBackend{}
+	_, mux := newDevTokenOIDCApp(t, backend)
+
+	req := httptest.NewRequest(http.MethodGet, "/boards?dev_user=friend", nil)
+	req.AddCookie(&http.Cookie{Name: "htmxauth_dev_user", Value: "friend"})
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusSeeOther, rec.Code)
+	require.Empty(t, backend.seen(), "OIDC must not send a dev bearer")
 }

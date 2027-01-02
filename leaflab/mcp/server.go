@@ -86,6 +86,11 @@ var Implementation = &mcp.Implementation{
 	Version: "0.1.0",
 }
 
+// ServerInstructions are the MCP server instructions sent at initialize.
+const ServerInstructions = "LeafLab agent tools act only as the credential's own user and their current shares. " +
+	"Support access is available in the web UI only: no agent tool offers, starts, ends or uses it, " +
+	"and API tokens, agent credentials, notebooks and export credentials never carry it."
+
 // NewMCPHandler builds a stateless streamable-HTTP MCP handler protected by
 // AuthMiddleware and instrumented with mcpobs spans and logs.
 func NewMCPHandler(cfg Config, client LeafLabMCPClient, verifier TokenVerifier) (http.Handler, error) {
@@ -104,7 +109,7 @@ func NewMCPHandlerWithOptions(cfg Config, client LeafLabMCPClient, verifier Toke
 
 	logger := logging.Get("mcp")
 
-	srv := mcp.NewServer(Implementation, nil)
+	srv := mcp.NewServer(Implementation, &mcp.ServerOptions{Instructions: ServerInstructions})
 	registerTools(srv, client)
 	registerReadBackTools(srv, client)
 	registerConfigTools(srv, client)

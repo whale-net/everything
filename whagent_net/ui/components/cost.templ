@@ -22,13 +22,33 @@ type CostRowView struct {
 	Estimated        bool
 }
 
+// SpeechAmountView is one direction's speech spend for one period or total.
+type SpeechAmountView struct {
+	// Requests is 0 when this direction has no records in the bucket.
+	Requests        int64
+	UnknownRequests int64
+	// KnownCostUSD is nil when no cost in the bucket is known.
+	KnownCostUSD *float64
+}
+
+// SpeechUsageRowView is one period's speech spend by direction.
+type SpeechUsageRowView struct {
+	PeriodLabel  string
+	SpeechToText SpeechAmountView
+	TextToSpeech SpeechAmountView
+}
+
 // CostPageData carries Cost/CostTable's parameterisation.
 type CostPageData struct {
-	Layout     LayoutData
-	Filters    CostFilters
-	Rows       []CostRowView
-	Total      CostRowView
-	FetchError string
+	Layout             LayoutData
+	Filters            CostFilters
+	Rows               []CostRowView
+	Total              CostRowView
+	FetchError         string
+	SpeechRows         []SpeechUsageRowView
+	SpeechTotal        SpeechUsageRowView
+	SpeechFetchError   string
+	SpeechStaleUnknown int64
 }
 
 // Cost renders the full usage report page.
@@ -73,6 +93,80 @@ templ CostTable(data CostPageData) {
 			</table>
 		</div>
 	}
+	<h2 class="text-xl font-bold text-base-content mt-8 mb-3">Speech</h2>
+	if data.SpeechStaleUnknown > 0 {
+		<div class="alert alert-warning mb-3" role="alert">{ staleSpeechWarning(data.SpeechStaleUnknown) }</div>
+	}
+	if data.SpeechFetchError != "" {
+		<div class="alert alert-error" role="alert">Speech usage is unavailable: { data.SpeechFetchError }</div>
+	} else if len(data.SpeechRows) == 0 {
+		<div class="alert alert-info" role="status">No speech recorded for this view.</div>
+	} else {
+		@speechTable(data)
+	}
+}
+
+templ speechTable(data CostPageData) {
+	<div class="overflow-x-auto">
+		<table class="table table-zebra">
+			<thead>
+				<tr>
+					<th>Period (UTC)</th>
+					<th class="text-right">Speech to text</th>
+					<th class="text-right">Text to speech</th>
+				</tr>
+			</thead>
+			<tbody>
+				for _, row := range data.SpeechRows {
+					@speechRow(row.PeriodLabel, row.SpeechToText, row.TextToSpeech, false)
+				}
+			</tbody>
+			<tfoot>
+				@speechRow("Total", data.SpeechTotal.SpeechToText, data.SpeechTotal.TextToSpeech, true)
+			</tfoot>
+		</table>
+	</div>
+}
+
+templ speechRow(label string, stt SpeechAmountView, tts SpeechAmountView, total bool) {
+	<tr class={ templ.KV("font-bold", total) }>
+		<td>{ label }</td>
+		@speechAmountCell(stt)
+		@speechAmountCell(tts)
+	</tr>
+}
+
+templ speechAmountCell(a SpeechAmountView) {
+	<td class="text-right">
+		if a.Requests == 0 {
+			<span class="text-base-content/70">—</span>
+		} else if a.KnownCostUSD != nil {
+			{ formatSpeechAmount(*a.KnownCostUSD) }
+		} else {
+			unknown
+		}
+		if a.UnknownRequests > 0 {
+			<span class="badge badge-warning badge-sm ml-1">{ fmt.Sprintf("%d unknown", a.UnknownRequests) }</span>
+		}
+	</td>
+}
+
+// staleSpeechWarning states how many speech requests still lack a cost.
+func staleSpeechWarning(n int64) string {
+	if n == 1 {
+		return "1 speech request still has no cost after a day."
+	}
+	return fmt.Sprintf("%d speech requests still have no cost after a day.", n)
+}
+
+// formatSpeechAmount renders a known speech cost; amounts that round to
+// $0.0000 display as "<$0.0001".
+func formatSpeechAmount(v float64) string {
+	s := fmt.Sprintf("$%.4f", v)
+	if s == "$0.0000" || s == "-$0.0000" {
+		return "<$0.0001"
+	}
+	return s
 }
 
 templ costRow(row CostRowView, total bool) {
