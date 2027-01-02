@@ -21,6 +21,7 @@ go_library(
         "run_python.go",
         "speech_cost.go",
         "run_python_tools.go",
+        "turn_end_record.go",
         "workflow.go",
     ],
     importpath = "github.com/whale-net/everything/whagent_net/worker",

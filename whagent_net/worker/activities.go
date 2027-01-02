@@ -882,6 +882,9 @@ type CommitTerminalEventInput struct {
 	// terminal event (used when a response-contract correction loop trips
 	// the cost cap after accumulating attempts).
 	Usage *TerminalTurnUsage
+	// Cause is the turn-end record's cause label (turn_end_record.go). Set
+	// by failTurn and cappedTurn; the activity logs it after the commit.
+	Cause events.RecordCause
 }
 
 // TerminalTurnUsage is the usage metadata CommitTerminalEvent folds into a
