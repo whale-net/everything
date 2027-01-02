@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -176,6 +177,14 @@ func run() error {
 	}
 	sessionServer.SetContextStore(session.NewCachingContextStore(store.Context(), session.NewContextCache(contextCacheCfg)))
 	sessionServer.SetSpeechStore(store.Speech())
+	restrictSpeechProviders, err := parseSpeechRestrictProviders(os.Getenv("WHAGENT_SPEECH_RESTRICT_PROVIDERS"))
+	if err != nil {
+		return err
+	}
+	sessionServer.SetSpeechClient(llmClient, handlers.SpeechConfig{
+		TranscriptionModel: getEnv("WHAGENT_SPEECH_TRANSCRIPTION_MODEL", handlers.DefaultSpeechTranscriptionModel),
+		RestrictProviders:  restrictSpeechProviders,
+	})
 	sessionServer.SetContextChainLimits(contextCacheCfg.ChainLimits())
 	defaultIdle, err := parseDefaultIdleTimeout(os.Getenv("WHAGENT_DEFAULT_IDLE_TIMEOUT"))
 	if err != nil {
@@ -210,6 +219,9 @@ func run() error {
 	}
 
 	grpcServer := grpc.NewServer(
+		// 17 MiB accommodates a 5-minute recording (up to 16 MiB) and its
+		// request framing; the gRPC default of 4 MiB would reject it.
+		grpc.MaxRecvMsgSize(17<<20),
 		grpc.StatsHandler(otelgrpc.NewServerHandler()),
 		grpc.ChainUnaryInterceptor(logging.NewUnaryServerLoggingInterceptor("grpc"), unaryAuth, handlers.RequireClaimsUnaryInterceptor),
 		grpc.ChainStreamInterceptor(logging.NewStreamServerLoggingInterceptor("grpc"), streamAuth, handlers.RequireClaimsStreamInterceptor),
@@ -386,6 +398,19 @@ func parseOnBehalfOfAllowedClientIDs(raw string) []string {
 		}
 	}
 	return out
+}
+
+// parseSpeechRestrictProviders reads WHAGENT_SPEECH_RESTRICT_PROVIDERS;
+// unset means false, and an unparseable value fails startup.
+func parseSpeechRestrictProviders(raw string) (bool, error) {
+	if raw == "" {
+		return false, nil
+	}
+	v, err := strconv.ParseBool(raw)
+	if err != nil {
+		return false, fmt.Errorf("parse WHAGENT_SPEECH_RESTRICT_PROVIDERS %q: %w", raw, err)
+	}
+	return v, nil
 }
 
 // parseDefaultIdleTimeout reads WHAGENT_DEFAULT_IDLE_TIMEOUT; unset means

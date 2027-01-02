@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	pb "github.com/whale-net/everything/whagent_net/protos"
+	"github.com/whale-net/everything/whagent_net/session"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -25,33 +26,11 @@ import (
 // status (done/stopped/failed/capped) -- there is no running workflow left
 // to signal.
 func (s *SessionServer) SendTurn(ctx context.Context, req *pb.SendTurnRequest) (*pb.SendTurnResponse, error) {
-	id, err := uuid.Parse(req.GetSessionId())
-	if err != nil {
-		return nil, status.Errorf(codes.InvalidArgument, "invalid session_id: %v", err)
-	}
-
-	sess, err := s.store.Sessions().GetByID(ctx, id)
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, "get session: %v", err)
-	}
-	if sess == nil {
-		return nil, status.Error(codes.NotFound, "session not found")
-	}
-
-	caller, clientID, err := s.callerIdentity(ctx)
+	sess, _, err := s.authorizeTurn(ctx, req.GetSessionId())
 	if err != nil {
 		return nil, err
 	}
-	if !s.canRead(ctx, sess, caller, clientID) {
-		return nil, status.Error(codes.NotFound, "session not found")
-	}
-	if !s.canControl(sess, caller, clientID) {
-		return nil, status.Error(codes.PermissionDenied, "control is scoped to the session's on-behalf-of subject or to an allowlisted client that started it")
-	}
-
-	if sess.Status.IsTerminal() {
-		return nil, status.Errorf(codes.FailedPrecondition, "session %s is already %s", id, sess.Status)
-	}
+	id := sess.SessionID
 
 	override := req.GetResponseOverride()
 	if override != nil {
@@ -77,6 +56,42 @@ func (s *SessionServer) SendTurn(ctx context.Context, req *pb.SendTurnRequest) (
 	}
 
 	return acceptedTurnResponse(sess, turn), nil
+}
+
+// authorizeTurn applies the access and status checks SendTurn and
+// TranscribeSpeech share: an unreadable session is NotFound, missing
+// control is PermissionDenied, and a terminal session is
+// FailedPrecondition.
+func (s *SessionServer) authorizeTurn(ctx context.Context, sessionID string) (*session.Session, session.Subject, error) {
+	id, err := uuid.Parse(sessionID)
+	if err != nil {
+		return nil, session.Subject{}, status.Errorf(codes.InvalidArgument, "invalid session_id: %v", err)
+	}
+
+	sess, err := s.store.Sessions().GetByID(ctx, id)
+	if err != nil {
+		return nil, session.Subject{}, status.Errorf(codes.Internal, "get session: %v", err)
+	}
+	if sess == nil {
+		return nil, session.Subject{}, status.Error(codes.NotFound, "session not found")
+	}
+
+	caller, clientID, err := s.callerIdentity(ctx)
+	if err != nil {
+		return nil, session.Subject{}, err
+	}
+	if !s.canRead(ctx, sess, caller, clientID) {
+		return nil, session.Subject{}, status.Error(codes.NotFound, "session not found")
+	}
+	if !s.canControl(sess, caller, clientID) {
+		return nil, session.Subject{}, status.Error(codes.PermissionDenied, "control is scoped to the session's on-behalf-of subject or to an allowlisted client that started it")
+	}
+
+	if sess.Status.IsTerminal() {
+		return nil, session.Subject{}, status.Errorf(codes.FailedPrecondition, "session %s is already %s", id, sess.Status)
+	}
+
+	return sess, caller, nil
 }
 
 // sendTurnSignal mirrors worker.SendTurnSignal (whagent_net/worker/
