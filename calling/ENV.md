@@ -28,6 +28,19 @@ role named by `CALLING_OPERATOR_ROLE`; a session with missing roles is refused.
 | `CALLING_OIDC_REDIRECT_URI` | `http://localhost:8086/auth/callback` | Redirect URI registered on the Keycloak client |
 | `CALLING_OPERATOR_ROLE` | `calling-operator` | Realm role required on every operator page route and action; missing roles fail closed with 403 |
 
+### Tester number lookup
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `CALLING_KEYCLOAK_NUMBER_ATTRIBUTE` | `calling_phone_number` | Keycloak user attribute to read by user ID immediately before dialling |
+
+The lookup uses the realm at `CALLING_OIDC_ISSUER` and the same service account
+as whagent-net (`CALLING_WHAGENT_CLIENT_ID` / `CALLING_WHAGENT_CLIENT_SECRET`),
+not the browser sign-in client. Use `calling-dev` or `calling-prod` with only
+`realm-management`'s `view-users` role for Keycloak admin access. The scaffold
+refuses real lookups until the Keycloak reader is implemented;
+`CALLING_FAKE_WHAGENT=true` still selects the local fake number source.
+
 ### Twilio, dialing and endings
 
 | Variable | Default | Description |

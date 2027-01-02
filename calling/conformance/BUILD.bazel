@@ -1,0 +1,7 @@
+load("@rules_go//go:def.bzl", "go_test")
+
+go_test(
+    name = "privacy_conformance_test",
+    srcs = ["privacy_conformance_test.go"],
+    data = ["//calling/server"],
+)

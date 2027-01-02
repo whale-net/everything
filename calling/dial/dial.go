@@ -55,9 +55,8 @@ type Refusal struct {
 
 func (r *Refusal) Error() string { return r.Reason }
 
-// NumberSource returns a tester's phone number for a user id. A later task
-// supplies the Keycloak version. Until then a nil source makes the server
-// refuse every start with store.ReasonNumberNotRead.
+// NumberSource returns a tester's phone number for a user id. An empty number
+// without an error means the user was read but has no usable number.
 type NumberSource interface {
 	TesterNumber(ctx context.Context, userID string) (string, error)
 }

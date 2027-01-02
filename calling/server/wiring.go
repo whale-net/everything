@@ -11,6 +11,7 @@ import (
 	"github.com/whale-net/everything/calling/callend"
 	"github.com/whale-net/everything/calling/dial"
 	"github.com/whale-net/everything/calling/fakes"
+	"github.com/whale-net/everything/calling/keycloak"
 	"github.com/whale-net/everything/calling/store"
 	"github.com/whale-net/everything/calling/twilio"
 	"github.com/whale-net/everything/calling/ui"
@@ -125,7 +126,12 @@ func buildServerApp(ctx context.Context, cfg serverConfig) (*serverRuntime, erro
 	}, nil)
 
 	var sessions dial.Sessions = unconfiguredSessions{}
-	var numbers dial.NumberSource
+	var numbers dial.NumberSource = keycloak.New(keycloak.Config{
+		Issuer:          cfg.OIDCIssuer,
+		ClientID:        cfg.WhagentClientID,
+		ClientSecret:    cfg.WhagentClientSecret,
+		NumberAttribute: cfg.KeycloakNumberAttribute,
+	}, nil)
 	switch {
 	case cfg.FakeWhagent:
 		fakeWhagent, err := fakes.NewWhagentNet()
