@@ -165,7 +165,8 @@ firmware_release_approval — owner approval per board; at most one pending
 firmware_promotion        — this environment's promotion history, copied from App Registry
 household                 — a household, managed by its creator (SCD-2)
   ├── household_membership — open membership per user, one manager per household (SCD-2)
-  └── household_invitation — pending invitation to one account (SCD-2)
+  ├── household_invitation — pending invitation to one account (SCD-2)
+  └── household_share      — a board or location grant to the owner's household (SCD-2)
 ```
 
 All three `*_history` tables are SCD-2 using the uniform `valid_from` / `valid_to` column convention. `valid_to IS NULL` is the current open row; a partial index makes that lookup O(1).
@@ -314,7 +315,10 @@ One access rule (`Repository.Access`, `leaflab/api/access.go`) answers per
 the access level, which field classes may be disclosed, the earliest readable
 date, any reading limit by location and time, and which grant allowed it (kind
 plus grant row id). Its grant kinds are an extensible set held in that rule
-alone: `owner` comes from the open `board_owner_history` row, `friend` from
+alone: `owner` comes from the open `board_owner_history` row, `household-board`
+from an open `household_share` row for the caller's own open household whose
+ownership period is still open (M17-04; `household-location` is the matching
+location grant, honoured by M17-05), `friend` from
 an open `board_share` row whose ownership period is still open, and `support`
 from an active `support_access` row whose requesting admin is still an admin
 and whose target still owns the board. A support grant is view-only, requested
@@ -336,7 +340,20 @@ A friend grant is view-only on the board and its sensors, discloses only the boa
 display name, sensor names/types/units and readings, and uses the owner's
 history window (`full_history` respected, earlier-retired sensors hidden).
 Regions, configuration, wiring, sensor changes, firmware, enrolment state and
-owner contact are never disclosed to a friend. Every caller (`visibility.go`,
+owner contact are never disclosed to a friend. A household board grant is
+view-only in M17-04 and discloses what the owner sees within the current
+ownership — board and owner names, sensors (including those added or rewired
+after the share, with their wiring and change history), readings,
+configuration, locations the caller may see and firmware status — but never
+enrolment codes or owner contact, and no owner email. A caller holding both a
+household and a friend grant on one board gets the wider household answer.
+A location the household has not also been shared (`household_share.region_id`,
+read in M17-05) is not named: the board and its sensors report
+`placed_somewhere_not_shared` with the region id, name and location path left
+empty, which is distinct from being unplaced (all unset, flag false). A friend
+grant is never told the placement at all. Every write by a household member
+is still refused in M17-04 (`MayChange` false; member writes are M17-07), and
+ownership and trust actions stay with the owner. Every caller (`visibility.go`,
 `server.go`, `query.go`, `export.go`, `membership.go`, `sensor_timeline.go`,
 `sensor_change_server.go`, `browser_flash.go` and the firmware reads) consumes
 that answer and adds no access filter of its own; `ListVisibleBoards`,
@@ -358,7 +375,11 @@ friend's location, wiring or configuration fields. `GetDeviceConfig`,
 `GetSensorWiringHistory`, `ListSensorChanges`, `GetSensorChange` and the
 firmware reads answer `NotFound` (or `Found: false` for config) for shared
 boards; `GetBoardSensorTimeline` serves the friend-limited sensor timeline with
-wiring and regions blanked. History before the owner's window is clamped away
+wiring and regions blanked. A household board grant is served as the owner
+would be served on those reads within the current ownership, with locations
+outside the caller's visible regions blanked or reported as
+`placed_somewhere_not_shared`; browser flash check-in and flashing stay
+owner-only, and no owner email or contact is disclosed. History before the owner's window is clamped away
 (`visibility.go`'s `VisibleBoard`). `ExportReadings` re-checks access before
 each chunk and fails with an error rather than truncated success when an
 ownership change or withdrawn share ends access mid-stream.
@@ -369,7 +390,13 @@ upgrade on a board with no earlier ownership record; every ownership inserted
 later defaults to FALSE and sees only its own period. Migration 044 adds
 `board_share` (ended shares kept, no rows backfilled so nothing is shared after
 upgrade; closing an ownership period ends the board's open shares in the same
-transaction) and `leaflab_user.email_verified` (default FALSE). Locations with
+transaction) and `leaflab_user.email_verified` (default FALSE). Migration 047
+adds `household_share` (ended rows kept, no rows backfilled so nothing is
+shared with any household after upgrade; closing an ownership period ends the
+board's open household shares, dissolving a household ends all of its open
+household shares, and a member leaving or being removed ends the shares that
+member created — each in the same transaction, so a share never revives on
+rejoin). Locations with
 no owner at the upgrade go to the longest-standing admin, or stay hidden from
 everyone when there is no admin.
 
@@ -392,6 +419,24 @@ user in no household. Removing a member, leaving and dissolving all end a
 membership through one code path (`endHouseholdMembership`) so household
 shares can be ended in the same transaction; the manager leaving dissolves
 the household, ending every open membership and pending invitation.
+
+Household shares (`household_share`; migration 047) extend that rule to
+boards and locations. `ShareWithHousehold` shares one chosen board or location
+with the caller's own household: the caller must own the item and be in a
+household, and it is web sign-in only (API tokens, agent, notebook and export
+credentials, setup-agent claims and agent/export grant sign-ins are refused,
+and an admin gains nothing). A board share binds the board's current ownership
+period; a location share names a region the sharer owns. `EndHouseholdShare`
+closes one open share of the caller's own item, recording the end time and
+ender; ended rows are kept and never reopen. Any other caller gets the same
+`NotFound` as an unknown share id, and the next request, existing credential
+or open export stream gets nothing: the item reads as nonexistent.
+`ListShares` returns both directions for friend and household shares alike,
+naming the owner, the shared item, whether access is view or help-run (a
+household board share is help-run; a household location share is view), since
+when and, from the owner's side, the household manager it is shared with. A
+new board or location never becomes shared by itself except through an
+existing location share (M17-05), and sharing never affects ingestion.
 
 `QueryReadings` (`query.go`) applies the same rules to every series, count and
 figure: boards, sensors, regions and sensor types the caller cannot see are

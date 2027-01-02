@@ -514,7 +514,7 @@ func (s *LeafLabAPIServer) GetDeviceConfig(ctx context.Context, req *pb.GetDevic
 		}
 		return nil, err
 	}
-	if v.Shared {
+	if !v.OwnerViews() {
 		return &pb.GetDeviceConfigResponse{Found: false}, nil
 	}
 	supportReq, supportActive, err := s.resolveSupportForRequest(ctx)
@@ -711,6 +711,8 @@ func (s *LeafLabAPIServer) ListBoardsWithState(ctx context.Context, req *pb.List
 			if _, owned := regions[*r.RecordedRegionID]; owned {
 				bw.RecordedRegionId = r.RecordedRegionID
 				bw.RecordedRegionName = r.RecordedRegionName
+			} else if v.HidesPlacement() {
+				bw.PlacedSomewhereNotShared = true
 			}
 		}
 		boards = append(boards, bw)
@@ -832,9 +834,11 @@ func (s *LeafLabAPIServer) GetBoardDetail(ctx context.Context, req *pb.GetBoardD
 			if _, owned := regions[*r.RegionID]; owned {
 				sd.RegionId = r.RegionID
 				sd.RegionName = r.RegionName
+			} else if visible.HidesPlacement() {
+				sd.PlacedSomewhereNotShared = true
 			}
 		}
-		if !visible.Shared {
+		if visible.OwnerViews() {
 			sd.ChipType = configcompose.ChipTypeFromName(r.ChipName)
 			sd.I2CAddress = r.I2CAddress
 			sd.MuxPath = r.MuxPath
@@ -846,10 +850,13 @@ func (s *LeafLabAPIServer) GetBoardDetail(ctx context.Context, req *pb.GetBoardD
 
 	var recordedRegionID *int64
 	recordedRegionName := ""
+	placedElsewhere := false
 	if identity.RecordedRegionID != nil {
 		if _, owned := regions[*identity.RecordedRegionID]; owned {
 			recordedRegionID = identity.RecordedRegionID
 			recordedRegionName = identity.RecordedRegionName
+		} else if visible.HidesPlacement() {
+			placedElsewhere = true
 		}
 	}
 
@@ -877,17 +884,18 @@ func (s *LeafLabAPIServer) GetBoardDetail(ctx context.Context, req *pb.GetBoardD
 	}
 	s.logger.Info("board detail listed", "board_id", req.BoardId, "sensor_count", len(sensors))
 	return &pb.GetBoardDetailResponse{
-		BoardId:            req.BoardId,
-		DeviceId:           identity.DeviceID,
-		Sensors:            sensors,
-		BoardName:          boardNameOrEmpty(identity.BoardName),
-		Owner:              owner,
-		OwnedByCaller:      identity.Owner != nil && identity.Owner.LeafLabUserID == callerUserID,
-		RecordedRegionId:   recordedRegionID,
-		RecordedRegionName: recordedRegionName,
-		Online:             boardOnline(lastHeard, now),
-		OwnerDisplayName:   ownerDisplayName,
-		AccessLevel:        boardAccessLevelString(visible),
+		BoardId:                  req.BoardId,
+		DeviceId:                 identity.DeviceID,
+		Sensors:                  sensors,
+		BoardName:                boardNameOrEmpty(identity.BoardName),
+		Owner:                    owner,
+		OwnedByCaller:            identity.Owner != nil && identity.Owner.LeafLabUserID == callerUserID,
+		RecordedRegionId:         recordedRegionID,
+		RecordedRegionName:       recordedRegionName,
+		Online:                   boardOnline(lastHeard, now),
+		OwnerDisplayName:         ownerDisplayName,
+		AccessLevel:              boardAccessLevelString(visible),
+		PlacedSomewhereNotShared: placedElsewhere,
 	}, nil
 }
 
@@ -1133,7 +1141,7 @@ func (s *LeafLabAPIServer) GetBoardFirmwareStatus(ctx context.Context, req *pb.G
 	if err != nil {
 		return nil, err
 	}
-	if v.Shared {
+	if !v.OwnerViews() {
 		return nil, status.Errorf(codes.NotFound, "board %d not found", req.BoardId)
 	}
 	supportReq, supportActive, err := s.resolveSupportForRequest(ctx)
@@ -1201,7 +1209,7 @@ func (s *LeafLabAPIServer) GetBoardFirmwareHistory(ctx context.Context, req *pb.
 	if err != nil {
 		return nil, err
 	}
-	if v.Shared {
+	if !v.OwnerViews() {
 		return nil, status.Errorf(codes.NotFound, "board %d not found", req.BoardId)
 	}
 	supportReq, supportActive, err := s.resolveSupportForRequest(ctx)

@@ -214,7 +214,7 @@ func (s *LeafLabAPIServer) GetBoardSensorTimeline(ctx context.Context, req *pb.G
 			continue
 		}
 		regionName := sensor.RegionName
-		if v.Shared {
+		if !v.OwnerViews() {
 			regionName = ""
 		} else if sensor.RegionID != nil {
 			if _, ok := ownedRegions[*sensor.RegionID]; !ok {
@@ -246,7 +246,7 @@ func (s *LeafLabAPIServer) GetBoardSensorTimeline(ctx context.Context, req *pb.G
 			Name:   sensor.SensorName,
 			Wiring: TimelineWiring{I2CAddress: sensor.I2CAddress, MuxPath: sensor.MuxPath},
 		}
-		if v.Shared {
+		if !v.OwnerViews() {
 			// A friend sees sensor presence and names, never wiring or locations.
 			h.Wiring = nil
 			h.Regions = nil

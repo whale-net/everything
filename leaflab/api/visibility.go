@@ -26,10 +26,29 @@ type VisibleBoard struct {
 	// caller's level, carried onto read responses that include shared boards.
 	OwnerDisplayName string
 	AccessLevel      AccessLevel
-	// Shared is true when access comes from a friend grant, not ownership.
+	// Shared is true when access comes from a share (friend or household),
+	// not ownership. Writes and the own-only read default both follow it.
 	Shared bool
+	// Household is true when access comes from a household grant, which reads
+	// the board as its owner does within the current ownership (M17-04).
+	Household bool
 	// Support is true when access comes from an honoured support grant.
 	Support bool
+}
+
+// OwnerViews reports whether the caller reads the board as its owner does
+// within the current ownership: an owner, a household member or a support
+// view. A friend grant sees only the board name, owner name, sensors and
+// readings.
+func (b VisibleBoard) OwnerViews() bool {
+	return !b.Shared || b.Household
+}
+
+// HidesPlacement reports whether the caller is shown a placement as "somewhere
+// not shared" rather than blank: a household member whose household has not
+// also been shared the location. A friend grant is never told the placement.
+func (b VisibleBoard) HidesPlacement() bool {
+	return b.Shared && b.Household
 }
 
 // Sees reports whether t falls inside the caller's history window.
@@ -130,30 +149,22 @@ func (r *Repository) ListVisibleBoards(ctx context.Context, userID int64) (map[i
 	if err != nil {
 		return nil, fmt.Errorf("list visible boards for user %d: %w", userID, err)
 	}
-	add := func(boardID int64, shared bool, deviceID string) {
+	for boardID, deviceID := range res.grantedBoardDeviceIDs() {
 		ans := res.boardAnswer(Thing{Kind: ThingBoard, ID: boardID})
 		if !ans.MaySee {
-			return
+			continue
 		}
-		v := VisibleBoard{
+		_, owned := res.boards[boardID]
+		out[boardID] = VisibleBoard{
 			BoardID:          boardID,
 			DeviceID:         deviceID,
 			HistoryFrom:      ans.Earliest,
 			OwnerDisplayName: ans.OwnerDisplayName,
 			AccessLevel:      ans.Level,
-			Shared:           shared,
+			Shared:           !owned,
+			Household:        ans.Grant != nil && ans.Grant.Kind == GrantHouseholdBoard,
 			Support:          res.supportAccessID != 0,
 		}
-		out[boardID] = v
-	}
-	for boardID, g := range res.boards {
-		add(boardID, false, g.deviceID)
-	}
-	for boardID, g := range res.friends {
-		if _, owned := res.boards[boardID]; owned {
-			continue
-		}
-		add(boardID, true, g.deviceID)
 	}
 	return out, nil
 }
@@ -256,13 +267,7 @@ func (r *Repository) HiddenSensorIDs(ctx context.Context, userID int64) (map[int
 			boardIDs = append(boardIDs, boardID)
 		}
 	}
-	for boardID := range res.boards {
-		add(boardID)
-	}
-	for boardID := range res.friends {
-		if _, owned := res.boards[boardID]; owned {
-			continue
-		}
+	for boardID := range res.grantedBoardDeviceIDs() {
 		add(boardID)
 	}
 	if len(boardIDs) == 0 {

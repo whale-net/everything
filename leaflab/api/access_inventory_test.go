@@ -82,7 +82,7 @@ var apiAccessRules = map[string]apiAccessRule{
 	// Board sharing (M15-04)
 	"ShareBoard":    {apiRuleOwnershipWrite, "board owner, web sign-in only, exact verified email; no CRED", apiSharedOwnerOnly, apiSupportRefused},
 	"EndBoardShare": {apiRuleOwnershipWrite, "board owner or recipient, web sign-in only; no CRED", apiSharedOwnerOnly, apiSupportRefused},
-	"ListShares":    {apiRuleCurrent, "both directions of caller's board shares; CRED allowed", apiSharedShares, apiSupportRefused},
+	"ListShares":    {apiRuleCurrent, "both directions of caller's friend and household board and location shares; CRED allowed", apiSharedShares, apiSupportRefused},
 
 	// Household shares (M17-04)
 	"ShareWithHousehold": {apiRuleOwnershipWrite, "board or location owner, caller's own household, web sign-in only; no CRED", apiSharedOwnerOnly, apiSupportRefused},
