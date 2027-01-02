@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 
 import { AUDIO_TTL_MS } from "./audio_store.js";
 import {
+  AUTO_STOP_CALIBRATION_MS,
+  AUTO_STOP_NOISE_FACTOR,
   AUTO_STOP_SAMPLE_MS,
   AUTO_STOP_SILENCE_MS,
   AUTO_STOP_SPEECH_LEVEL,
@@ -1311,7 +1313,13 @@ function countRecordingEvents(h, type) {
 
 test("silence auto-stop ends the recording, uploads the same bytes, inserts the text and auto-sends once", async () => {
   const scheduler = makeClockScheduler();
-  const levels = makeScriptedLevelSource((ms) => (ms <= 500 ? 0.1 : 0));
+  const calibrationEnd = AUTO_STOP_CALIBRATION_MS + AUTO_STOP_SAMPLE_MS;
+  const loud = AUTO_STOP_SPEECH_LEVEL * 10;
+  const levels = makeScriptedLevelSource((ms) => {
+    if (ms <= calibrationEnd) return 0;
+    if (ms <= 1000) return loud;
+    return 0;
+  });
   const pref = makePrefHandle(true);
   const textarea = new FakeTextarea("existing");
   const submitted = [];
@@ -1333,7 +1341,7 @@ test("silence auto-stop ends the recording, uploads the same bytes, inserts the 
   rec.emitChunk("one");
   rec.emitChunk("two");
 
-  scheduler.advance(2400);
+  scheduler.advance(2900);
   assert.equal(
     h.recorder.getState().status,
     RECORDER_STATES.RECORDING,
@@ -1418,23 +1426,118 @@ test("silence from the start of a recording never auto-stops it after 10 s", asy
   assert.equal(countRecordingEvents(h, RECORDING_END_EVENT), 1);
 });
 
+test("auto-stop fires at realistic quiet-mic levels over a quiet floor", async () => {
+  const scheduler = makeClockScheduler();
+  const calibrationEnd = AUTO_STOP_CALIBRATION_MS + AUTO_STOP_SAMPLE_MS;
+  const floor = 0.001;
+  const quietSpeech = 0.008;
+  const levels = makeScriptedLevelSource((ms) => {
+    if (ms <= calibrationEnd) return floor;
+    if (ms <= 1000) return quietSpeech;
+    return floor;
+  });
+  const h = buildHarness({ scheduler, levelSource: levels.factory });
+  const rec = await startRecording(h);
+  rec.emitChunk("quiet mic");
+
+  scheduler.advance(2900);
+  assert.equal(
+    h.recorder.getState().status,
+    RECORDER_STATES.RECORDING,
+    "1.9 s of quiet after quiet speech must not stop the recording",
+  );
+  scheduler.advance(200);
+  const state = h.recorder.getState();
+  assert.equal(state.status, RECORDER_STATES.TRANSCRIBING);
+  assert.equal(state.message, "Recording stopped because you stopped speaking.");
+  assert.equal(levels.state.closeCalls, 1);
+  assert.equal(h.streams[0].track.stopped, true);
+  const diagnostics = h.recorder.getDiagnostics();
+  assert.equal(diagnostics.levelRunning, true);
+  assert.ok(diagnostics.level.noiseFloor <= floor + 1e-9);
+  assert.ok(diagnostics.level.peakLevel >= quietSpeech);
+  await resolvePending(h, jsonResponse({ text: "quiet words" }));
+});
+
+test("a level source suspended at first only auto-stops after a click unlocks it", async () => {
+  const scheduler = makeClockScheduler();
+  const calibrationEnd = AUTO_STOP_CALIBRATION_MS + AUTO_STOP_SAMPLE_MS;
+  const sourceState = { running: false, sampleCalls: 0, closeCalls: 0 };
+  let h = null;
+  const levels = {
+    state: sourceState,
+    factory(stream) {
+      h.documentObj.addEventListener("click", () => {
+        sourceState.running = true;
+      });
+      return {
+        sample() {
+          sourceState.sampleCalls += 1;
+          const ms = sourceState.sampleCalls * AUTO_STOP_SAMPLE_MS;
+          if (ms <= calibrationEnd) return 0.001;
+          if (ms <= 1000) return 0.008;
+          return 0.001;
+        },
+        isRunning() {
+          return sourceState.running;
+        },
+        close() {
+          sourceState.closeCalls += 1;
+        },
+      };
+    },
+  };
+  h = buildHarness({ scheduler, levelSource: levels.factory });
+  const rec = await startRecording(h);
+  rec.emitChunk("locked first");
+
+  scheduler.advance(3000);
+  assert.equal(h.recorder.getState().status, RECORDER_STATES.RECORDING);
+  assert.equal(
+    sourceState.sampleCalls,
+    0,
+    "a suspended context must not feed fake silence",
+  );
+  assert.equal(h.recorder.getDiagnostics().levelRunning, false);
+
+  h.documentObj.dispatchEvent(new FakeEvent("click"));
+  assert.equal(sourceState.running, true);
+  scheduler.advance(2900);
+  assert.equal(
+    h.recorder.getState().status,
+    RECORDER_STATES.RECORDING,
+    "1.9 s of silence after unlocked quiet speech must not stop the recording",
+  );
+  scheduler.advance(200);
+  const state = h.recorder.getState();
+  assert.equal(state.status, RECORDER_STATES.TRANSCRIBING);
+  assert.equal(state.message, "Recording stopped because you stopped speaking.");
+  assert.equal(sourceState.closeCalls, 1);
+  assert.equal(h.recorder.getDiagnostics().levelRunning, true);
+  assert.equal(h.streams[0].track.stopped, true);
+  await resolvePending(h, jsonResponse({ text: "unlocked words" }));
+});
+
 test("a pause shorter than the silence window and noise around the threshold do not stop", async () => {
   const scheduler = makeClockScheduler();
+  const calibrationEnd = AUTO_STOP_CALIBRATION_MS + AUTO_STOP_SAMPLE_MS;
+  const loud = AUTO_STOP_SPEECH_LEVEL * 10;
   const levels = makeScriptedLevelSource((ms) => {
-    if (ms <= 500) return 0.1;
-    if (ms >= 2000 && ms <= 2400) return 0.1;
+    if (ms <= calibrationEnd) return 0;
+    if (ms <= 1000) return loud;
+    if (ms >= 2500 && ms <= 2900) return loud;
     return 0;
   });
   const h = buildHarness({ scheduler, levelSource: levels.factory });
   await startRecording(h);
 
-  scheduler.advance(3900);
+  scheduler.advance(4800);
   assert.equal(
     h.recorder.getState().status,
     RECORDER_STATES.RECORDING,
     "a 1.5 s pause must not stop the recording",
   );
-  scheduler.advance(600);
+  scheduler.advance(200);
   assert.equal(
     h.recorder.getState().status,
     RECORDER_STATES.TRANSCRIBING,
@@ -1445,10 +1548,16 @@ test("a pause shorter than the silence window and noise around the threshold do 
   await flushMicrotasks();
 
   const hoverScheduler = makeClockScheduler();
-  const above = AUTO_STOP_SPEECH_LEVEL * 1.2;
-  const below = AUTO_STOP_SPEECH_LEVEL * 0.8;
+  const floor = AUTO_STOP_SPEECH_LEVEL * 2;
+  const threshold = Math.max(
+    AUTO_STOP_SPEECH_LEVEL,
+    floor * AUTO_STOP_NOISE_FACTOR,
+  );
+  const above = threshold * 1.2;
+  const below = threshold * 0.8;
   const hoverLevels = makeScriptedLevelSource((ms, call) => {
-    if (ms <= 500) return 0.1;
+    if (ms <= calibrationEnd) return floor;
+    if (ms <= 1000) return threshold * 3;
     return call % 2 === 0 ? above : below;
   });
   const hover = buildHarness({
@@ -1470,7 +1579,10 @@ test("a pause shorter than the silence window and noise around the threshold do 
 
 test("cancel during recording with auto-stop active stores and uploads nothing", async () => {
   const scheduler = makeClockScheduler();
-  const levels = makeScriptedLevelSource(() => 0.1);
+  const calibrationEnd = AUTO_STOP_CALIBRATION_MS + AUTO_STOP_SAMPLE_MS;
+  const levels = makeScriptedLevelSource((ms) =>
+    ms <= calibrationEnd ? 0 : AUTO_STOP_SPEECH_LEVEL * 10,
+  );
   const audioStore = makeFakeAudioStore(scheduler);
   const h = buildHarness({
     scheduler,
@@ -1503,7 +1615,10 @@ test("cancel during recording with auto-stop active stores and uploads nothing",
 
 test("the 5-minute limit keeps its message and behaviour while auto-stop is watching", async () => {
   const scheduler = makeClockScheduler();
-  const levels = makeScriptedLevelSource(() => 0.1);
+  const calibrationEnd = AUTO_STOP_CALIBRATION_MS + AUTO_STOP_SAMPLE_MS;
+  const levels = makeScriptedLevelSource((ms) =>
+    ms <= calibrationEnd ? 0 : AUTO_STOP_SPEECH_LEVEL * 10,
+  );
   const h = buildHarness({
     scheduler,
     levelSource: levels.factory,
@@ -1613,7 +1728,13 @@ test("a missing, failing or throwing level source does not stop recording or man
 test("an auto-stopped recording that fails is kept and retried like a manual stop", async () => {
   const scheduler = makeClockScheduler();
   const audioStore = makeFakeAudioStore(scheduler);
-  const levels = makeScriptedLevelSource((ms) => (ms <= 500 ? 0.1 : 0));
+  const calibrationEnd = AUTO_STOP_CALIBRATION_MS + AUTO_STOP_SAMPLE_MS;
+  const loud = AUTO_STOP_SPEECH_LEVEL * 10;
+  const levels = makeScriptedLevelSource((ms) => {
+    if (ms <= calibrationEnd) return 0;
+    if (ms <= 1000) return loud;
+    return 0;
+  });
   const h = buildHarness({
     scheduler,
     audioStore,
@@ -1623,7 +1744,7 @@ test("an auto-stopped recording that fails is kept and retried like a manual sto
   const rec = await startRecording(h);
   rec.emitChunk("take");
 
-  scheduler.advance(2600);
+  scheduler.advance(3100);
   await flushMicrotasks();
   assert.equal(h.recorder.getState().status, RECORDER_STATES.TRANSCRIBING);
   assert.equal(audioStore.state.putCalls, 1);

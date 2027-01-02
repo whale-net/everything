@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 
 import {
+  AUTO_STOP_CALIBRATION_MS,
+  AUTO_STOP_NOISE_FACTOR,
   AUTO_STOP_SAMPLE_MS,
   AUTO_STOP_SILENCE_MS,
   AUTO_STOP_SPEECH_LEVEL,
   AUTO_STOP_SPEECH_MS,
+  AUTO_STOP_SPEECH_WINDOW_MS,
   createSilenceDetector,
 } from "./auto_stop.js";
 import { createLevelSource } from "./level_source.js";
@@ -16,6 +19,13 @@ function test(name, fn) {
 
 const LOUD = AUTO_STOP_SPEECH_LEVEL * 5;
 const QUIET = 0;
+const FLOOR = 0.001;
+const CALIBRATION_SAMPLES =
+  Math.ceil(AUTO_STOP_CALIBRATION_MS / AUTO_STOP_SAMPLE_MS) + 1;
+
+function calibrationFloor(level = FLOOR) {
+  return Array(CALIBRATION_SAMPLES).fill(level);
+}
 
 function feedSamples(detector, levels, startMs = 0, stepMs = AUTO_STOP_SAMPLE_MS) {
   let at = startMs;
@@ -40,16 +50,29 @@ test("auto-stop constants expose the documented defaults", () => {
   assert.equal(AUTO_STOP_SILENCE_MS, 2000);
   assert.equal(AUTO_STOP_SPEECH_MS, 300);
   assert.equal(AUTO_STOP_SAMPLE_MS, 50);
+  assert.ok(AUTO_STOP_SPEECH_WINDOW_MS >= AUTO_STOP_SPEECH_MS);
+  assert.ok(AUTO_STOP_CALIBRATION_MS > 0 && AUTO_STOP_CALIBRATION_MS <= 500);
+  assert.ok(AUTO_STOP_NOISE_FACTOR > 1);
   assert.equal(typeof AUTO_STOP_SPEECH_LEVEL, "number");
   assert.ok(AUTO_STOP_SPEECH_LEVEL > 0 && AUTO_STOP_SPEECH_LEVEL < 1);
+  assert.ok(
+    AUTO_STOP_SPEECH_LEVEL >= 0.005 && AUTO_STOP_SPEECH_LEVEL <= 0.006,
+    "absolute speech floor should match realistic microphone levels",
+  );
 });
 
 test("speech then 2 s of quiet fires shouldStop exactly once", () => {
   const detector = createSilenceDetector();
-  // 10 loud samples = 500 ms of speech, ending at t=500.
+  const calibration = calibrationFloor();
+  // 10 loud samples = 500 ms of speech.
   const speech = Array(10).fill(LOUD);
-  const { stops } = feedSamples(detector, [...speech, ...Array(80).fill(QUIET)]);
-  assert.deepEqual(stops, [500 + AUTO_STOP_SILENCE_MS]);
+  const { stops } = feedSamples(detector, [
+    ...calibration,
+    ...speech,
+    ...Array(80).fill(QUIET),
+  ]);
+  const lastSpeech = (calibration.length + speech.length) * AUTO_STOP_SAMPLE_MS;
+  assert.deepEqual(stops, [lastSpeech + AUTO_STOP_SILENCE_MS]);
 
   assert.equal(detector.shouldStop(60_000), false, "must not fire twice");
   detector.feed(LOUD, 60_050);
@@ -79,44 +102,130 @@ test("a burst shorter than AUTO_STOP_SPEECH_MS never counts as speech", () => {
   const detector = createSilenceDetector();
   // 5 loud samples = 250 ms, below the 300 ms speech window.
   const brief = Array(5).fill(LOUD);
-  const { stops } = feedSamples(detector, [...brief, ...Array(200).fill(QUIET)]);
+  const { stops } = feedSamples(detector, [
+    ...calibrationFloor(),
+    ...brief,
+    ...Array(200).fill(QUIET),
+  ]);
   assert.deepEqual(stops, [], "a brief blip must not arm auto-stop");
+});
+
+test("brief dropouts between syllables still arm speech inside the speech window", () => {
+  const detector = createSilenceDetector();
+  const pre = calibrationFloor();
+  const levels = [
+    ...pre,
+    ...Array(3).fill(LOUD), // 150 ms
+    ...Array(2).fill(QUIET), // 100 ms dropout
+    ...Array(3).fill(LOUD), // 150 ms more: 300 ms inside 800 ms
+    ...Array(80).fill(QUIET),
+  ];
+  const { stops } = feedSamples(detector, levels);
+  const lastAbove = (pre.length + 8) * AUTO_STOP_SAMPLE_MS;
+  assert.deepEqual(stops, [lastAbove + AUTO_STOP_SILENCE_MS]);
 });
 
 test("a pause shorter than AUTO_STOP_SILENCE_MS does not stop", () => {
   const detector = createSilenceDetector();
+  const pre = calibrationFloor();
   const levels = [
-    ...Array(10).fill(LOUD), // speech, ends at 500
-    ...Array(39).fill(QUIET), // 1950 ms of quiet, ends at 2450
-    LOUD, // speaker resumes at 2500
-    ...Array(39).fill(QUIET), // 1950 ms of quiet again, ends at 4450
-    QUIET, // 2000 ms of quiet at 4500
+    ...pre,
+    ...Array(10).fill(LOUD), // speech, ends at 500 after calibration
+    ...Array(39).fill(QUIET), // 1950 ms of quiet
+    LOUD, // speaker resumes
+    ...Array(39).fill(QUIET), // 1950 ms of quiet again
+    QUIET, // 2000 ms of quiet
     ...Array(20).fill(QUIET),
   ];
   const { stops } = feedSamples(detector, levels);
-  assert.deepEqual(stops, [4500]);
+  const shift = pre.length * AUTO_STOP_SAMPLE_MS;
+  assert.deepEqual(stops, [4500 + shift]);
 });
 
 test("noise hovering around the threshold while speaking does not stop", () => {
   const detector = createSilenceDetector();
-  const above = AUTO_STOP_SPEECH_LEVEL * 1.1;
-  const below = AUTO_STOP_SPEECH_LEVEL * 0.9;
+  const pre = calibrationFloor();
+  const threshold = Math.max(
+    AUTO_STOP_SPEECH_LEVEL,
+    FLOOR * AUTO_STOP_NOISE_FACTOR,
+  );
+  const above = threshold * 1.1;
+  const below = threshold * 0.9;
   const hovering = [];
   // 100 samples = 5 s alternating above and below the threshold.
   for (let i = 0; i < 100; i += 1) hovering.push(i % 2 === 0 ? above : below);
   const levels = [
+    ...pre,
     ...Array(10).fill(LOUD),
     ...hovering,
     ...Array(60).fill(QUIET),
   ];
   const { stops } = feedSamples(detector, levels);
-  // Last hovering sample is above at t=5450; 2 s of true quiet ends at 7450.
-  assert.deepEqual(stops, [5450 + AUTO_STOP_SILENCE_MS]);
+  // Last hovering sample is above; 2 s of true quiet follows it.
+  const lastAbove =
+    (pre.length + 10 + hovering.length - 1) * AUTO_STOP_SAMPLE_MS;
+  assert.deepEqual(stops, [lastAbove + AUTO_STOP_SILENCE_MS]);
+});
+
+test("quiet-mic speech over a quiet floor fires after 2 s of quiet", () => {
+  const detector = createSilenceDetector();
+  const floor = 0.001;
+  const quietSpeech = 0.008;
+  const pre = calibrationFloor(floor);
+  const speech = Array(12).fill(quietSpeech);
+  const { stops } = feedSamples(detector, [
+    ...pre,
+    ...speech,
+    ...Array(80).fill(floor),
+  ]);
+  const lastSpeech = (pre.length + speech.length) * AUTO_STOP_SAMPLE_MS;
+  assert.deepEqual(stops, [lastSpeech + AUTO_STOP_SILENCE_MS]);
+  const diagnostics = detector.getDiagnostics();
+  assert.equal(diagnostics.calibrated, true);
+  assert.ok(Math.abs(diagnostics.noiseFloor - floor) < 1e-9);
+});
+
+test("a noisy room stops after speech returns to the floor", () => {
+  const detector = createSilenceDetector();
+  const floor = 0.01;
+  const noisySpeech = 0.06;
+  const pre = calibrationFloor(floor);
+  const speech = Array(12).fill(noisySpeech);
+  const { stops } = feedSamples(detector, [
+    ...pre,
+    ...speech,
+    ...Array(80).fill(floor),
+  ]);
+  const lastSpeech = (pre.length + speech.length) * AUTO_STOP_SAMPLE_MS;
+  assert.deepEqual(stops, [lastSpeech + AUTO_STOP_SILENCE_MS]);
+  assert.ok(
+    detector.getDiagnostics().threshold >= floor * AUTO_STOP_NOISE_FACTOR,
+  );
+});
+
+test("noise hovering around the calibrated threshold never fires", () => {
+  const detector = createSilenceDetector();
+  const floor = 0.01;
+  const pre = calibrationFloor(floor);
+  const threshold = Math.max(
+    AUTO_STOP_SPEECH_LEVEL,
+    floor * AUTO_STOP_NOISE_FACTOR,
+  );
+  const hovering = [];
+  for (let i = 0; i < 200; i += 1) {
+    hovering.push(i % 2 === 0 ? threshold * 1.1 : threshold * 0.9);
+  }
+  const { stops } = feedSamples(detector, [...pre, ...hovering]);
+  assert.deepEqual(stops, []);
 });
 
 test("reset clears a fired detector and the speech history", () => {
   const detector = createSilenceDetector();
-  feedSamples(detector, [...Array(10).fill(LOUD), ...Array(60).fill(QUIET)]);
+  feedSamples(detector, [
+    ...calibrationFloor(),
+    ...Array(10).fill(LOUD),
+    ...Array(60).fill(QUIET),
+  ]);
   assert.equal(detector.shouldStop(10_000), false, "already fired once");
 
   detector.reset();
@@ -216,6 +325,10 @@ function makeFakeAudioContext(options = {}) {
     },
     resume() {
       context.resumeCalls += 1;
+      if (typeof options.onResume === "function") {
+        return options.onResume(context);
+      }
+      if (options.unlockOnResume) context.state = "running";
       return Promise.resolve();
     },
     close() {
@@ -225,6 +338,31 @@ function makeFakeAudioContext(options = {}) {
     },
   };
   return { context, source, analyser, gain, log };
+}
+
+function makeFakeDocument() {
+  const listeners = new Map();
+  return {
+    listeners,
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      const set = listeners.get(type);
+      if (set) set.delete(fn);
+    },
+    fire(type, event = { type }) {
+      const set = listeners.get(type);
+      if (set) {
+        for (const fn of [...set]) fn(event);
+      }
+    },
+    listenerCount(type) {
+      const set = listeners.get(type);
+      return set ? set.size : 0;
+    },
+  };
 }
 
 test("createLevelSource returns null when audio analysis is unavailable or has no stream", () => {
@@ -262,6 +400,7 @@ test("createLevelSource builds an analyser graph, reports RMS and closes once", 
     AudioContext: FakeAudioContext,
   });
   assert.ok(handle);
+  assert.equal(handle.isRunning(), true);
   assert.equal(fake.analyser.fftSize, 2048);
   assert.equal(fake.gain.gain.value, 0, "microphone audio must not echo to speakers");
   assert.deepEqual(fake.log, [
@@ -291,11 +430,30 @@ test("createLevelSource builds an analyser graph, reports RMS and closes once", 
   handle.close();
   assert.equal(fake.context.closeCalls, 1, "close must be idempotent");
   assert.equal(handle.sample(), 0, "a closed handle reports silence");
+  assert.equal(handle.isRunning(), false, "a closed handle is not running");
+});
+
+test("createLevelSource uses an AudioContext already unlocked on the click gesture", () => {
+  const fake = makeFakeAudioContext({ state: "running" });
+  class ThrowingAudioContext {
+    constructor() {
+      throw new Error("must reuse the gesture-created context");
+    }
+  }
+  const handle = createLevelSource(makeFakeStream(), {
+    AudioContext: ThrowingAudioContext,
+    context: fake.context,
+  });
+  assert.ok(handle);
+  assert.equal(handle.isRunning(), true);
+  handle.close();
+  assert.equal(fake.context.closeCalls, 1);
 });
 
 test("createLevelSource resumes a suspended context and reads cleanly at zero", () => {
   const fake = makeFakeAudioContext({
     state: "suspended",
+    unlockOnResume: true,
     samples: new Float32Array([0, 0, 0, 0]),
   });
   class FakeAudioContext {
@@ -308,7 +466,83 @@ test("createLevelSource resumes a suspended context and reads cleanly at zero", 
   });
   assert.ok(handle);
   assert.equal(fake.context.resumeCalls, 1);
+  assert.equal(handle.isRunning(), true);
   assert.equal(handle.sample(), 0);
+  handle.close();
+});
+
+test("createLevelSource retries resume on later user gestures until the context runs", () => {
+  const fake = makeFakeAudioContext({
+    state: "suspended",
+    onResume(context) {
+      if (context.resumeCalls >= 2) context.state = "running";
+      return Promise.resolve();
+    },
+  });
+  class FakeAudioContext {
+    constructor() {
+      return fake.context;
+    }
+  }
+  const doc = makeFakeDocument();
+  const handle = createLevelSource(makeFakeStream(), {
+    AudioContext: FakeAudioContext,
+    document: doc,
+  });
+  assert.ok(handle);
+  assert.equal(fake.context.resumeCalls, 1);
+  assert.equal(handle.isRunning(), false, "suspended context is not running");
+  assert.equal(handle.sample(), 0);
+
+  doc.fire("click");
+  assert.equal(fake.context.resumeCalls, 2, "a gesture retries resume");
+  assert.equal(handle.isRunning(), true);
+  assert.equal(handle.sample(), 0.5);
+
+  doc.fire("keydown");
+  assert.equal(fake.context.resumeCalls, 2, "a running context is left alone");
+
+  handle.close();
+  assert.equal(handle.isRunning(), false);
+  for (const type of ["click", "keydown", "pointerdown", "touchstart", "mousedown"]) {
+    assert.equal(doc.listenerCount(type), 0, `${type} listener removed on close`);
+  }
+});
+
+test("a context that never runs reports not running and never auto-stops", () => {
+  const fake = makeFakeAudioContext({
+    state: "suspended",
+    onResume() {
+      return new Promise(() => {});
+    },
+  });
+  class FakeAudioContext {
+    constructor() {
+      return fake.context;
+    }
+  }
+  const doc = makeFakeDocument();
+  const handle = createLevelSource(makeFakeStream(), {
+    AudioContext: FakeAudioContext,
+    document: doc,
+  });
+  assert.ok(handle);
+  assert.equal(handle.isRunning(), false);
+  doc.fire("click");
+  doc.fire("keydown");
+  assert.equal(fake.context.resumeCalls, 3, "each gesture retries resume");
+  assert.equal(handle.isRunning(), false, "a context that never resumes stays not running");
+
+  const detector = createSilenceDetector();
+  const stops = [];
+  let at = 0;
+  for (let i = 0; i < 200; i += 1) {
+    at += AUTO_STOP_SAMPLE_MS;
+    detector.feed(handle.sample(), at);
+    if (detector.shouldStop(at)) stops.push(at);
+  }
+  assert.deepEqual(stops, []);
+  assert.equal(detector.getDiagnostics().peakLevel, 0);
   handle.close();
 });
 

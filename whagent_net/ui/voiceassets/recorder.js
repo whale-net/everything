@@ -179,6 +179,8 @@ export function createRecorder(deps = {}) {
   let levelTimer = null;
   let levelHandle = null;
   let silenceDetector = null;
+  let lastLevelRunning = null;
+  let lastLevelDiagnostics = null;
   let activeTake = null;
   let activeUpload = null;
   let keptRecording = null;
@@ -290,6 +292,21 @@ export function createRecorder(deps = {}) {
 
   function closeLevelSource() {
     const handle = levelHandle;
+    const detector = silenceDetector;
+    if (handle && typeof handle.isRunning === "function") {
+      try {
+        lastLevelRunning = Boolean(handle.isRunning());
+      } catch {
+        lastLevelRunning = false;
+      }
+    }
+    if (detector && typeof detector.getDiagnostics === "function") {
+      try {
+        lastLevelDiagnostics = detector.getDiagnostics();
+      } catch {
+        // ignore
+      }
+    }
     levelHandle = null;
     silenceDetector = null;
     if (handle && typeof handle.close === "function") {
@@ -496,6 +513,21 @@ export function createRecorder(deps = {}) {
     const sample = () => {
       levelTimer = null;
       if (activeTake !== take || take.autoStopped || take.limitReached) return;
+      let running = true;
+      if (typeof handle.isRunning === "function") {
+        try {
+          running = Boolean(handle.isRunning());
+        } catch {
+          running = false;
+        }
+      }
+      lastLevelRunning = running;
+      if (!running) {
+        // A suspended AudioContext returns zeros that are not silence; wait
+        // for a later gesture to unlock it instead of feeding fake quiet.
+        levelTimer = scheduleTimer(sample, AUTO_STOP_SAMPLE_MS);
+        return;
+      }
       const at = nowMs();
       let level = 0;
       try {
@@ -505,6 +537,9 @@ export function createRecorder(deps = {}) {
       }
       if (activeTake !== take || levelHandle !== handle) return;
       detector.feed(level, at);
+      if (typeof detector.getDiagnostics === "function") {
+        lastLevelDiagnostics = detector.getDiagnostics();
+      }
       if (detector.shouldStop(at)) {
         triggerAutoStop(take);
         return;
@@ -1058,6 +1093,8 @@ export function createRecorder(deps = {}) {
 
     take.started = true;
     silenceDetector = createSilenceDetector();
+    lastLevelRunning = null;
+    lastLevelDiagnostics = null;
     if (levelSourceFactory) {
       try {
         levelHandle = levelSourceFactory(stream);
@@ -1243,6 +1280,29 @@ export function createRecorder(deps = {}) {
     };
   }
 
+  function getDiagnostics() {
+    let running = lastLevelRunning;
+    if (levelHandle && typeof levelHandle.isRunning === "function") {
+      try {
+        running = Boolean(levelHandle.isRunning());
+      } catch {
+        running = false;
+      }
+    }
+    let level = lastLevelDiagnostics;
+    if (
+      silenceDetector &&
+      typeof silenceDetector.getDiagnostics === "function"
+    ) {
+      try {
+        level = silenceDetector.getDiagnostics();
+      } catch {
+        // keep the last snapshot
+      }
+    }
+    return { levelRunning: running, level };
+  }
+
   if (doc && typeof doc.addEventListener === "function") {
     try {
       doc.addEventListener(AUDIO_CLEAR_EVENT, handleAudioClear);
@@ -1254,6 +1314,7 @@ export function createRecorder(deps = {}) {
 
   return {
     getState,
+    getDiagnostics,
     start,
     stop,
     cancel,

@@ -238,14 +238,25 @@ format or voice picker.
 
 A recording also stops by itself once the speaker has finished talking, so
 speaking a prompt needs no second tap on the microphone. The browser reads
-the microphone's loudness about every 50 ms (`AUTO_STOP_SAMPLE_MS`); speech
-counts as heard once it stays above `AUTO_STOP_SPEECH_LEVEL` for about 300
-ms (`AUTO_STOP_SPEECH_MS`), and after that 2 seconds of continuous silence
-(`AUTO_STOP_SILENCE_MS`) ends the recording exactly as the Stop button does,
-with the status message "Recording stopped because you stopped speaking."
-Silence before any speech has been heard never stops a recording, so the
-5-minute limit and Stop and Cancel still apply. There is no setting:
-auto-stop is always on for recordings. The detector is
+the microphone's loudness about every 50 ms (`AUTO_STOP_SAMPLE_MS`) from an
+AudioContext created or resumed synchronously in the microphone click
+gesture, and retried on later gestures (`level_source.js` reports
+`isRunning()`; the recorder does not treat a suspended context's zeros as
+silence). The detector calibrates the room's noise floor from the first
+400 ms of the recording (`AUTO_STOP_CALIBRATION_MS`), then counts speech as
+RMS at or above `max(AUTO_STOP_SPEECH_LEVEL, floor * AUTO_STOP_NOISE_FACTOR)`
+(absolute floor about 0.006 RMS, ~-44 dBFS, and three times the calibrated
+noise floor). Speech counts as heard once 300 ms of it
+(`AUTO_STOP_SPEECH_MS`) falls within an 800 ms window
+(`AUTO_STOP_SPEECH_WINDOW_MS`), tolerating brief dropouts between syllables,
+and after that 2 seconds of continuous quiet (`AUTO_STOP_SILENCE_MS`) ends
+the recording exactly as the Stop button does, with the status message
+"Recording stopped because you stopped speaking." Silence before any speech
+has been heard never stops a recording, so the 5-minute limit and Stop and
+Cancel still apply. There is no setting: auto-stop is always on for
+recordings. `window.__whagentRecorder.getDiagnostics()` reports whether the
+level source is running, the calibrated floor, threshold and peak level for
+diagnosing a browser where auto-stop does not fire. The detector is
 `whagent_net/ui/voiceassets/auto_stop.js` and the browser loudness source is
 `whagent_net/ui/voiceassets/level_source.js`.
 
