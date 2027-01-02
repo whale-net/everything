@@ -2,9 +2,12 @@ load("//tools/bazel:pytest.bzl", "py_test")
 
 package(default_visibility = ["//friendly_computing_machine:__pkg__"])
 
-# Fake Slack client shared with the queue API answer tests.
+# Fake Slack client and real-Postgres helpers shared with the queue API tests.
 exports_files(
-    ["ping/fake_slack_edits.py"],
+    [
+        "ping/fake_slack_edits.py",
+        "postgres_support.py",
+    ],
     visibility = ["//friendly_computing_machine/tests/queue_api:__pkg__"],
 )
 

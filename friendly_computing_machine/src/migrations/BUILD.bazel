@@ -7,7 +7,10 @@ package(default_visibility = ["//friendly_computing_machine:__subpackages__"])
 filegroup(
     name = "migration_versions",
     srcs = glob(["versions/*.py"]),
-    visibility = ["//friendly_computing_machine/tests:__pkg__"],
+    visibility = [
+        "//friendly_computing_machine/tests:__pkg__",
+        "//friendly_computing_machine/tests/queue_api:__pkg__",
+    ],
 )
 
 py_library(
