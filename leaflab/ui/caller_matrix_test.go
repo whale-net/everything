@@ -362,12 +362,15 @@ func TestWebSupportAccess_OrdinaryRoutesNeverAttachMetadata(t *testing.T) {
 // must be named by a caller-matrix test, so a new shared route cannot skip it.
 func TestWebCallerMatrix_EverySharedRouteDeclaresRule(t *testing.T) {
 	cases := map[string]bool{
-		"GET /boards/{board_id}/events":    true, // recipient_shared_board_test.go live-stream cases
-		"GET /api/v1/export":               true, // export_owner / handlers_export_integration tests
-		"GET /sharing":                     true, // handlers_sharing_test.go both directions
-		"POST /boards/{board_id}/share":    true,
-		"POST /shares/{share_id}/withdraw": true,
-		"POST /shares/{share_id}/remove":   true,
+		"GET /boards/{board_id}/events":              true, // recipient_shared_board_test.go live-stream cases
+		"GET /api/v1/export":                         true, // export_owner / handlers_export_integration tests
+		"GET /sharing":                               true, // handlers_sharing_test.go both directions
+		"POST /boards/{board_id}/share":              true,
+		"POST /shares/{share_id}/withdraw":           true,
+		"POST /shares/{share_id}/remove":             true,
+		"POST /boards/{board_id}/share/household":    true, // M17-08 household share, web sign-in only owner action
+		"POST /regions/{region_id}/share/household":  true, // M17-08 household location share, web sign-in only owner action
+		"POST /household-shares/{share_id}/withdraw": true, // M17-08 household share withdraw, web sign-in only owner action
 	}
 	for pattern, rule := range webAccessRules {
 		switch rule.Shared {

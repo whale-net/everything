@@ -18,13 +18,18 @@ import (
 	"github.com/whale-net/everything/libs/go/htmxauth"
 )
 
-// handlers_sharing.go owns the web UI's board sharing surfaces: the
-// both-directions sharing page at GET /sharing, and the POST targets that
-// share an owned board view-only (POST /boards/{board_id}/share), withdraw a
-// share the caller granted (POST /shares/{share_id}/withdraw) and remove a
-// share the caller received (POST /shares/{share_id}/remove). All three write
-// paths use the M15-04 RPCs ShareBoard and EndBoardShare, which the API
-// refuses to credentials; this UI runs no ownership filtering of its own.
+// handlers_sharing.go owns the web UI's sharing surfaces: the
+// both-directions sharing page at GET /sharing, the POST targets that share an
+// owned board view-only with one person (POST /boards/{board_id}/share),
+// withdraw a share the caller granted (POST /shares/{share_id}/withdraw) and
+// remove a share the caller received (POST /shares/{share_id}/remove), plus
+// the household share targets added for M17-08: share an owned board or
+// location with the caller's household (POST /boards/{board_id}/share/household
+// and POST /regions/{region_id}/share/household) and withdraw one household
+// share (POST /household-shares/{share_id}/withdraw). Every write path uses
+// the web-sign-in-only share RPCs (ShareBoard, EndBoardShare and M17-04's
+// ShareWithHousehold, EndHouseholdShare), which the API refuses to
+// credentials; this UI runs no ownership filtering of its own.
 
 // handleSharing serves GET /sharing, listing shares granted to and by the
 // signed-in user from ListShares.
@@ -266,6 +271,29 @@ func shareBoardErrorMessage(err error) string {
 	default:
 		return "Could not share this board. Try again."
 	}
+}
+
+// errHouseholdShareNotImplemented marks the M17-08 scaffold stubs until the
+// Implementation lane fills the household share handlers in.
+var errHouseholdShareNotImplemented = errors.New("sharing with a household is not implemented yet")
+
+// handleShareBoardWithHousehold serves POST /boards/{board_id}/share/household,
+// the owner's Share-with-household action on one board page (M17-08).
+func (app *App) handleShareBoardWithHousehold(w http.ResponseWriter, r *http.Request) {
+	http.Error(w, errHouseholdShareNotImplemented.Error(), http.StatusNotImplemented)
+}
+
+// handleShareRegionWithHousehold serves POST /regions/{region_id}/share/household,
+// the owner's Share-with-household action on one location page (M17-08).
+func (app *App) handleShareRegionWithHousehold(w http.ResponseWriter, r *http.Request) {
+	http.Error(w, errHouseholdShareNotImplemented.Error(), http.StatusNotImplemented)
+}
+
+// handleWithdrawHouseholdShare serves POST /household-shares/{share_id}/withdraw,
+// the owner withdrawing one open household share of their board or location
+// (M17-08).
+func (app *App) handleWithdrawHouseholdShare(w http.ResponseWriter, r *http.Request) {
+	http.Error(w, errHouseholdShareNotImplemented.Error(), http.StatusNotImplemented)
 }
 
 // endBoardShareErrorMessage turns an EndBoardShare error into the inline

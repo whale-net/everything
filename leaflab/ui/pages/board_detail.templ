@@ -59,6 +59,15 @@ type BoardPageData struct {
 	// Owner only: the Share action's outcome carried back in the query.
 	ShareErr     string
 	ShareSuccess string
+	// Owner only: the owner's household name for the Share tab's household
+	// option; empty when the owner is in no household.
+	HouseholdName string
+	// Owner only: the open household share of this board, 0 when none.
+	HouseholdShareID int64
+	// Owner only: the household share action's outcome carried back in the
+	// query.
+	HouseholdShareErr     string
+	HouseholdShareSuccess string
 
 	// Overview.
 	// ShowAll lists inactive and retired sensors too (?sensors=all).
@@ -127,6 +136,9 @@ templ BoardPage(page BoardPageData) {
 			</div>
 		} else {
 			@boardPageHeader(page)
+			if page.Detail.GetAccessLevel() != "view" {
+				@boardChangeLog(page)
+			}
 			if page.Detail.GetOwnedByCaller() {
 				@boardFirmwareNotices(page)
 			}
@@ -142,10 +154,14 @@ templ BoardPage(page BoardPageData) {
 				case TabShare:
 					if page.Detail.GetOwnedByCaller() {
 						@BoardSharePanel(BoardSharePanelData{
-							BoardID:   page.Detail.GetBoardId(),
-							BoardName: boardDisplayName(page.Detail.GetBoardName(), page.Detail.GetDeviceId()),
-							Error:     page.ShareErr,
-							Success:   page.ShareSuccess,
+							BoardID:          page.Detail.GetBoardId(),
+							BoardName:        boardDisplayName(page.Detail.GetBoardName(), page.Detail.GetDeviceId()),
+							Error:            page.ShareErr,
+							Success:          page.ShareSuccess,
+							HouseholdName:    page.HouseholdName,
+							HouseholdShareID: page.HouseholdShareID,
+							HouseholdErr:     page.HouseholdShareErr,
+							HouseholdSuccess: page.HouseholdShareSuccess,
 						})
 					} else {
 						@boardLiveRegion(page)
@@ -196,6 +212,37 @@ templ boardPageHeader(page BoardPageData) {
 			}
 		</div>
 	</div>
+}
+
+// boardChangeLog shows who last changed the board and its recent changes
+// (M17-06), which the API discloses to the owner and household members, never
+// to friends or location-only viewers.
+templ boardChangeLog(page BoardPageData) {
+	{{ loc := page.TimeLocation }}
+	if last := page.Detail.GetLastChange(); last != nil {
+		<div id="board-change-log" class="card bg-base-100 border border-base-300 shadow-sm mb-4">
+			<div class="card-body py-3">
+				<p class="text-sm">
+					Last changed by <span class="font-medium">{ last.GetActorDisplayName() }</span>
+					if last.GetByApiKey() {
+						<span class="text-base-content/70">(through an API key)</span>
+					}
+					<span class="text-base-content/70">{ last.GetChangedAt().AsTime().In(loc).Format("2006-01-02 15:04") }</span>
+				</p>
+				if len(page.Detail.GetRecentChanges()) > 0 {
+					<ul class="text-sm">
+						for _, change := range page.Detail.GetRecentChanges() {
+							<li class="flex flex-wrap gap-2">
+								<span class="font-medium">{ change.GetActorDisplayName() }</span>
+								<span>{ change.GetChangeKind() }</span>
+								<span class="text-base-content/70">{ change.GetChangedAt().AsTime().In(loc).Format("2006-01-02 15:04") }</span>
+							</li>
+						}
+					</ul>
+				}
+			</div>
+		</div>
+	}
 }
 
 // boardSetupHelpControl links an offline board to the setup help conversation.

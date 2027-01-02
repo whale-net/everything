@@ -502,6 +502,13 @@ func (app *App) setupRoutes(mux routeRegistrar) {
 	mux.HandleFunc("POST /boards/{board_id}/share", app.auth.RequireAuthFunc(app.withAccessToken(app.handleShareBoard)))
 	mux.HandleFunc("POST /shares/{share_id}/withdraw", app.auth.RequireAuthFunc(app.withAccessToken(app.handleWithdrawShare)))
 	mux.HandleFunc("POST /shares/{share_id}/remove", app.auth.RequireAuthFunc(app.withAccessToken(app.handleRemoveShare)))
+	// Household shares (M17-08, handlers_sharing.go): the owner's Share-with-
+	// household action on one board page and on one location page, and
+	// withdrawing one open household share. All three go through the M17-04
+	// web-sign-in-only share RPCs; this UI adds no access filtering.
+	mux.HandleFunc("POST /boards/{board_id}/share/household", app.auth.RequireAuthFunc(app.withAccessToken(app.handleShareBoardWithHousehold)))
+	mux.HandleFunc("POST /regions/{region_id}/share/household", app.auth.RequireAuthFunc(app.withAccessToken(app.handleShareRegionWithHousehold)))
+	mux.HandleFunc("POST /household-shares/{share_id}/withdraw", app.auth.RequireAuthFunc(app.withAccessToken(app.handleWithdrawHouseholdShare)))
 	// Households (M17-03, handlers_household.go): the /household page, the
 	// manager's create, invite, cancel-invitation and remove-member POST
 	// targets, the invitee's accept and decline, and leaving. Every write goes

@@ -26,12 +26,44 @@ type SharedByMeRow struct {
 	Since                string
 }
 
+// HouseholdSharedWithMeRow is one open household share granted to the
+// signed-in user's household (M17-08): a board the member can help run, or a
+// location they can view.
+type HouseholdSharedWithMeRow struct {
+	HouseholdShareID int64
+	// TargetKind is "board" or "location".
+	TargetKind       string
+	TargetID         int64
+	TargetName       string
+	OwnerDisplayName string
+	// HelpRun is true for a board a household member can help run, false for
+	// a view-only location share.
+	HelpRun bool
+	Since   string
+}
+
+// HouseholdSharedByMeRow is one open household share the signed-in user
+// granted to their own household (M17-08).
+type HouseholdSharedByMeRow struct {
+	HouseholdShareID int64
+	// TargetKind is "board" or "location".
+	TargetKind    string
+	TargetID      int64
+	TargetName    string
+	HouseholdName string
+	// HelpRun is true when the household can help run the shared board.
+	HelpRun bool
+	Since   string
+}
+
 // SharingData is the sharing page's state.
 type SharingData struct {
-	SharedWithMe []SharedWithMeRow
-	SharedByMe   []SharedByMeRow
-	LoadErr      error
-	ActionErr    string
+	SharedWithMe    []SharedWithMeRow
+	SharedByMe      []SharedByMeRow
+	HouseholdWithMe []HouseholdSharedWithMeRow
+	HouseholdByMe   []HouseholdSharedByMeRow
+	LoadErr         error
+	ActionErr       string
 }
 
 // BoardSharePanelData is the owner's Share panel on one board page.
@@ -40,6 +72,54 @@ type BoardSharePanelData struct {
 	BoardName string
 	Error     string
 	Success   string
+	// HouseholdName is the owner's household name; empty when the owner is in
+	// no household, which hides the household option.
+	HouseholdName string
+	// HouseholdShareID is the open household share of this board, 0 when the
+	// board is not shared with the household.
+	HouseholdShareID int64
+	HouseholdErr     string
+	HouseholdSuccess string
+}
+
+// LocationSharePanelData is the owner's Share panel on one location page
+// (M17-08): share the location with the owner's household, or withdraw that
+// share. HouseholdName empty hides the panel.
+type LocationSharePanelData struct {
+	RegionID         int64
+	RegionName       string
+	HouseholdName    string
+	HouseholdShareID int64
+	Error            string
+	Success          string
+}
+
+// householdShareHref links to a household-shared board or location.
+func householdShareHref(targetKind string, targetID int64) string {
+	if targetKind == "location" {
+		return fmt.Sprintf("/regions/%d", targetID)
+	}
+	return fmt.Sprintf("/boards/%d", targetID)
+}
+
+// householdShareAccessLabel words how far a household share lets members go.
+func householdShareAccessLabel(helpRun bool) string {
+	if helpRun {
+		return "Can help run"
+	}
+	return "View only"
+}
+
+// householdBoardShareConfirm is what the owner is told before confirming a
+// board share with their household (FR 877beeab).
+func householdBoardShareConfirm(boardName, householdName string) string {
+	return "Share " + boardName + " with " + householdName + "? Members will be able to change the board, including through their agents. People who join the household later can also change it. A view-only friend share is also available and shows less than the household view."
+}
+
+// householdLocationShareConfirm is what the owner is told before confirming a
+// location share with their household.
+func householdLocationShareConfirm(regionName, householdName string) string {
+	return "Share " + regionName + " with " + householdName + "? The share is view-only and shows only the readings taken there."
 }
 
 // Sharing lists both directions of the caller's board shares.
@@ -59,6 +139,8 @@ templ Sharing(data components.LayoutData, d SharingData) {
 			}
 			@SharedWithMeSection(d.SharedWithMe, "")
 			@SharedByMeSection(d.SharedByMe, "")
+			@HouseholdSharedWithMeSection(d.HouseholdWithMe, "")
+			@HouseholdSharedByMeSection(d.HouseholdByMe, "")
 		</div>
 	}
 }
@@ -183,8 +265,161 @@ templ SharedByMeSection(rows []SharedByMeRow, actionErr string) {
 	</section>
 }
 
-// BoardSharePanel is the owner's Share action on one board page: enter the
-// recipient's exact sign-in email, with what a friend will and will not see.
+// HouseholdSharedWithMeSection is the "Shared with my household" list: boards
+// the caller can help run and locations they can view (M17-08).
+templ HouseholdSharedWithMeSection(rows []HouseholdSharedWithMeRow, actionErr string) {
+	<section id="household-shared-with-me" class="card bg-base-100 border border-base-300 shadow-sm mb-4">
+		<div class="card-body">
+			<h2 class="card-title text-base">Shared with my household</h2>
+			if actionErr != "" {
+				<div role="alert" class="alert alert-error">
+					<span>{ actionErr }</span>
+				</div>
+			}
+			if len(rows) == 0 {
+				<p class="text-base-content/70">Nothing is shared with your household yet. A household member's shared board or location appears here.</p>
+			} else {
+				<div class="overflow-x-auto">
+					<table class="table table-zebra">
+						<thead>
+							<tr>
+								<th>Shared</th>
+								<th>Shared by</th>
+								<th>Access</th>
+								<th>Since</th>
+							</tr>
+						</thead>
+						<tbody>
+							for _, row := range rows {
+								<tr>
+									<td>
+										<a href={ templ.URL(householdShareHref(row.TargetKind, row.TargetID)) } class="link link-hover">{ row.TargetName }</a>
+									</td>
+									<td>{ row.OwnerDisplayName }</td>
+									<td>
+										<span class="badge badge-neutral">{ householdShareAccessLabel(row.HelpRun) }</span>
+									</td>
+									<td>{ row.Since }</td>
+								</tr>
+							}
+						</tbody>
+					</table>
+				</div>
+			}
+		</div>
+	</section>
+}
+
+// HouseholdSharedByMeSection is the "Shared with my household by me" list,
+// also the fragment an owner's withdraw swaps in place (M17-08).
+templ HouseholdSharedByMeSection(rows []HouseholdSharedByMeRow, actionErr string) {
+	<section id="household-shared-by-me" class="card bg-base-100 border border-base-300 shadow-sm">
+		<div class="card-body">
+			<h2 class="card-title text-base">Shared with my household by me</h2>
+			if actionErr != "" {
+				<div role="alert" class="alert alert-error">
+					<span>{ actionErr }</span>
+				</div>
+			}
+			if len(rows) == 0 {
+				<p class="text-base-content/70">You have not shared any boards or locations with your household. Open one of your boards or locations and use its Share action.</p>
+			} else {
+				<div class="overflow-x-auto">
+					<table class="table table-zebra">
+						<thead>
+							<tr>
+								<th>Shared</th>
+								<th>With</th>
+								<th>Access</th>
+								<th>Since</th>
+								<th></th>
+							</tr>
+						</thead>
+						<tbody>
+							for _, row := range rows {
+								<tr>
+									<td>
+										<a href={ templ.URL(householdShareHref(row.TargetKind, row.TargetID)) } class="link link-hover">{ row.TargetName }</a>
+									</td>
+									<td>{ row.HouseholdName }</td>
+									<td>
+										<span class="badge badge-neutral">{ householdShareAccessLabel(row.HelpRun) }</span>
+									</td>
+									<td>{ row.Since }</td>
+									<td class="text-right">
+										<form
+											method="post"
+											action={ templ.URL(fmt.Sprintf("/household-shares/%d/withdraw", row.HouseholdShareID)) }
+											hx-post={ fmt.Sprintf("/household-shares/%d/withdraw", row.HouseholdShareID) }
+											hx-target="#household-shared-by-me"
+											hx-swap="outerHTML"
+											hx-confirm={ fmt.Sprintf("Withdraw %s from %s? They lose access immediately.", row.TargetName, row.HouseholdName) }
+										>
+											<button type="submit" class="btn btn-ghost btn-sm text-error">Withdraw</button>
+										</form>
+									</td>
+								</tr>
+							}
+						</tbody>
+					</table>
+				</div>
+			}
+		</div>
+	</section>
+}
+
+// LocationSharePanel is the owner's Share action on one location page: share
+// the location with the owner's household, or withdraw that share. It is
+// hidden when the owner is in no household (FR 877beeab).
+templ LocationSharePanel(data LocationSharePanelData) {
+	if data.HouseholdName != "" {
+		<div id="location-share-panel" class="card bg-base-100 border border-base-300 shadow-sm mb-4">
+			<div class="card-body">
+				<h2 class="card-title text-base">Share this location with { data.HouseholdName }</h2>
+				<p class="text-sm text-base-content/70">
+					Sharing a location is view-only and shows only the readings taken there. Members see { data.RegionName } and the locations beneath it, with the sensors placed in them.
+				</p>
+				if data.Error != "" {
+					<div role="alert" class="alert alert-error">
+						<span>{ data.Error }</span>
+					</div>
+				}
+				if data.Success != "" {
+					<div role="status" class="alert alert-success">
+						<span>{ data.Success }</span>
+					</div>
+				}
+				if data.HouseholdShareID != 0 {
+					<form
+						method="post"
+						action={ templ.URL(fmt.Sprintf("/household-shares/%d/withdraw", data.HouseholdShareID)) }
+						hx-post={ fmt.Sprintf("/household-shares/%d/withdraw", data.HouseholdShareID) }
+						hx-target="#location-share-panel"
+						hx-swap="outerHTML"
+						hx-confirm={ fmt.Sprintf("Withdraw %s from %s? Your household loses access immediately.", data.RegionName, data.HouseholdName) }
+					>
+						<button type="submit" class="btn btn-ghost text-error">Withdraw from household</button>
+					</form>
+				} else {
+					<form
+						method="post"
+						action={ templ.URL(fmt.Sprintf("/regions/%d/share/household", data.RegionID)) }
+						hx-post={ fmt.Sprintf("/regions/%d/share/household", data.RegionID) }
+						hx-target="#location-share-panel"
+						hx-swap="outerHTML"
+						hx-confirm={ householdLocationShareConfirm(data.RegionName, data.HouseholdName) }
+					>
+						<button type="submit" class="btn btn-primary">Share location with household</button>
+					</form>
+				}
+			</div>
+		</div>
+	}
+}
+
+// BoardSharePanel is the owner's Share action on one board page: share the
+// board with the owner's household (M17-08) or view-only with one person by
+// their exact sign-in email, with what each option lets the recipient see.
 templ BoardSharePanel(data BoardSharePanelData) {
 	<div id="board-share-panel" class="card bg-base-100 border border-base-300 shadow-sm mb-4">
 		<div class="card-body">
@@ -226,6 +461,46 @@ templ BoardSharePanel(data BoardSharePanelData) {
 				</div>
 				<p class="text-sm text-base-content/70">Use the exact email they sign in to LeafLab with.</p>
 			</form>
+			if data.HouseholdName != "" {
+				<div id="board-household-share" class="border-t border-base-300 pt-4">
+					<h3 class="font-semibold">Share with { data.HouseholdName }</h3>
+					if data.HouseholdErr != "" {
+						<div role="alert" class="alert alert-error">
+							<span>{ data.HouseholdErr }</span>
+						</div>
+					}
+					if data.HouseholdSuccess != "" {
+						<div role="status" class="alert alert-success">
+							<span>{ data.HouseholdSuccess }</span>
+						</div>
+					}
+					if data.HouseholdShareID != 0 {
+						<p class="text-sm text-base-content/70">{ data.BoardName } is shared with { data.HouseholdName }. Members can see it and help run it.</p>
+						<form
+							method="post"
+							action={ templ.URL(fmt.Sprintf("/household-shares/%d/withdraw", data.HouseholdShareID)) }
+							hx-post={ fmt.Sprintf("/household-shares/%d/withdraw", data.HouseholdShareID) }
+							hx-target="#board-share-panel"
+							hx-swap="outerHTML"
+							hx-confirm={ fmt.Sprintf("Withdraw %s from %s? They lose access immediately.", data.BoardName, data.HouseholdName) }
+						>
+							<button type="submit" class="btn btn-ghost text-error">Withdraw from household</button>
+						</form>
+					} else {
+						<p class="text-sm text-base-content/70">{ data.BoardName } is not shared with { data.HouseholdName }.</p>
+						<form
+							method="post"
+							action={ templ.URL(fmt.Sprintf("/boards/%d/share/household", data.BoardID)) }
+							hx-post={ fmt.Sprintf("/boards/%d/share/household", data.BoardID) }
+							hx-target="#board-share-panel"
+							hx-swap="outerHTML"
+							hx-confirm={ householdBoardShareConfirm(data.BoardName, data.HouseholdName) }
+						>
+							<button type="submit" class="btn btn-primary">Share with household</button>
+						</form>
+					}
+				</div>
+			}
 		</div>
 	</div>
 }
