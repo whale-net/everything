@@ -159,6 +159,7 @@ func TestConsoleCountHandlers_SameQueryStringAsTheirList(t *testing.T) {
 		"with_paging": "scope_id=" + scopeID.String() + "&product_id=" + productID.String() +
 			"&milestone_id=" + milestoneID.String() + "&page_size=1&page_token=abc",
 		"with_reason": "scope_id=" + scopeID.String() + "&reason=manual",
+		"with_kind":   "scope_id=" + scopeID.String() + "&kind=deploy",
 	}
 
 	for _, q := range consoleCountQueues {
@@ -264,6 +265,53 @@ func TestConsoleOverviewHandler_AppliesOneQueryStringToEveryQueue(t *testing.T) 
 	// The escalated figure takes the reason too, and only the escalated one:
 	// the other three queues have no such filter to apply it to.
 	assert.Equal(t, store.ListEscalatedTasksParams{ScopeID: scopeID, ConsoleFilter: filter, Reason: &manual}, got.Escalated)
+}
+
+// TestConsoleOverviewHandler_KindIsNotAppliedToAnyQueue: the Overview is not
+// narrowed by ?kind=.
+func TestConsoleOverviewHandler_KindIsNotAppliedToAnyQueue(t *testing.T) {
+	tasks := &fakeTaskStore{}
+	rec := serveConsoleCount(t, handlers.ConsoleOverviewHandler(tasks), "/console/overview",
+		"scope_id="+uuid.New().String()+"&kind=deploy")
+
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Empty(t, tasks.gotCountConsoleOverviewParams.Notes.Kind,
+		"the Overview must not narrow its open-notes figures by kind")
+}
+
+// TestCountOpenNotesHandler_KindParam: the count reads ?kind= and drops the page.
+func TestCountOpenNotesHandler_KindParam(t *testing.T) {
+	tasks := &fakeTaskStore{}
+	rec := serveConsoleCount(t, handlers.CountOpenNotesHandler(tasks), "/console/notes/count",
+		"scope_id="+uuid.New().String()+"&kind=deploy&page_size=1")
+
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Equal(t, store.NoteKindDeploy, tasks.gotCountOpenNotesParams.Kind)
+	assert.Equal(t, store.PageParams{}, tasks.gotCountOpenNotesParams.Page)
+}
+
+// TestConsoleNoteKindHandlers_UnknownKind_Returns400: the real store refuses
+// an unknown kind before its pool is touched, so the 400 is the store's own.
+func TestConsoleNoteKindHandlers_UnknownKind_Returns400(t *testing.T) {
+	tasks := store.New(nil).Tasks()
+	scope := "scope_id=" + uuid.New().String()
+
+	for name, ep := range map[string]struct {
+		path   string
+		handle func(store.TaskStore) http.HandlerFunc
+	}{
+		"list":  {"/console/notes", handlers.ListOpenNotesHandler},
+		"count": {"/console/notes/count", handlers.CountOpenNotesHandler},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for _, kind := range []string{"bogus", "Deploy"} {
+				rec := serveConsoleCount(t, ep.handle(tasks), ep.path, scope+"&kind="+kind)
+				assert.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+				assert.Contains(t, rec.Body.String(), store.ErrUnknownNoteKind.Error(), "the 400 must name the refusal, not another one")
+				assert.NotContains(t, rec.Body.String(), `"count"`, "a refused count must carry no figure")
+			}
+		})
+	}
 }
 
 // ── a count is of the whole set, never a page ───────────────────────────────

@@ -248,6 +248,25 @@ func TestListOpenNotesHandler_TokenError_Returns400(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
 }
 
+// TestListOpenNotesHandler_KindParam: ?kind= reaches the store; absent keeps every kind.
+func TestListOpenNotesHandler_KindParam(t *testing.T) {
+	t.Run("present", func(t *testing.T) {
+		tasks := &fakeTaskStore{}
+		rec := httptest.NewRecorder()
+		handlers.ListOpenNotesHandler(tasks)(rec, httptest.NewRequest(http.MethodGet, "/console/notes?scope_id="+uuid.New().String()+"&kind=deploy", nil))
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		assert.Equal(t, store.NoteKindDeploy, tasks.gotListOpenNotesParams.Kind)
+	})
+
+	t.Run("absent", func(t *testing.T) {
+		tasks := &fakeTaskStore{}
+		rec := httptest.NewRecorder()
+		handlers.ListOpenNotesHandler(tasks)(rec, httptest.NewRequest(http.MethodGet, "/console/notes?scope_id="+uuid.New().String(), nil))
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		assert.Empty(t, tasks.gotListOpenNotesParams.Kind, "an absent kind must keep every kind, exactly as before the filter existed")
+	})
+}
+
 // TestListOpenNotesHandler_RowContent_BothTargetShapes proves the wire
 // shape carries body/kind/created_at plus exactly one of task/entity
 // context, for both target shapes a note can name (FR12).
