@@ -39,6 +39,9 @@ const (
 	needsAttentionMilestoneParam = pages.NeedsAttentionMilestoneQueryParam
 
 	needsAttentionReasonParam = pages.NeedsAttentionReasonQueryParam
+
+	// needsAttentionKindParam narrows the Open notes tab to one note kind.
+	needsAttentionKindParam = pages.NeedsAttentionKindQueryParam
 )
 
 // needsAttentionTabOrder is the strip order; Escalated is first and default.
@@ -96,10 +99,11 @@ func needsAttentionTabHrefFor(pid uuid.UUID, tab string, f needsAttentionFilter)
 }
 
 // needsAttentionFilter is the filter bar's state, parsed from the query: a
-// milestone_ref container and, on Escalated, a reason.
+// milestone_ref container, on Escalated a reason, and on Open notes a kind.
 type needsAttentionFilter struct {
 	MilestoneID *uuid.UUID
 	Reason      *store.EscalationReason
+	Kind        *store.NoteKind
 }
 
 // narrows reports whether a filter is in force; the product is the page's
