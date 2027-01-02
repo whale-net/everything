@@ -146,6 +146,19 @@ func TestEnvStateUnknownEnvironmentAndDomain(t *testing.T) {
 	resolveTestUnknown(t, err, "domain", "nope", []string{"fcm", "leaflab", "manmanv2", "retired"})
 }
 
+// An override is reported by is_override alone; the entry's JSON carries no
+// drift list.
+func TestEnvStateEntryJSONHasNoDriftField(t *testing.T) {
+	b, err := json.Marshal(EnvironmentStateEntryOut{Environment: "dev", Name: "manmanv2-api", Kind: "image",
+		PromotionID: "p-dev-api", IsOverride: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := string(b); strings.Contains(s, "drift") || !strings.Contains(s, `"is_override":true`) {
+		t.Fatalf("entry JSON = %s, want is_override and no drift", s)
+	}
+}
+
 func TestEnvStateTargetModeRankOrderAndNeverPromoted(t *testing.T) {
 	_, reg := newEnvStateTestRegistry(t)
 	out := envStateRead(t, reg, getEnvironmentStateIn{Name: "manmanv2-api"})

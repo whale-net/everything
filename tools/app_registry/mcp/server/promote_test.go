@@ -312,6 +312,17 @@ func TestPromoteInChartImageRefusedNamingChart(t *testing.T) {
 	}
 }
 
+// The promote input no longer has acknowledge_override: a caller that sends it
+// is refused, so the override option cannot come back unnoticed.
+func TestPromoteInputRejectsAcknowledgeOverride(t *testing.T) {
+	dec := json.NewDecoder(strings.NewReader(`{"artifact_id":"art-api","environment":"dev","idempotency_key":"k","acknowledge_override":true}`))
+	dec.DisallowUnknownFields()
+	var in promoteIn
+	if err := dec.Decode(&in); err == nil || !strings.Contains(err.Error(), "acknowledge_override") {
+		t.Fatalf("decode with acknowledge_override: err = %v, want unknown field", err)
+	}
+}
+
 // A token from one call does not confirm a different one.
 func TestPromoteConfirmWithDifferentArgsRefused(t *testing.T) {
 	h := newPromoteHarness(t)
