@@ -241,13 +241,17 @@ type ReadingSeriesOutput struct {
 	Notices              []string     `json:"notices,omitempty"`
 }
 
+// supportAccessScopeNote is appended to tool help so agents know support access
+// is never available through leaflab-mcp.
+const supportAccessScopeNote = "Support access is available in the web UI only: no agent tool offers, starts, ends or gains access through it, and agent, token, notebook and export credentials ignore it."
+
 // ownershipScopeNote is appended to tool descriptions whose results are owned
 // by default, so agents know shared content is opt-in and the history window applies.
-const ownershipScopeNote = "Covers only what you currently own unless the request names a shared item or sets include_shared; history may start at the start of your ownership. Shared content names its owner."
+const ownershipScopeNote = "Covers only what you currently own unless the request names a shared item or sets include_shared; history may start at the start of your ownership. Shared content names its owner. " + supportAccessScopeNote
 
 // writeScopeNote is appended to write tool descriptions so agents know shared
 // items are refused and asked about before a change.
-const writeScopeNote = "Changes apply only to what you own; a shared item belongs to its owner and LeafLab refuses changes to it. Say whose item it is and ask the user before changing anything."
+const writeScopeNote = "Changes apply only to what you own; a shared item belongs to its owner and LeafLab refuses changes to it. Say whose item it is and ask the user before changing anything. " + supportAccessScopeNote
 
 // ownershipScopedToolNames are the tools whose descriptions must carry ownershipScopeNote.
 var ownershipScopedToolNames = []string{

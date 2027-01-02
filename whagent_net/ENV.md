@@ -87,6 +87,16 @@ Read directly via `os.Getenv` in `whagent_net/worker/main.go`
 | `WHAGENT_ARCHIVE_INTERVAL` | worker | `5m` | How often the Temporal Schedule (`ArchiveScheduleID`) fires `ArchiveWorkflow`, which scans for newly-eligible sessions (terminal, past `WHAGENT_TRANSCRIPT_TTL`, no `transcript_archive` row yet). |
 | `WHAGENT_ARCHIVE_BATCH_SIZE` | worker | `50` | Maximum number of eligible sessions archived per scheduled run, so one run never tries an unbounded backlog in one pass. |
 
+## Speech cost check
+
+Read directly via `os.Getenv` in `whagent_net/worker/speech_cost.go`
+(`SpeechCostInterval`), registered and scheduled by `whagent_net/worker/main.go`
+regardless of `WHAGENT_S3_BUCKET`.
+
+| Variable | Component | Default | Description |
+|----------|-----------|---------|-------------|
+| `WHAGENT_SPEECH_COST_CHECK_INTERVAL` | worker | `15m` | How often the Temporal Schedule (`SpeechCostScheduleID`) fires `SpeechCostWorkflow`, which logs a WARNING for every `speech_usage` row whose cost is still NULL 24 hours after its request. Must be a positive Go duration no greater than `45m`; invalid or too-long values fail worker startup. |
+
 ## Tool result offloading & sandboxed code execution (M11)
 
 Read directly via `os.Getenv` in `whagent_net/worker/main.go`

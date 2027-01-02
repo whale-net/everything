@@ -80,23 +80,31 @@ func (s *SessionServer) GetSessionUsage(ctx context.Context, req *pb.GetSessionU
 	}, nil
 }
 
+// usagePeriodFromProto maps the wire period enum to session.UsagePeriod,
+// rejecting out-of-range values.
+func usagePeriodFromProto(p pb.UsagePeriod) (session.UsagePeriod, error) {
+	switch p {
+	case pb.UsagePeriod_USAGE_PERIOD_NONE:
+		return session.UsagePeriodNone, nil
+	case pb.UsagePeriod_USAGE_PERIOD_DAY:
+		return session.UsagePeriodDay, nil
+	case pb.UsagePeriod_USAGE_PERIOD_WEEK:
+		return session.UsagePeriodWeek, nil
+	case pb.UsagePeriod_USAGE_PERIOD_MONTH:
+		return session.UsagePeriodMonth, nil
+	case pb.UsagePeriod_USAGE_PERIOD_ALL_TIME:
+		return session.UsagePeriodAllTime, nil
+	default:
+		return 0, status.Errorf(codes.InvalidArgument, "invalid period %d", p)
+	}
+}
+
 // GetUsageReport aggregates usage by UTC period, agent and model; any
 // authenticated caller may call it.
 func (s *SessionServer) GetUsageReport(ctx context.Context, req *pb.GetUsageReportRequest) (*pb.GetUsageReportResponse, error) {
-	var period session.UsagePeriod
-	switch req.GetPeriod() {
-	case pb.UsagePeriod_USAGE_PERIOD_NONE:
-		period = session.UsagePeriodNone
-	case pb.UsagePeriod_USAGE_PERIOD_DAY:
-		period = session.UsagePeriodDay
-	case pb.UsagePeriod_USAGE_PERIOD_WEEK:
-		period = session.UsagePeriodWeek
-	case pb.UsagePeriod_USAGE_PERIOD_MONTH:
-		period = session.UsagePeriodMonth
-	case pb.UsagePeriod_USAGE_PERIOD_ALL_TIME:
-		period = session.UsagePeriodAllTime
-	default:
-		return nil, status.Errorf(codes.InvalidArgument, "invalid period %d", req.GetPeriod())
+	period, err := usagePeriodFromProto(req.GetPeriod())
+	if err != nil {
+		return nil, err
 	}
 
 	vis := s.requestVisibility(ctx)

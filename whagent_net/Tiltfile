@@ -523,6 +523,8 @@ spec:
           value: "{whagent_archive_interval}"
         - name: WHAGENT_ARCHIVE_BATCH_SIZE
           value: "{whagent_archive_batch_size}"
+        - name: WHAGENT_SPEECH_COST_CHECK_INTERVAL
+          value: "{whagent_speech_cost_check_interval}"
         - name: OTEL_EXPORTER_OTLP_ENDPOINT
           value: "{otel_endpoint}"
 """.format(
@@ -542,6 +544,7 @@ spec:
         whagent_transcript_ttl=os.environ.get('WHAGENT_TRANSCRIPT_TTL', '168h'),
         whagent_archive_interval=os.environ.get('WHAGENT_ARCHIVE_INTERVAL', '5m'),
         whagent_archive_batch_size=os.environ.get('WHAGENT_ARCHIVE_BATCH_SIZE', '50'),
+        whagent_speech_cost_check_interval=os.environ.get('WHAGENT_SPEECH_COST_CHECK_INTERVAL', '15m'),
         otel_endpoint=otel_endpoint,
     )))
 

@@ -102,6 +102,7 @@ func newTestServerWithDB(t *testing.T) (pb.SessionServiceClient, *session.Store,
 	// instead, and StreamEvents' own coverage (issue #2239's Testing
 	// phase) constructs a real broker.
 	sessionServer := handlers.NewSessionServer(ctx, store, testIssuer, nil, "", nil, nil, nil)
+	sessionServer.SetSpeechStore(store.Speech())
 
 	unaryAuth, streamAuth, err := grpcauth.NewServerInterceptors(ctx, grpcauth.ServerConfig{
 		Mode: grpcauth.AuthModeNone,
