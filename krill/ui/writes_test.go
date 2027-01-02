@@ -11,10 +11,15 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -22,6 +27,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/whale-net/everything/krill/apiclient"
+	"github.com/whale-net/everything/krill/mcp/server"
 	"github.com/whale-net/everything/krill/store"
 	"github.com/whale-net/everything/libs/go/htmxauth"
 )
@@ -254,4 +260,124 @@ func TestRequireOperator_DevToken(t *testing.T) {
 	h(rec, httptest.NewRequest(http.MethodPost, "/x", nil))
 	assert.Equal(t, http.StatusUnauthorized, rec.Code)
 	assert.False(t, called)
+}
+
+// When the access token cannot be refreshed, requireOperator logs the failure
+// and sends browser/htmx actions to sign-in instead of dropping a bare 401.
+func TestRequireOperator_AccessTokenUnavailable(t *testing.T) {
+	idp := newFakeIDP(t, testOperatorSub)
+	authenticator, sessionCookie := newSignedInOperator(t, idp)
+	app := newSignedInApp(t, authenticator, idp.server.URL, "http://api.invalid")
+	app.workspaceOrigin = "https://krill.example:443"
+	app.accessToken = func(*http.Request) (string, error) {
+		return "", errors.New("failed to refresh access token: invalid_grant")
+	}
+
+	var called bool
+	h := app.requireOperator(func(http.ResponseWriter, *http.Request) { called = true })
+
+	t.Run("htmx POST redirects with 200 HX-Redirect to return_to", func(t *testing.T) {
+		var buf bytes.Buffer
+		prev := logger
+		logger = slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+		t.Cleanup(func() { logger = prev })
+
+		called = false
+		returnTo := "/products/11111111-2222-3333-4444-555555555555/tasks/66666666-7777-8888-9999-000000000000?tab=overview"
+		form := url.Values{"return_to": {returnTo}}
+		req := httptest.NewRequest(http.MethodPost, "/ops/tasks/66666666-7777-8888-9999-000000000000/requeue", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("HX-Request", "true")
+		req.AddCookie(sessionCookie)
+		rec := httptest.NewRecorder()
+		h(rec, req)
+
+		assert.False(t, called)
+		assert.Equal(t, http.StatusOK, rec.Code)
+		assert.Equal(t, "/auth/login?next="+url.QueryEscape(returnTo), rec.Header().Get("HX-Redirect"))
+		assert.Contains(t, buf.String(), "invalid_grant")
+	})
+
+	t.Run("form POST uses same-origin Referer and rejects open redirects", func(t *testing.T) {
+		called = false
+		req := httptest.NewRequest(http.MethodPost, "/products/p/milestones/m/status", strings.NewReader("tab=delivery"))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Referer", "https://krill.example/products/p/milestones/m?tab=delivery")
+		req.AddCookie(sessionCookie)
+		rec := httptest.NewRecorder()
+		h(rec, req)
+
+		assert.False(t, called)
+		assert.Equal(t, http.StatusSeeOther, rec.Code)
+		assert.Equal(t, "/auth/login?next="+url.QueryEscape("/products/p/milestones/m?tab=delivery"), rec.Header().Get("Location"))
+
+		evilForm := url.Values{"return_to": {"//evil.example/phish"}}
+		req = httptest.NewRequest(http.MethodPost, "/ops/tasks/id/requeue", strings.NewReader(evilForm.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Referer", "https://evil.example/page")
+		req.AddCookie(sessionCookie)
+		rec = httptest.NewRecorder()
+		h(rec, req)
+
+		assert.Equal(t, http.StatusSeeOther, rec.Code)
+		assert.Equal(t, "/auth/login?next=%2F", rec.Header().Get("Location"))
+	})
+
+	t.Run("GET preserves request URI", func(t *testing.T) {
+		called = false
+		req := httptest.NewRequest(http.MethodGet, "/ops/tasks/id/cancel/confirm?return_to=%2Fops", nil)
+		req.AddCookie(sessionCookie)
+		rec := httptest.NewRecorder()
+		h(rec, req)
+
+		assert.False(t, called)
+		assert.Equal(t, http.StatusSeeOther, rec.Code)
+		assert.Equal(t, "/auth/login?next="+url.QueryEscape("/ops/tasks/id/cancel/confirm?return_to=%2Fops"), rec.Header().Get("Location"))
+	})
+
+	t.Run("JSON POST stays 401", func(t *testing.T) {
+		called = false
+		req := httptest.NewRequest(http.MethodPost, "/tasks/id/escalate", strings.NewReader(`{}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.AddCookie(sessionCookie)
+		rec := httptest.NewRecorder()
+		h(rec, req)
+
+		assert.False(t, called)
+		assert.Equal(t, http.StatusUnauthorized, rec.Code)
+		assert.Contains(t, rec.Body.String(), "access token unavailable")
+	})
+}
+
+func TestReaderRoute_AccessTokenUnavailableRedirectsToSignIn(t *testing.T) {
+	idp := newFakeIDP(t, testOperatorSub)
+	authenticator, sessionCookie := newSignedInOperator(t, idp)
+	app := newSignedInApp(t, authenticator, idp.server.URL, "http://api.invalid")
+	app.sessionRoles = func(*http.Request) ([]string, error) { return []string{"krill-reader"}, nil }
+	app.roles = server.RoleConfig{OperatorRole: "krill-operator", ReaderRole: "krill-reader"}
+	app.accessToken = func(*http.Request) (string, error) {
+		return "", errors.New("failed to refresh access token: invalid_grant")
+	}
+
+	called := false
+	h := app.readerRoute(func(http.ResponseWriter, *http.Request) { called = true })
+
+	req := httptest.NewRequest(http.MethodGet, "/products/p/milestones?tab=open", nil)
+	req.AddCookie(sessionCookie)
+	rec := httptest.NewRecorder()
+	h(rec, req)
+
+	assert.False(t, called)
+	assert.Equal(t, http.StatusSeeOther, rec.Code)
+	assert.Equal(t, "/auth/login?next="+url.QueryEscape("/products/p/milestones?tab=open"), rec.Header().Get("Location"))
+
+	req = httptest.NewRequest(http.MethodGet, "/products/p/milestones", nil)
+	req.Header.Set("HX-Request", "true")
+	req.AddCookie(sessionCookie)
+	rec = httptest.NewRecorder()
+	h(rec, req)
+
+	assert.False(t, called)
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, "/auth/login?next="+url.QueryEscape("/products/p/milestones"), rec.Header().Get("HX-Redirect"))
 }
