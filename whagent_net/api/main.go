@@ -185,11 +185,16 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	// Unset means the default voice; set but empty means send no voice.
+	speechVoice := handlers.DefaultSpeechVoice
+	if v, ok := os.LookupEnv("WHAGENT_SPEECH_VOICE"); ok {
+		speechVoice = strings.TrimSpace(v)
+	}
 	sessionServer.SetSpeechClient(llmClient, handlers.SpeechConfig{
 		TranscriptionModel: getEnv("WHAGENT_SPEECH_TRANSCRIPTION_MODEL", handlers.DefaultSpeechTranscriptionModel),
 		RestrictProviders:  restrictSpeechProviders,
 		SpeechModel:        getEnv("WHAGENT_SPEECH_MODEL", handlers.DefaultSpeechModel),
-		Voice:              getEnv("WHAGENT_SPEECH_VOICE", handlers.DefaultSpeechVoice),
+		Voice:              speechVoice,
 		MaxChars:           speechMaxChars,
 	})
 	sessionServer.SetContextChainLimits(contextCacheCfg.ChainLimits())

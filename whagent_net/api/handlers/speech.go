@@ -38,13 +38,15 @@ const (
 	MaxSpeechMaxChars = 10000
 )
 
-// speechTranscriptionTimeout bounds the detached provider call and the
-// detached cost-record update.
-const speechTranscriptionTimeout = 60 * time.Second
+// speechRequestTimeout bounds the detached provider call and the detached
+// cost-record update both speech RPCs make.
+const speechRequestTimeout = 60 * time.Second
 
 // SpeechConfig holds the deployment's speech settings, both transcription
-// and spoken replies. MaxChars is the most code points one spoken reply
-// request carries; zero means DefaultSpeechMaxChars.
+// and spoken replies. SpeechModel zero means DefaultSpeechModel, MaxChars
+// zero means DefaultSpeechMaxChars, and Voice is sent as given: empty sends
+// no voice, so main.go supplies DefaultSpeechVoice when the variable is
+// unset.
 type SpeechConfig struct {
 	TranscriptionModel string
 	RestrictProviders  bool
@@ -92,17 +94,14 @@ func (s *SessionServer) TranscribeSpeech(ctx context.Context, req *pb.Transcribe
 		return nil, status.Error(codes.Internal, "speech usage store is not configured")
 	}
 
-	model := s.speechConfig.TranscriptionModel
-	if model == "" {
-		model = DefaultSpeechTranscriptionModel
-	}
+	model := s.effectiveTranscriptionModel()
 
 	rowID, err := s.speechStore.BeginRequest(ctx, sess.SessionID, caller, session.SpeechToText, model)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "record speech request: %v", err)
 	}
 
-	providerCtx, providerCancel := context.WithTimeout(context.WithoutCancel(ctx), speechTranscriptionTimeout)
+	providerCtx, providerCancel := speechProviderContext(ctx)
 	defer providerCancel()
 
 	result, transcribeErr := s.speechClient.Transcribe(providerCtx, llm.TranscriptionRequest{
@@ -113,18 +112,8 @@ func (s *SessionServer) TranscribeSpeech(ctx context.Context, req *pb.Transcribe
 	})
 
 	if transcribeErr != nil {
-		var speechErr *llm.SpeechError
-		notCharged := errors.As(transcribeErr, &speechErr) && speechErr.NotCharged
-		if notCharged {
-			s.finishSpeechRequest(ctx, rowID, true, nil, nil)
-		} else {
-			var generationID *string
-			if errors.As(transcribeErr, &speechErr) {
-				generationID = speechErr.GenerationID
-			}
-			s.finishSpeechRequest(ctx, rowID, false, generationID, nil)
-		}
-		return nil, s.speechProviderError(ctx, sess.SessionID, transcribeErr, providerCtx)
+		s.recordSpeechFailure(ctx, rowID, transcribeErr)
+		return nil, s.speechProviderError(ctx, sess.SessionID, transcribeErr, providerCtx, "speech transcription", model)
 	}
 
 	s.finishSpeechRequest(ctx, rowID, false, result.GenerationID, result.CostUSD)
@@ -136,12 +125,33 @@ func (s *SessionServer) TranscribeSpeech(ctx context.Context, req *pb.Transcribe
 	return &pb.TranscribeSpeechResponse{Text: text}, nil
 }
 
+// speechProviderContext detaches a provider call, and the record update
+// after it, from the caller's cancellation with its own limit.
+func speechProviderContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), speechRequestTimeout)
+}
+
+// recordSpeechFailure discards a request the provider is known not to have
+// charged, or settles the row with the generation id the failure carried.
+func (s *SessionServer) recordSpeechFailure(ctx context.Context, rowID uuid.UUID, err error) {
+	var speechErr *llm.SpeechError
+	if errors.As(err, &speechErr) && speechErr.NotCharged {
+		s.finishSpeechRequest(ctx, rowID, true, nil, nil)
+		return
+	}
+	var generationID *string
+	if errors.As(err, &speechErr) {
+		generationID = speechErr.GenerationID
+	}
+	s.finishSpeechRequest(ctx, rowID, false, generationID, nil)
+}
+
 // finishSpeechRequest discards a request the provider did not charge, or
 // settles the row with what the provider reported. It runs on a context
 // detached from the caller's cancellation so a disconnected caller still
 // leaves the real cost on the record.
 func (s *SessionServer) finishSpeechRequest(ctx context.Context, rowID uuid.UUID, discard bool, generationID *string, costUSD *float64) {
-	updateCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), speechTranscriptionTimeout)
+	updateCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), speechRequestTimeout)
 	defer cancel()
 
 	var err error
@@ -156,19 +166,21 @@ func (s *SessionServer) finishSpeechRequest(ctx context.Context, rowID uuid.UUID
 }
 
 // speechProviderError maps a provider failure to a gRPC status without
-// echoing audio, transcript or provider response bodies.
-func (s *SessionServer) speechProviderError(ctx context.Context, sessionID uuid.UUID, err error, providerCtx context.Context) error {
+// echoing audio, transcript or provider response bodies. label names the
+// operation and model is the effective model named when no provider
+// qualifies under the deployment's restriction.
+func (s *SessionServer) speechProviderError(ctx context.Context, sessionID uuid.UUID, err error, providerCtx context.Context, label, model string) error {
 	var speechErr *llm.SpeechError
 	if errors.As(err, &speechErr) && speechErr.NoQualifyingProvider {
-		logging.Get("speech").WarnContext(ctx, "speech transcription has no qualifying provider", "session_id", sessionID.String())
-		return status.Errorf(codes.FailedPrecondition, "no provider meeting the deployment's restriction serves the speech model %q", s.effectiveTranscriptionModel())
+		logging.Get("speech").WarnContext(ctx, label+" has no qualifying provider", "session_id", sessionID.String())
+		return status.Errorf(codes.FailedPrecondition, "no provider meeting the deployment's restriction serves the speech model %q", model)
 	}
 	if providerCtx.Err() == context.DeadlineExceeded || errors.Is(err, context.DeadlineExceeded) {
-		logging.Get("speech").WarnContext(ctx, "speech transcription timed out", "session_id", sessionID.String())
-		return status.Error(codes.DeadlineExceeded, "speech transcription timed out")
+		logging.Get("speech").WarnContext(ctx, label+" timed out", "session_id", sessionID.String())
+		return status.Errorf(codes.DeadlineExceeded, "%s timed out", label)
 	}
-	logging.Get("speech").WarnContext(ctx, "speech transcription failed", "session_id", sessionID.String(), "error", err)
-	return status.Error(codes.Unavailable, "speech transcription provider unavailable")
+	logging.Get("speech").WarnContext(ctx, label+" failed", "session_id", sessionID.String(), "error", err)
+	return status.Errorf(codes.Unavailable, "%s provider unavailable", label)
 }
 
 func (s *SessionServer) effectiveTranscriptionModel() string {
@@ -176,4 +188,18 @@ func (s *SessionServer) effectiveTranscriptionModel() string {
 		return s.speechConfig.TranscriptionModel
 	}
 	return DefaultSpeechTranscriptionModel
+}
+
+func (s *SessionServer) effectiveSpeechModel() string {
+	if s.speechConfig.SpeechModel != "" {
+		return s.speechConfig.SpeechModel
+	}
+	return DefaultSpeechModel
+}
+
+func (s *SessionServer) effectiveSpeechMaxChars() int {
+	if s.speechConfig.MaxChars > 0 {
+		return s.speechConfig.MaxChars
+	}
+	return DefaultSpeechMaxChars
 }

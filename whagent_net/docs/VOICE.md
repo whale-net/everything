@@ -122,3 +122,56 @@ timeout. If the ingress is nginx, set
 `nginx.ingress.kubernetes.io/proxy-body-size: 16m` and
 `nginx.ingress.kubernetes.io/proxy-read-timeout: 90s`. Production is not
 changed by this route; the release-check task has a person verify it.
+
+## Speaking a reply
+
+`SpeakReply` on `api` (browser → `ui`'s same-origin speech route → gRPC
+`SpeakReply` → `llm.Client.Synthesize` → OpenRouter `audio/speech`) reads
+aloud a stored assistant reply. The request names the session, the event id
+and a code-point offset, and carries no text: `api` derives the words to
+speak from the stored reply, so a caller cannot have arbitrary text spoken.
+
+Access rules are exactly `ReadTranscript`'s: a missing identity, unknown
+session, malformed id or a private session the caller cannot read gets the
+same NOT_FOUND answer reading the transcript would get. It is a read, so a
+session that has ended or been archived can still be listened to, and any
+reader who may read the session may listen; the reader is the payer on the
+`speech_usage` row. The event named must be an assistant message that is a
+reply: a user message, tool event, tool-only message, unknown event id or
+an event of another session is NOT_FOUND.
+
+`speechtext.Text` decides what is spoken. Only assistant replies qualify,
+including tool-loop messages with text and accepted typed JSON results.
+Code blocks, tables and raw HTML are not read: each says what is on screen
+("Code is on screen.", "A table is on screen.", "A result is on screen.",
+"Sources are on screen.") and link addresses are replaced with "link".
+Formatting symbols are dropped, and headings, paragraphs and list items end
+with a pause.
+
+`speechtext.NextPart` splits the spoken text into parts of at most
+`WHAGENT_SPEECH_MAX_CHARS` code points, at a paragraph, sentence or word
+boundary, cutting mid-word only when one word is longer than the limit. The
+request's offset counts code points into the spoken text (0 is the start);
+the response carries the audio, its MIME type, the offset to pass next and
+`done`. One call makes one provider request for one part, with the provider
+call and the row update detached from the caller's cancellation and limited
+to 60 seconds. The server never generates ahead and keeps no audio, so a
+listener who stops stops the spend at the next call. A bad offset is
+INVALID_ARGUMENT.
+
+Settings are `WHAGENT_SPEECH_MODEL` (default `hexgrad/kokoro-82m`),
+`WHAGENT_SPEECH_VOICE` (default `af_heart`; voices belong to a model, so
+change both together, and an empty value sends no voice) and
+`WHAGENT_SPEECH_MAX_CHARS` (default 1000, allowed 100 to 10000). There is
+one voice for everyone and no picker. `WHAGENT_SPEECH_RESTRICT_PROVIDERS`
+adds OpenRouter's `provider.zdr` restriction to the synthesis request just
+as it does to transcription.
+
+Each call opens a `speech_usage` row with direction `text_to_speech`, the
+reader as payer and a NULL cost before the provider call. Synthesis reports
+no cost, so the row keeps a NULL cost and the provider's generation id
+until the worker's unknown-cost pass fills the cost in later (see "Cost
+records" and "Unknown cost log"). A 4xx from the provider removes the row;
+a 5xx, timeout or dropped caller keeps one NULL-cost row. Provider failures
+map to FAILED_PRECONDITION (no qualifying provider), DEADLINE_EXCEEDED or
+UNAVAILABLE, and logs carry no audio or reply text.

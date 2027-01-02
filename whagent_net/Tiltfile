@@ -247,10 +247,14 @@ whagent_api_admin_role = os.environ.get('WHAGENT_API_ADMIN_ROLE', '')
 # with AUTH_MODE=none exercises the editor instead of 403ing.
 whagent_agent_admin_role = os.environ.get('WHAGENT_AGENT_ADMIN_ROLE', 'whagent-agents-admin')
 
-# Transcription model and provider restriction for api's TranscribeSpeech
-# (ENV.md "LLM provider"). Empty/invalid values are api's startup decision.
+# Speech models, voice and provider restriction for api's TranscribeSpeech and
+# SpeakReply (ENV.md "LLM provider"). Empty/invalid values are api's startup
+# decision; an empty voice value sends no voice.
 whagent_speech_transcription_model = os.environ.get('WHAGENT_SPEECH_TRANSCRIPTION_MODEL', 'openai/whisper-large-v3-turbo')
 whagent_speech_restrict_providers = os.environ.get('WHAGENT_SPEECH_RESTRICT_PROVIDERS', 'false')
+whagent_speech_model = os.environ.get('WHAGENT_SPEECH_MODEL', 'hexgrad/kokoro-82m')
+whagent_speech_voice = os.environ.get('WHAGENT_SPEECH_VOICE', 'af_heart')
+whagent_speech_max_chars = os.environ.get('WHAGENT_SPEECH_MAX_CHARS', '1000')
 
 # ===========================
 # ASS link-acceptance URL (issue #2646, FR1 "Link ASS identity")
@@ -427,6 +431,12 @@ spec:
           value: "{whagent_speech_transcription_model}"
         - name: WHAGENT_SPEECH_RESTRICT_PROVIDERS
           value: "{whagent_speech_restrict_providers}"
+        - name: WHAGENT_SPEECH_MODEL
+          value: "{whagent_speech_model}"
+        - name: WHAGENT_SPEECH_VOICE
+          value: "{whagent_speech_voice}"
+        - name: WHAGENT_SPEECH_MAX_CHARS
+          value: "{whagent_speech_max_chars}"
         - name: OTEL_EXPORTER_OTLP_ENDPOINT
           value: "{otel_endpoint}"
 """.format(
@@ -445,6 +455,9 @@ spec:
         whagent_api_admin_role=whagent_api_admin_role,
         whagent_speech_transcription_model=whagent_speech_transcription_model,
         whagent_speech_restrict_providers=whagent_speech_restrict_providers,
+        whagent_speech_model=whagent_speech_model,
+        whagent_speech_voice=whagent_speech_voice,
+        whagent_speech_max_chars=whagent_speech_max_chars,
         otel_endpoint=otel_endpoint,
     )))
 
