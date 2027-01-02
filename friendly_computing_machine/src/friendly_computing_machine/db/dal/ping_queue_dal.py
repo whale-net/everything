@@ -8,6 +8,9 @@ from enum import StrEnum
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, func, select
 
+from friendly_computing_machine.src.friendly_computing_machine.db.dal.ping_queue_edit_dal import (
+    bump_redraw_version,
+)
 from friendly_computing_machine.src.friendly_computing_machine.db.util import (
     SessionManager,
 )
@@ -234,6 +237,7 @@ def set_queue_message(queue_id: int, message_ts: str, session: Session | None = 
             logger.warning("set_queue_message for unknown queue %s", queue_id)
             return
         queue.slack_message_ts = message_ts
+        bump_redraw_version(owned, queue)
         owned.commit()
 
 
@@ -258,6 +262,7 @@ def join_queue_atomic(
             if past_close and queue.closed_at is None:
                 queue.closed_at = now
                 queue.close_reason = "expired"
+                bump_redraw_version(owned, queue)
                 owned.commit()
             snap = _snapshot_for_caller(owned, queue_id, session)
             return JoinOutcome.NOT_OPEN, snap, False
@@ -277,6 +282,7 @@ def join_queue_atomic(
                 existing.eta_at = eta_at
                 existing.eta_note = eta_note
                 existing.eta_pinged_at = None
+                bump_redraw_version(owned, queue)
                 owned.commit()
                 snap = _snapshot_for_caller(owned, queue_id, session)
                 return JoinOutcome.ETA_UPDATED, snap, False
@@ -323,6 +329,7 @@ def join_queue_atomic(
             queue.closed_at = now
             queue.close_reason = "full"
             just_filled = True
+        bump_redraw_version(owned, queue)
         try:
             owned.commit()
         except IntegrityError:
@@ -398,6 +405,7 @@ def withdraw_queue(
                 snap = _snapshot_for_caller(owned, queue_id, session)
                 return WithdrawOutcome.CLOSED, snap, False
             signup.withdrawn_at = now
+        bump_redraw_version(owned, queue)
         owned.commit()
         snap = _snapshot_for_caller(owned, queue_id, session)
         return WithdrawOutcome.WITHDRAWN, snap, reopened
@@ -433,6 +441,7 @@ def claim_reping(
             return RepingOutcome.TOO_LATE, snap
         queue.repinged_at = now
         queue.repinged_by_slack_user_id = actor_user_id
+        bump_redraw_version(owned, queue)
         owned.commit()
         snap = _snapshot_for_caller(owned, queue_id, session)
         return RepingOutcome.ALLOWED, snap
@@ -456,6 +465,7 @@ def record_decline(
             if past_close and queue.closed_at is None:
                 queue.closed_at = now
                 queue.close_reason = "expired"
+                bump_redraw_version(owned, queue)
                 owned.commit()
             snap = _snapshot_for_caller(owned, queue_id, session)
             return DeclineOutcome.CLOSED, snap
@@ -488,6 +498,7 @@ def record_decline(
                 created_at=now,
             )
         )
+        bump_redraw_version(owned, queue)
         try:
             owned.commit()
         except IntegrityError:
@@ -512,12 +523,14 @@ def record_late_interest(
             owned.rollback()
             return LateInterestOutcome.NOT_FOUND, None
         past_close = not (_as_aware(queue.close_at) > _as_aware(now))
+        stamped_expired = False
         if queue.closed_at is None:
             if not past_close:
                 snap = _snapshot_for_caller(owned, queue_id, session)
                 return LateInterestOutcome.NOT_CLOSED, snap
             queue.closed_at = now
             queue.close_reason = "expired"
+            stamped_expired = True
         existing = owned.exec(
             select(PingQueueLateInterest).where(
                 PingQueueLateInterest.queue_id == queue_id,
@@ -526,7 +539,8 @@ def record_late_interest(
             )
         ).first()
         if existing is not None:
-            if past_close:
+            if stamped_expired:
+                bump_redraw_version(owned, queue)
                 owned.commit()
             snap = _snapshot_for_caller(owned, queue_id, session)
             return LateInterestOutcome.ALREADY_RECORDED, snap
@@ -538,6 +552,7 @@ def record_late_interest(
                 created_at=now,
             )
         )
+        bump_redraw_version(owned, queue)
         try:
             owned.commit()
         except IntegrityError:
@@ -556,14 +571,21 @@ def close_queue(
     session: Session | None = None,
 ) -> PingQueue | None:
     with SessionManager(session) as owned:
-        queue = owned.get(PingQueue, queue_id)
+        queue = _lock_queue(owned, queue_id)
         if queue is None:
+            owned.rollback()
             return None
         if queue.closed_at is None:
-            queue.closed_at = now
-            queue.close_reason = reason
-            owned.commit()
-            owned.refresh(queue)
+            if reason == "expired" and _as_aware(queue.close_at) > _as_aware(now):
+                # Reopened or extended after the caller read it; nothing to close.
+                owned.rollback()
+                owned.refresh(queue)
+            else:
+                queue.closed_at = now
+                queue.close_reason = reason
+                bump_redraw_version(owned, queue)
+                owned.commit()
+                owned.refresh(queue)
         owned.expunge(queue)
         return queue
 

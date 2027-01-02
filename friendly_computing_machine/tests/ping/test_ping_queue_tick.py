@@ -31,8 +31,10 @@ from friendly_computing_machine.src.friendly_computing_machine.models.ping impor
     PingQueueDecline,
     PingQueueLateInterest,
     PingQueueMention,
+    PingQueueMessageEdit,
     PingQueueSignup,
     PingQueueTag,
+    SlackEditWait,
 )
 from friendly_computing_machine.src.friendly_computing_machine.temporal.ping_queue.activity import (
     tick_ping_queues,
@@ -64,6 +66,8 @@ def db(monkeypatch):
             PingQueueSignup.__table__,
             PingQueueTag.__table__,
             PingQueueMention.__table__,
+            PingQueueMessageEdit.__table__,
+            SlackEditWait.__table__,
         ],
     )
     monkeypatch.setitem(db_util.__GLOBALS, "engine", engine)
@@ -143,15 +147,16 @@ def test_tick_continues_after_one_queue_fails(db, caplog):
             raise RuntimeError("ratelimited")
 
     client.chat_update.side_effect = chat_update
-    with caplog.at_level(logging.ERROR):
+    with caplog.at_level(logging.WARNING):
         tick_ping_queues(client, NOW + datetime.timedelta(minutes=1))
 
     assert [c.kwargs["ts"] for c in client.chat_update.call_args_list] == [
         "111.222",
         "333.444",
     ]
-    errors = [r for r in caplog.records if r.levelno == logging.ERROR]
-    assert len(errors) == 1
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1
+    assert "reason=" in warnings[0].getMessage()
 
 
 def test_tick_closes_due_queue_as_expired(db):

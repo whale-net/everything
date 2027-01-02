@@ -101,8 +101,10 @@ from friendly_computing_machine.src.friendly_computing_machine.models.ping impor
     PingQueueDecline,
     PingQueueLateInterest,
     PingQueueMention,
+    PingQueueMessageEdit,
     PingQueueSignup,
     PingQueueTag,
+    SlackEditWait,
 )
 from friendly_computing_machine.src.friendly_computing_machine.models.slack import (  # noqa: E402
     SlackChannel,
@@ -164,6 +166,8 @@ def db_engine(monkeypatch):
             PingQueueSignup.__table__,
             PingQueueTag.__table__,
             PingQueueMention.__table__,
+            PingQueueMessageEdit.__table__,
+            SlackEditWait.__table__,
             SlackKeycloakIdentity.__table__,
             SlackLinkToken.__table__,
         ],
@@ -400,13 +404,19 @@ def test_uninstall_and_revocation_evict_cache_and_workers_skip_with_warning(
     updated_with_tokens: list[tuple[str, str]] = []
     real_get_client = bot_app.get_slack_web_client
 
+    class _RecordingClient:
+        def __init__(self, token):
+            self.token = token
+
+        def chat_update(self, **kwargs):
+            updated_with_tokens.append((self.token, kwargs["channel"]))
+            return {"ok": True}
+
     def spy_get_client(team_id=None):
         client = real_get_client(team_id)
-        if client is not None:
-            def _record_update(**kwargs):
-                updated_with_tokens.append((client.token, kwargs["channel"]))
-            monkeypatch.setattr(client, "chat_update", _record_update)
-        return client
+        if client is None:
+            return None
+        return _RecordingClient(client.token)
 
     monkeypatch.setattr(ping_queue_activity, "get_slack_web_client", spy_get_client)
     caplog.clear()
