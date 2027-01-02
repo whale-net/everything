@@ -8,7 +8,8 @@ import (
 )
 
 // Mount registers the orb's routes under opts.PathPrefix on mux and returns
-// the Assistant that renders its button.
+// the Assistant that renders its button. Every route checks the orb applies
+// before it does anything else.
 func Mount(mux *http.ServeMux, opts Options) (*Assistant, error) {
 	if !strings.HasPrefix(opts.PathPrefix, "/") || strings.HasSuffix(opts.PathPrefix, "/") {
 		return nil, errors.New("embed: PathPrefix must start with / and not end with /")
@@ -21,6 +22,7 @@ func Mount(mux *http.ServeMux, opts Options) (*Assistant, error) {
 	}
 	a := &Assistant{opts: opts}
 	mux.HandleFunc("GET "+opts.PathPrefix+"/panel", a.handlePanel)
+	mux.HandleFunc("GET "+opts.PathPrefix+"/panel/close", a.handleClose)
 	return a, nil
 }
 
@@ -31,7 +33,16 @@ func (a *Assistant) handlePanel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	if err := orbPanel(a.opts.StandingNotice).Render(r.Context(), w); err != nil {
+	if err := orbPanel(a.opts.PathPrefix, a.opts.StandingNotice).Render(r.Context(), w); err != nil {
 		slog.ErrorContext(r.Context(), "embed: render panel", "err", err)
 	}
+}
+
+// handleClose empties the panel. It reads nothing, so it makes no whagent call.
+func (a *Assistant) handleClose(w http.ResponseWriter, r *http.Request) {
+	if _, ok := a.admit(r); !ok {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
 }
