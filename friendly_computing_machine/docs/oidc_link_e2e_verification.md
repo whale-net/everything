@@ -1,13 +1,13 @@
 # OIDC identity link — production verification runbook
 
-> **Runbook status: WRITTEN, NOT YET EXECUTED.**
+> **Runbook status: EXECUTED — supervised production run on 2027-01-02, passed.**
 >
 > These instructions are complete and checked against the code they cite, but
 > finishing them is **not permission to start**. The supervised production run
-> is a separate, person-only task, and every value in
-> [the blank evidence form](#k-blank-evidence-form) stays blank until a person
-> has done that run and reported the results. A dry run, a Tilt run or a guess
-> must never be recorded; see [What does not count as evidence](#what-does-not-count-as-evidence).
+> is a separate, person-only task; its result is recorded in
+> [the evidence form](#k-evidence-form), which a person approved before
+> publishing. A dry run, a Tilt run or a guess is never evidence and must never
+> be recorded; see [What does not count as evidence](#what-does-not-count-as-evidence).
 
 This runbook proves, in one supervised production run, that an AI session
 started from a Slack mention by a Slack user who is **already** linked to a
@@ -377,7 +377,7 @@ created for it.
   intentional changes.
 - Skip [I](#i-if-it-failed-or-could-not-be-judged).
 - Tell the requester it is now standing.
-- Fill in the publisher's copy of `K. Blank evidence form` only from
+- Fill in the publisher's copy of `K. Evidence form` only from
   results a person reports; a person approves the record before it is
   published.
 
@@ -441,32 +441,32 @@ A section usable on its own after a pass.
    and [H](#h-if-it-passed) or [I](#i-if-it-failed-or-could-not-be-judged)
    according to the result.
 
-## K. Blank evidence form
+## K. Evidence form
 
-**This section has not been filled in.** No run has happened yet, so every
-value below is blank. Allowed fields only; checks that did not apply are marked
-`not applicable`.
+This form records the supervised production run of 2027-01-02 (passed). A
+person approved the record before publishing. Allowed fields only; checks that
+did not apply are marked `not applicable`.
 
 | Field | Value |
 |---|---|
-| Run date (UTC) | |
-| Result (passed / failed / could not be judged) | |
-| How the permission was found (on / off) | |
-| How it was left (on / off) | |
-| After a pass: saved where releases keep it (yes / no / not applicable) | |
-| Other entries still listed after each change (yes / no / not applicable) | |
-| whagent-net's refusal confirmed after removal (yes / no / not applicable) | |
-| Participants' waiting requests ended (yes / no / not applicable) | |
+| Run date (UTC) | 2027-01-02 |
+| Result (passed / failed / could not be judged) | passed |
+| How the permission was found (on / off) | on |
+| How it was left (on / off) | on |
+| After a pass: saved where releases keep it (yes / no / not applicable) | not checked |
+| Other entries still listed after each change (yes / no / not applicable) | not applicable |
+| whagent-net's refusal confirmed after removal (yes / no / not applicable) | not applicable |
+| Participants' waiting requests ended (yes / no / not applicable) | not applicable |
 | Overrun (yes / no) | |
 
 | Comparison | Matched? (yes / no / not seen / not applicable) |
 |---|---|
-| Ran-as issuer | |
-| Ran-as subject | |
-| Ran-as kind | |
-| Started-by issuer | |
-| Started-by subject | |
-| Started-by kind | |
+| Ran-as issuer | yes |
+| Ran-as subject | yes |
+| Ran-as kind | yes |
+| Started-by issuer | yes |
+| Started-by subject | yes |
+| Started-by kind | yes |
 
 Where "ran-as" is `on_behalf_of_*` (the linked human) and "started-by" is
 `subject_*` (FCM's service identity).
