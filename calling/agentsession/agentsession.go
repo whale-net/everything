@@ -16,8 +16,12 @@ import (
 // dropped, so no caller can log it.
 var ErrRefused = errors.New("calling/agentsession: session refused")
 
-// ErrNotImplemented marks a method whose body lands in a later phase.
-var ErrNotImplemented = errors.New("calling/agentsession: not implemented")
+// ErrUnreadable is returned when the agent definition could not be read or
+// had no privacy setting to read.
+var ErrUnreadable = errors.New("calling/agentsession: agent could not be read")
+
+// ErrStopFailed is returned when whagent-net did not confirm a stop.
+var ErrStopFailed = errors.New("calling/agentsession: stop failed")
 
 // Identity is a Keycloak subject: the issuer and the subject together.
 type Identity struct {
@@ -38,23 +42,34 @@ func New(conn grpc.ClientConnInterface) *Client {
 // SessionsPrivate reports whether agentID's sessions are private, by reading
 // the current agent definition with GetAgent.
 func (c *Client) SessionsPrivate(ctx context.Context, agentID string) (bool, error) {
-	_ = ctx
-	_ = agentID
-	return false, ErrNotImplemented
+	resp, err := c.rpc.GetAgent(ctx, &whagentpb.GetAgentRequest{AgentId: agentID})
+	if err != nil || resp.GetCurrent() == nil {
+		return false, ErrUnreadable
+	}
+	return resp.GetCurrent().GetPrivateSessions(), nil
 }
 
 // StartTestSession starts a session for agentID that acts as tester, and
 // returns the new session's id.
 func (c *Client) StartTestSession(ctx context.Context, agentID string, tester Identity) (string, error) {
-	_ = ctx
-	_ = agentID
-	_ = tester
-	return "", ErrNotImplemented
+	resp, err := c.rpc.StartSession(ctx, &whagentpb.StartSessionRequest{
+		AgentId: agentID,
+		OnBehalfOf: &whagentpb.Subject{
+			Iss:  tester.Iss,
+			Sub:  tester.Sub,
+			Kind: whagentpb.SubjectKind_SUBJECT_KIND_HUMAN,
+		},
+	})
+	if err != nil || resp.GetSession().GetSessionId() == "" {
+		return "", ErrRefused
+	}
+	return resp.GetSession().GetSessionId(), nil
 }
 
 // StopSession stops sessionID.
 func (c *Client) StopSession(ctx context.Context, sessionID string) error {
-	_ = ctx
-	_ = sessionID
-	return ErrNotImplemented
+	if _, err := c.rpc.StopSession(ctx, &whagentpb.StopSessionRequest{SessionId: sessionID}); err != nil {
+		return ErrStopFailed
+	}
+	return nil
 }
