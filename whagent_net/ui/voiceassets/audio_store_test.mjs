@@ -297,6 +297,52 @@ test("without IndexedDB the store reports memory-only and still works for the pa
   assert.equal(await store.get("recording", "mem-1"), null);
 });
 
+test("an optional meta object round-trips beside the audio for reply entries", async () => {
+  const idb = createFakeIndexedDB();
+  const clock = makeClock();
+  const store = openAudioStore({
+    userKey: "https://issuer|alice",
+    now: clock.now,
+    indexedDB: idb,
+  });
+
+  await store.put({
+    kind: "reply",
+    key: "event-1:0",
+    sessionId: "sess-1",
+    blob: blobOf("audio/mpeg"),
+    mimeType: "audio/mpeg",
+    meta: { nextOffset: 10, done: false },
+  });
+  await store.put({
+    kind: "recording",
+    key: "take-1",
+    sessionId: "sess-1",
+    blob: blobOf("audio/webm"),
+    mimeType: "audio/webm",
+  });
+
+  const reply = await store.get("reply", "event-1:0");
+  assert.deepEqual(reply.meta, { nextOffset: 10, done: false });
+  const recording = await store.get("recording", "take-1");
+  assert.equal(recording.meta, undefined, "recording entries are unchanged");
+
+  clock.advance(12 * HOUR);
+  await store.put({
+    kind: "reply",
+    key: "event-1:0",
+    sessionId: "sess-1",
+    blob: blobOf("audio/mpeg", 32),
+    mimeType: "audio/mpeg",
+    meta: { nextOffset: 20, done: true },
+  });
+  const rewritten = await store.get("reply", "event-1:0");
+  assert.deepEqual(rewritten.meta, { nextOffset: 20, done: true });
+
+  clock.advance(12 * HOUR);
+  assert.equal(await store.get("reply", "event-1:0"), null, "meta follows the audio expiry");
+});
+
 let failed = 0;
 for (const { name, fn } of tests) {
   try {

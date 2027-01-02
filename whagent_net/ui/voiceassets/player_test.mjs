@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 
+import { AUDIO_DB_NAME, openAudioStore } from "./audio_store.js";
+import { createFakeIndexedDB } from "./fake_indexeddb.mjs";
 import {
   PLAYER_STATES,
   PLAYBACK_OUTCOMES,
@@ -403,6 +405,7 @@ function buildPlayerHarness(options = {}) {
   const calls = [];
   const createdUrls = [];
   const revokedUrls = [];
+  const urlBlobs = new Map();
   const controllers = [];
   let urlSeq = 0;
 
@@ -434,20 +437,33 @@ function buildPlayerHarness(options = {}) {
     }
   }
 
+  const clock =
+    typeof options.clock === "function"
+      ? options.clock
+      : () => (timers ? timers.now : 1_000_000);
+
   const player = createPlayer({
     audio,
     sessionId: options.sessionId || "sess-1",
     document: doc,
     fetch: fetchFn,
-    clock: () => (timers ? timers.now : 1_000_000),
+    clock,
     AbortController: FakeAbortController,
     ...(timers
       ? { setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout }
       : {}),
-    createObjectURL() {
+    ...(Object.prototype.hasOwnProperty.call(options, "audioStore")
+      ? { audioStore: options.audioStore }
+      : {}),
+    ...(options.userKey !== undefined ? { userKey: options.userKey } : {}),
+    ...(Object.prototype.hasOwnProperty.call(options, "indexedDB")
+      ? { indexedDB: options.indexedDB }
+      : {}),
+    createObjectURL(blob) {
       urlSeq += 1;
       const url = `blob:reply-part-${urlSeq}`;
       createdUrls.push(url);
+      urlBlobs.set(url, blob);
       return url;
     },
     revokeObjectURL(url) {
@@ -464,6 +480,7 @@ function buildPlayerHarness(options = {}) {
     audio,
     calls,
     createdUrls,
+    urlBlobs,
     revokedUrls,
     controllers,
     outcomes,
@@ -1078,6 +1095,290 @@ test("the message and Retry survive a transcript update and the reply text is un
     1,
     "failure is reported once",
   );
+});
+
+function makeReplayClock(start = 1_000_000) {
+  const clock = { ms: start };
+  return {
+    now: () => clock.ms,
+    advance(ms) {
+      clock.ms += ms;
+    },
+  };
+}
+
+async function settleStore() {
+  for (let i = 0; i < 6; i += 1) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+}
+
+function replyEntryRows(idb) {
+  const db = idb.databases.get(AUDIO_DB_NAME);
+  if (!db) return new Map();
+  const store = db.objectStores.get("entries");
+  return store ? store.rows : new Map();
+}
+
+function replySpeechResponse(offset, nextOffset, done) {
+  return speechResponse({ nextOffset, done, body: `part-${offset}` });
+}
+
+function repliedOffsets(calls) {
+  return calls.map((call) => JSON.parse(call.init.body).offset);
+}
+
+function heardPartBodies(h, fromIndex = 0) {
+  return h.audio.srcHistory.slice(fromIndex).map((url) => {
+    const blob = h.urlBlobs.get(url);
+    return blob && blob.fakeBlob;
+  });
+}
+
+async function playThreePartsToEnd(h, button) {
+  const before = h.calls.length;
+  clickButton(h.doc, button);
+  await settleStore();
+  h.calls[before].resolve(replySpeechResponse(0, 10, false));
+  await settleStore();
+  h.calls[before + 1].resolve(replySpeechResponse(10, 20, false));
+  await settleStore();
+  h.audio.emit("ended");
+  await settleStore();
+  h.calls[before + 2].resolve(replySpeechResponse(20, 30, true));
+  await settleStore();
+  h.audio.emit("ended");
+  await settleStore();
+  h.audio.emit("ended");
+  await settleStore();
+  assert.equal(h.player.getState(), PLAYER_STATES.IDLE);
+  assert.equal(h.calls.length, before + 3);
+}
+
+async function replayStoredThreeParts(h, button) {
+  const before = h.calls.length;
+  const heardBefore = h.audio.srcHistory.length;
+  clickButton(h.doc, button);
+  for (let i = 0; i < 3; i += 1) {
+    await settleStore();
+    h.audio.emit("ended");
+  }
+  await settleStore();
+  assert.equal(h.calls.length, before, "a stored reply is replayed with zero requests");
+  assert.equal(h.player.getState(), PLAYER_STATES.IDLE);
+  assert.equal(h.audio.srcHistory.length, heardBefore + 3);
+  return heardBefore;
+}
+
+test("a reply played to the end replays from the browser store with zero requests, including after a reload", async () => {
+  const idb = createFakeIndexedDB();
+  const clock = makeReplayClock();
+  const userKey = "https://issuer|replay-zero";
+  const store = openAudioStore({ userKey, now: clock.now, indexedDB: idb });
+  await store.put({
+    kind: "recording",
+    key: "take-1",
+    sessionId: "sess-1",
+    blob: { fakeBlob: "recording-bytes", type: "audio/webm" },
+    mimeType: "audio/webm",
+  });
+
+  const h = buildPlayerHarness({
+    eventIds: ["e-zero"],
+    userKey,
+    indexedDB: idb,
+    clock: clock.now,
+  });
+  const button = h.buttons[0];
+  await playThreePartsToEnd(h, button);
+  const heardBefore = await replayStoredThreeParts(h, button);
+  assert.deepEqual(heardPartBodies(h, heardBefore), ["part-0", "part-10", "part-20"]);
+
+  const recording = await store.get("recording", "take-1");
+  assert.ok(recording, "recordings are left untouched by reply replay");
+  assert.equal(recording.blob.fakeBlob, "recording-bytes");
+
+  h.player.dispose();
+  const reloaded = buildPlayerHarness({
+    eventIds: ["e-zero"],
+    userKey,
+    indexedDB: idb,
+    clock: clock.now,
+  });
+  await replayStoredThreeParts(reloaded, reloaded.buttons[0]);
+  assert.deepEqual(heardPartBodies(reloaded), ["part-0", "part-10", "part-20"]);
+});
+
+test("kept reply audio expires after 24 hours and is never returned then", async () => {
+  const idb = createFakeIndexedDB();
+  const clock = makeReplayClock();
+  const userKey = "https://issuer|replay-expiry";
+  const h = buildPlayerHarness({
+    eventIds: ["e-expiry"],
+    userKey,
+    indexedDB: idb,
+    clock: clock.now,
+  });
+  const button = h.buttons[0];
+  await playThreePartsToEnd(h, button);
+  assert.equal(replyEntryRows(idb).size, 3);
+
+  clock.advance(24 * 60 * 60 * 1000);
+  const before = h.calls.length;
+  const heardBefore = h.audio.srcHistory.length;
+  clickButton(h.doc, button);
+  await settleStore();
+  assert.equal(h.calls.length, before + 1, "expired audio must be requested again");
+  assert.deepEqual(repliedOffsets(h.calls.slice(before)), [0]);
+  assert.equal(heardPartBodies(h, heardBefore).length, 0, "no old audio plays");
+});
+
+test("only a missing part is requested on replay and all three are still heard in order", async () => {
+  const idb = createFakeIndexedDB();
+  const clock = makeReplayClock();
+  const userKey = "https://issuer|replay-partial";
+  const h = buildPlayerHarness({
+    eventIds: ["e-partial"],
+    userKey,
+    indexedDB: idb,
+    clock: clock.now,
+  });
+  const button = h.buttons[0];
+  await playThreePartsToEnd(h, button);
+
+  const store = openAudioStore({ userKey, now: clock.now, indexedDB: idb });
+  await store.remove("reply", "e-partial:10");
+  assert.equal(replyEntryRows(idb).size, 2, "only part 2 is gone");
+
+  const before = h.calls.length;
+  const heardBefore = h.audio.srcHistory.length;
+  clickButton(h.doc, button);
+  await settleStore();
+  assert.equal(h.calls.length, before + 1);
+  assert.deepEqual(repliedOffsets(h.calls.slice(before)), [10]);
+
+  h.calls[before].resolve(speechResponse({ nextOffset: 20, done: false, body: "part-10-fresh" }));
+  await settleStore();
+  h.audio.emit("ended");
+  await settleStore();
+  h.audio.emit("ended");
+  await settleStore();
+  h.audio.emit("ended");
+  await settleStore();
+
+  assert.equal(h.calls.length, before + 1, "the other parts were never requested");
+  assert.equal(h.player.getState(), PLAYER_STATES.IDLE);
+  assert.deepEqual(heardPartBodies(h, heardBefore), [
+    "part-0",
+    "part-10-fresh",
+    "part-20",
+  ]);
+});
+
+test("a replay at hour 23 does not keep the audio past hour 24", async () => {
+  const idb = createFakeIndexedDB();
+  const clock = makeReplayClock();
+  const userKey = "https://issuer|replay-hour23";
+  const h = buildPlayerHarness({
+    eventIds: ["e-hour23"],
+    userKey,
+    indexedDB: idb,
+    clock: clock.now,
+  });
+  const button = h.buttons[0];
+  await playThreePartsToEnd(h, button);
+
+  clock.advance(23 * 60 * 60 * 1000);
+  await replayStoredThreeParts(h, button);
+  assert.equal(replyEntryRows(idb).size, 3, "the hour-23 replay rewrote nothing");
+
+  clock.advance(60 * 60 * 1000);
+  const before = h.calls.length;
+  clickButton(h.doc, button);
+  await settleStore();
+  assert.equal(h.calls.length, before + 1, "audio expired on time despite the replay");
+  assert.deepEqual(repliedOffsets(h.calls.slice(before)), [0]);
+});
+
+test("a store that rejects every write and a store without IndexedDB never interrupt playback", async () => {
+  const idb = createFakeIndexedDB();
+  const clock = makeReplayClock();
+  const userKey = "https://issuer|replay-reject";
+  const base = openAudioStore({ userKey, now: clock.now, indexedDB: idb });
+  const rejecting = {
+    ...base,
+    put: () => Promise.reject(new Error("quota full")),
+  };
+  const rejectingHarness = buildPlayerHarness({
+    eventIds: ["e-reject"],
+    audioStore: rejecting,
+    clock: clock.now,
+  });
+  await playThreePartsToEnd(rejectingHarness, rejectingHarness.buttons[0]);
+  assert.deepEqual(rejectingHarness.outcomes, [
+    { eventId: "e-reject", outcome: PLAYBACK_OUTCOMES.FINISHED },
+  ]);
+  await playThreePartsToEnd(rejectingHarness, rejectingHarness.buttons[0]);
+  assert.equal(replyEntryRows(idb).size, 0, "nothing was stored by the rejecting store");
+
+  const memoryHarness = buildPlayerHarness({
+    eventIds: ["e-memory"],
+    userKey: "https://issuer|replay-memory",
+    indexedDB: null,
+    clock: clock.now,
+  });
+  await playThreePartsToEnd(memoryHarness, memoryHarness.buttons[0]);
+  await replayStoredThreeParts(memoryHarness, memoryHarness.buttons[0]);
+});
+
+test("another user's player and another tab's sign-out never reuse kept reply audio", async () => {
+  const idb = createFakeIndexedDB();
+  const clock = makeReplayClock();
+  const aliceKey = "https://issuer|replay-alice";
+
+  const alice = buildPlayerHarness({
+    eventIds: ["e-alice"],
+    userKey: aliceKey,
+    indexedDB: idb,
+    clock: clock.now,
+  });
+  await playThreePartsToEnd(alice, alice.buttons[0]);
+
+  const bob = buildPlayerHarness({
+    eventIds: ["e-alice"],
+    userKey: "https://issuer|replay-bob",
+    indexedDB: idb,
+    clock: clock.now,
+  });
+  const before = bob.calls.length;
+  clickButton(bob.doc, bob.buttons[0]);
+  await settleStore();
+  assert.equal(bob.calls.length, before + 1, "bob's player requests the reply again");
+  assert.deepEqual(repliedOffsets(bob.calls.slice(before)), [0]);
+  await settleStore();
+  assert.equal(replyEntryRows(idb).size, 0, "the previous user's audio is gone");
+
+  const memoryAlice = buildPlayerHarness({
+    eventIds: ["e-signout"],
+    userKey: "https://issuer|replay-signout",
+    indexedDB: null,
+    clock: clock.now,
+  });
+  const button = memoryAlice.buttons[0];
+  await playThreePartsToEnd(memoryAlice, button);
+  clickButton(memoryAlice.doc, button);
+  await settleStore();
+  assert.equal(memoryAlice.player.getState(), PLAYER_STATES.PLAYING);
+
+  memoryAlice.doc.emitEvent("voice:audio-clear");
+  assert.equal(memoryAlice.player.getState(), PLAYER_STATES.IDLE, "sign-out stops playback");
+  assert.equal(
+    memoryAlice.outcomes[memoryAlice.outcomes.length - 1].outcome,
+    PLAYBACK_OUTCOMES.STOPPED,
+  );
+  await settleStore();
+
+  await playThreePartsToEnd(memoryAlice, button);
 });
 
 let failed = 0;
