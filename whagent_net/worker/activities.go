@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"go.temporal.io/sdk/activity"
 
 	"github.com/whale-net/everything/libs/go/logging"
 	"github.com/whale-net/everything/libs/go/monty"
@@ -59,9 +60,10 @@ const (
 	// activity ("add the inner tool loop"): commits one non-final loop
 	// iteration's assistant-message event (the response that requested more
 	// tool calls) and resolves that iteration's own cost/token usage, so
-	// processTurn (workflow.go) can fold it into the turn's single
-	// turn_usage row once the loop's final iteration commits via
-	// ActivityCommitTurn. See that activity's doc comment below.
+	// processTurn (workflow.go) can count it toward the cost caps. Its usage
+	// is already in the turn's turn_usage row (recorded on arrival), so only
+	// an unrecorded one is added at ActivityCommitTurn. See that activity's
+	// doc comment below.
 	ActivityCommitToolLoopIteration = "CommitToolLoopIteration"
 
 	// ActivityUnlockedTools is issue #2668's read-side activity for FR6's
@@ -398,9 +400,17 @@ type CallModelInput struct {
 	// correction loop charges attempts against the original budget.
 	ResponseMaxCostUSD float64
 	// ResponsePriorCostUSD is the cost already incurred by earlier tool-loop
-	// iterations of the SAME turn (not yet committed to turn_usage), so the
-	// correction cost-cap check charges them against the original budget.
+	// iterations of the SAME turn, so the correction cost-cap check charges
+	// them against the original budget. This turn's rows are already in
+	// turn_usage, so the check reads the sum without them and adds this.
 	ResponsePriorCostUSD float64
+}
+
+func (in CallModelInput) searchLimit() int {
+	if in.WebSearch != nil {
+		return in.WebSearch.MaxSearches
+	}
+	return 0
 }
 
 // CallModelResult is CallModel's activity result.
@@ -414,6 +424,15 @@ type CallModelResult struct {
 	// effective cost cap before generating another attempt.
 	Capped  bool
 	CapKind session.CapKind
+	// UsageRecorded reports that this response's cost was already written to
+	// model_call_usage on arrival, so the turn commits must not add it again.
+	UsageRecorded bool
+	// UnrecordedUsage is the priced remainder of a correction loop.
+	UnrecordedUsage *session.TurnUsage
+	// Failure carries an unusable response to the terminal commit without retrying the model call.
+	Failure string
+	// AcceptedCostAdjustment reconciles per-call charges with the accepted answer's aggregate price.
+	AcceptedCostAdjustment llm.CostUSD
 }
 
 // CallModel is per-turn activity #3 (ARCHITECTURE.md "Session workflow"):
@@ -436,6 +455,23 @@ type CallModelResult struct {
 // were ever dispatched -- see ActivityDispatchTool's doc comment for the
 // dispatch step itself.
 func (a *Activities) CallModel(ctx context.Context, in CallModelInput) (CallModelResult, error) {
+	if activity.IsActivity(ctx) {
+		// Heartbeats deliver Stop to the provider request even while it is blocked.
+		hbCtx, stopHeartbeat := context.WithCancel(ctx)
+		defer stopHeartbeat()
+		go func() {
+			ticker := time.NewTicker(time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-hbCtx.Done():
+					return
+				case <-ticker.C:
+					activity.RecordHeartbeat(hbCtx)
+				}
+			}
+		}()
+	}
 	if a.Store == nil {
 		return CallModelResult{}, fmt.Errorf("worker: Activities.Store is nil")
 	}
@@ -522,14 +558,25 @@ func (a *Activities) CallModel(ctx context.Context, in CallModelInput) (CallMode
 
 	resp, err := a.LLM.Complete(ctx, llm.Request{SessionID: in.SessionID.String(), Model: in.Model, Messages: messages, Tools: toolDefs, Provider: in.Provider, WebSearch: in.WebSearch, ResponseMode: responseMode})
 	if err != nil {
+		// A charged but unusable response still needs a terminal usage commit if recording failed.
+		if hasReportedUsage(resp.Usage) && !a.recordArrivedUsage(ctx, in, resp.Usage, in.searchLimit()) {
+			return CallModelResult{
+				Response: llm.Response{Usage: resp.Usage},
+				Failure:  "call model: unusable provider response",
+			}, nil
+		}
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return CallModelResult{}, ctxErr
+		}
 		return CallModelResult{}, fmt.Errorf("call model: %w", err)
 	}
 
 	if in.ResponseContract != nil && len(resp.ToolCalls) == 0 {
+		// The correction loop records every attempt, this one included.
 		return a.enforceResponseContract(ctx, in, messages, resp)
 	}
 
-	return CallModelResult{Response: resp}, nil
+	return CallModelResult{Response: resp, UsageRecorded: a.recordArrivedUsage(ctx, in, resp.Usage, in.searchLimit())}, nil
 }
 
 // CommitTurnInput is CommitTurn's activity input.
@@ -559,15 +606,18 @@ type CommitTurnInput struct {
 	// WebSearchMaxSearches is the search limit Response was requested with;
 	// 0 when search was off (resolveCost).
 	WebSearchMaxSearches int
+	// UsageRecorded reports that Response's cost is already in turn_usage
+	// (recorded on arrival by CallModel), so this commit adds none of it.
+	UsageRecorded          bool
+	UnrecordedUsage        *session.TurnUsage
+	AcceptedCostAdjustment llm.CostUSD
 
 	// PriorPromptTokens/PriorCompletionTokens/PriorCostUSD/
 	// PriorCostEstimated aggregate every earlier loop iteration's usage
-	// within this same turn (ActivityCommitToolLoopIteration's results,
-	// accumulated by processTurn) -- added into this turn's single
-	// turn_usage row below so a turn that loops still records its FULL
-	// cost/token total, not just the final iteration's own usage. Zero
-	// value for a turn that never loops, making this fully backward
-	// compatible with a turn that has always made exactly one model call.
+	// within this same turn that was NOT recorded on arrival (processTurn
+	// keeps those apart from the cap tally). They are added into this
+	// turn's turn_usage row below, so nothing counts twice. Zero value for
+	// a turn that never loops, or whose loop responses were all recorded.
 	PriorPromptTokens     int64
 	PriorCompletionTokens int64
 	PriorCostUSD          float64
@@ -642,7 +692,7 @@ func (a *Activities) CommitTurn(ctx context.Context, in CommitTurnInput) (Commit
 		return CommitTurnResult{}, fmt.Errorf("worker: Activities.Store is nil")
 	}
 
-	cost, estimated, err := resolveCost(a.Prices, in.Response.Usage, in.Model, in.WebSearchMaxSearches)
+	own, err := responseTurnUsage(a.Prices, in.Response.Usage, in.Model, in.WebSearchMaxSearches, in.UsageRecorded, in.UnrecordedUsage)
 	if err != nil {
 		return CommitTurnResult{}, fmt.Errorf("commit turn: resolve cost: %w", err)
 	}
@@ -654,14 +704,6 @@ func (a *Activities) CommitTurn(ctx context.Context, in CommitTurnInput) (Commit
 			return CommitTurnResult{}, fmt.Errorf("commit turn: marshal model response: %w", err)
 		}
 	}
-
-	var generationID *string
-	if in.Response.Usage.GenerationID != "" {
-		genID := in.Response.Usage.GenerationID
-		generationID = &genID
-	}
-
-	searches, searchesIncomplete := webSearchCount(in.Response.Usage, in.WebSearchMaxSearches)
 
 	// Fold in every earlier loop iteration's usage (CommitTurnInput's doc
 	// comment): a turn that never looped has all four Prior* fields at
@@ -675,14 +717,14 @@ func (a *Activities) CommitTurn(ctx context.Context, in CommitTurnInput) (Commit
 		ResponseOutcome: in.ResponseOutcome,
 		Usage: session.TurnUsage{
 			Model:            in.Model,
-			PromptTokens:     in.Response.Usage.PromptTokens + in.PriorPromptTokens,
-			CompletionTokens: in.Response.Usage.CompletionTokens + in.PriorCompletionTokens,
-			CostUSD:          cost.Float64() + in.PriorCostUSD,
-			CostEstimated:    estimated || in.PriorCostEstimated,
-			GenerationID:     generationID,
+			PromptTokens:     own.PromptTokens + in.PriorPromptTokens,
+			CompletionTokens: own.CompletionTokens + in.PriorCompletionTokens,
+			CostUSD:          own.CostUSD + in.PriorCostUSD + in.AcceptedCostAdjustment.Float64(),
+			CostEstimated:    own.CostEstimated || in.PriorCostEstimated,
+			GenerationID:     own.GenerationID,
 
-			WebSearchRequests:        searches + in.PriorWebSearchRequests,
-			WebSearchCountIncomplete: searchesIncomplete || in.PriorWebSearchCountIncomplete,
+			WebSearchRequests:        own.WebSearchRequests + in.PriorWebSearchRequests,
+			WebSearchCountIncomplete: own.WebSearchCountIncomplete || in.PriorWebSearchCountIncomplete,
 		},
 	})
 	if err != nil {
@@ -713,9 +755,9 @@ type CommitToolLoopIterationInput struct {
 }
 
 // CommitToolLoopIterationResult is CommitToolLoopIteration's activity
-// result: this iteration's own usage, for processTurn to accumulate and
-// fold into the turn's single turn_usage row (CommitTurnInput's Prior*
-// fields) once the loop's final iteration commits.
+// result: this iteration's own usage, for processTurn to accumulate for the
+// cost caps. processTurn also adds it to CommitTurnInput's Prior* fields when
+// the iteration's response was not recorded on arrival.
 type CommitToolLoopIterationResult struct {
 	PromptTokens     int64
 	CompletionTokens int64
@@ -734,13 +776,13 @@ type CommitToolLoopIterationResult struct {
 // event -- via AppendIfAbsent, the same retry-safe path CommitTerminalEvent
 // and DispatchTool's own two events already use, then resolves this
 // iteration's own cost via the same resolveCost CommitTurn uses. Unlike
-// CommitTurn, this never writes a turn_usage row itself: this iteration's
-// usage is only ever recorded once, folded into the turn's single
-// turn_usage row when the loop's final iteration commits via
-// ActivityCommitTurn (CommitTurnInput's Prior* fields) -- committing a
-// second, per-iteration usage row here would double the turn's `turns_used`
-// count in usage.go's UsageSummary/GetSessionUsage, which counts turn_usage
-// rows, not model calls.
+// CommitTurn, this never writes a turn_usage row itself. The iteration's
+// cost was recorded on arrival by CallModel (model_call_usage, folded into
+// the turn's turn_usage row there), so this result is the full usage for
+// processTurn's cap tally; only an unrecorded iteration's usage is added at
+// commit (CommitTurnInput's Prior* fields). A per-iteration turn_usage row
+// here would double the turn's `turns_used` count in usage.go's
+// UsageSummary/GetSessionUsage, which counts turn_usage rows, not model calls.
 func (a *Activities) CommitToolLoopIteration(ctx context.Context, in CommitToolLoopIterationInput) (CommitToolLoopIterationResult, error) {
 	if a.Store == nil {
 		return CommitToolLoopIterationResult{}, fmt.Errorf("worker: Activities.Store is nil")
@@ -796,6 +838,108 @@ func resolveCost(prices *llm.PriceTable, usage llm.UsageReport, model string, se
 	return prices.ResolveCost(usage, model, searchLimit)
 }
 
+// modelCallUsageWriteAttempts bounds recordArrivedUsage's retries; each retry
+// waits one step longer than the last.
+const (
+	modelCallUsageWriteAttempts = 3
+	modelCallUsageWriteTimeout  = 2 * time.Second
+)
+
+// recordArrivedUsage writes one model response's cost to model_call_usage as
+// soon as the response arrives, so a turn that later fails, is stopped or
+// trips a limit keeps the cost of every response it received. It reports
+// whether the write landed; false leaves the cost for the turn's commit to
+// add. The write runs on a context that survives cancellation: a response
+// that arrives after Stop is still a charge. A failed write is logged, not
+// returned, since failing the activity would buy the model call again.
+func (a *Activities) recordArrivedUsage(ctx context.Context, in CallModelInput, usage llm.UsageReport, searchLimit int) bool {
+	log := logging.Get("worker")
+	if a.Store == nil {
+		log.ErrorContext(ctx, "model call usage not recorded: store is nil", "session_id", in.SessionID, "turn", in.Turn)
+		return false
+	}
+	cost, estimated, err := resolveCost(a.Prices, usage, in.Model, searchLimit)
+	if err != nil {
+		log.ErrorContext(ctx, "model call usage not recorded: resolve cost", "session_id", in.SessionID, "turn", in.Turn, "error", err)
+		return false
+	}
+	callID, err := uuid.NewV7()
+	if err != nil {
+		log.ErrorContext(ctx, "model call usage not recorded: mint call id", "session_id", in.SessionID, "turn", in.Turn, "error", err)
+		return false
+	}
+	searches, searchesIncomplete := webSearchCount(usage, searchLimit)
+	var generationID *string
+	if usage.GenerationID != "" {
+		genID := usage.GenerationID
+		generationID = &genID
+	}
+	call := session.ModelCallUsage{
+		CallID:                   callID,
+		SessionID:                in.SessionID,
+		Turn:                     in.Turn,
+		Model:                    in.Model,
+		PromptTokens:             usage.PromptTokens,
+		CompletionTokens:         usage.CompletionTokens,
+		CostUSD:                  cost.Float64(),
+		CostEstimated:            estimated,
+		GenerationID:             generationID,
+		WebSearchRequests:        searches,
+		WebSearchCountIncomplete: searchesIncomplete,
+	}
+
+	writeCtx := context.WithoutCancel(ctx)
+	var attempt int
+	for attempt = 1; ; attempt++ {
+		attemptCtx, cancel := context.WithTimeout(writeCtx, modelCallUsageWriteTimeout)
+		err = a.Store.Usage().RecordModelCall(attemptCtx, call)
+		cancel()
+		if err == nil {
+			return true
+		}
+		if attempt >= modelCallUsageWriteAttempts {
+			break
+		}
+		time.Sleep(time.Duration(attempt) * 100 * time.Millisecond)
+	}
+	log.ErrorContext(ctx, "model call usage not recorded", "session_id", in.SessionID, "turn", in.Turn, "attempts", attempt, "error", err)
+	return false
+}
+
+// hasReportedUsage reports whether a response carries any usage the provider
+// reported, so a failed call that still charged is recorded.
+func hasReportedUsage(usage llm.UsageReport) bool {
+	return usage.PromptTokens > 0 || usage.CompletionTokens > 0 || usage.ProviderCostUSD != nil || usage.WebSearchRequests != nil || usage.GenerationID != ""
+}
+
+// responseTurnUsage returns only usage not already recorded on arrival.
+// Correction loops can supply their pre-priced unrecorded remainder.
+func responseTurnUsage(prices *llm.PriceTable, usage llm.UsageReport, model string, searchLimit int, recorded bool, remainder *session.TurnUsage) (session.TurnUsage, error) {
+	if remainder != nil {
+		return *remainder, nil
+	}
+	out := session.TurnUsage{Model: model}
+	if usage.GenerationID != "" {
+		genID := usage.GenerationID
+		out.GenerationID = &genID
+	}
+	if recorded {
+		return out, nil
+	}
+	cost, estimated, err := resolveCost(prices, usage, model, searchLimit)
+	if err != nil {
+		return session.TurnUsage{}, err
+	}
+	searches, searchesIncomplete := webSearchCount(usage, searchLimit)
+	out.PromptTokens = usage.PromptTokens
+	out.CompletionTokens = usage.CompletionTokens
+	out.CostUSD = cost.Float64()
+	out.CostEstimated = estimated
+	out.WebSearchRequests = searches
+	out.WebSearchCountIncomplete = searchesIncomplete
+	return out, nil
+}
+
 // UpdateSessionStatusInput is UpdateSessionStatus's activity input.
 type UpdateSessionStatusInput struct {
 	SessionID uuid.UUID
@@ -838,6 +982,10 @@ func (a *Activities) UpdateSessionStatus(ctx context.Context, in UpdateSessionSt
 // SumCostInput is SumCost's activity input.
 type SumCostInput struct {
 	SessionID uuid.UUID
+	// ExcludeTurn, when positive, leaves that turn's own turn_usage row out
+	// of the sum: its in-flight responses are already there (RecordModelCall),
+	// and the caller adds its own tally instead.
+	ExcludeTurn int
 }
 
 // SumCostResult is SumCost's activity result.
@@ -859,7 +1007,15 @@ func (a *Activities) SumCost(ctx context.Context, in SumCostInput) (SumCostResul
 	if a.Store == nil {
 		return SumCostResult{}, fmt.Errorf("worker: Activities.Store is nil")
 	}
-	total, err := a.Store.Usage().SumCost(ctx, in.SessionID)
+	var (
+		total float64
+		err   error
+	)
+	if in.ExcludeTurn > 0 {
+		total, err = a.Store.Usage().SumCostExcludingTurn(ctx, in.SessionID, in.ExcludeTurn)
+	} else {
+		total, err = a.Store.Usage().SumCost(ctx, in.SessionID)
+	}
 	if err != nil {
 		return SumCostResult{}, fmt.Errorf("sum cost: %w", err)
 	}
@@ -879,8 +1035,7 @@ type CommitTerminalEventInput struct {
 	EventType string
 	Payload   json.RawMessage
 	// Usage, when non-nil, records the turn's usage atomically with this
-	// terminal event (used when a response-contract correction loop trips
-	// the cost cap after accumulating attempts).
+	// terminal event when a charged response could not be recorded on arrival.
 	Usage *TerminalTurnUsage
 	// Cause is the turn-end record's cause label (turn_end_record.go). Set
 	// by failTurn and cappedTurn; the activity logs it after the commit.
@@ -888,11 +1043,15 @@ type CommitTerminalEventInput struct {
 }
 
 // TerminalTurnUsage is the usage metadata CommitTerminalEvent folds into a
-// turn_usage row alongside a capped terminal event.
+// turn_usage row alongside a terminal event.
 type TerminalTurnUsage struct {
 	Model                string
 	Usage                llm.UsageReport
 	WebSearchMaxSearches int
+	// UsageRecorded reports that Usage's cost is already in turn_usage
+	// (recorded on arrival), so only the Prior* amounts are added here.
+	UsageRecorded   bool
+	UnrecordedUsage *session.TurnUsage
 
 	PriorPromptTokens             int64
 	PriorCompletionTokens         int64
@@ -929,16 +1088,10 @@ func (a *Activities) CommitTerminalEvent(ctx context.Context, in CommitTerminalE
 		return CommitTerminalEventResult{}, fmt.Errorf("worker: Activities.Store is nil")
 	}
 	if in.Usage != nil {
-		cost, estimated, err := resolveCost(a.Prices, in.Usage.Usage, in.Usage.Model, in.Usage.WebSearchMaxSearches)
+		own, err := responseTurnUsage(a.Prices, in.Usage.Usage, in.Usage.Model, in.Usage.WebSearchMaxSearches, in.Usage.UsageRecorded, in.Usage.UnrecordedUsage)
 		if err != nil {
 			return CommitTerminalEventResult{}, fmt.Errorf("commit terminal event: resolve turn cost: %w", err)
 		}
-		var generationID *string
-		if in.Usage.Usage.GenerationID != "" {
-			genID := in.Usage.Usage.GenerationID
-			generationID = &genID
-		}
-		searches, searchesIncomplete := webSearchCount(in.Usage.Usage, in.Usage.WebSearchMaxSearches)
 		_, err = a.Store.CommitTurn(ctx, session.CommitTurnParams{
 			SessionID: in.SessionID,
 			Turn:      in.Turn,
@@ -946,13 +1099,13 @@ func (a *Activities) CommitTerminalEvent(ctx context.Context, in CommitTerminalE
 			Payload:   in.Payload,
 			Usage: session.TurnUsage{
 				Model:                    in.Usage.Model,
-				PromptTokens:             in.Usage.Usage.PromptTokens + in.Usage.PriorPromptTokens,
-				CompletionTokens:         in.Usage.Usage.CompletionTokens + in.Usage.PriorCompletionTokens,
-				CostUSD:                  cost.Float64() + in.Usage.PriorCostUSD,
-				CostEstimated:            estimated || in.Usage.PriorCostEstimated,
-				GenerationID:             generationID,
-				WebSearchRequests:        searches + in.Usage.PriorWebSearchRequests,
-				WebSearchCountIncomplete: searchesIncomplete || in.Usage.PriorWebSearchCountIncomplete,
+				PromptTokens:             own.PromptTokens + in.Usage.PriorPromptTokens,
+				CompletionTokens:         own.CompletionTokens + in.Usage.PriorCompletionTokens,
+				CostUSD:                  own.CostUSD + in.Usage.PriorCostUSD,
+				CostEstimated:            own.CostEstimated || in.Usage.PriorCostEstimated,
+				GenerationID:             own.GenerationID,
+				WebSearchRequests:        own.WebSearchRequests + in.Usage.PriorWebSearchRequests,
+				WebSearchCountIncomplete: own.WebSearchCountIncomplete || in.Usage.PriorWebSearchCountIncomplete,
 			},
 		})
 		if err != nil {

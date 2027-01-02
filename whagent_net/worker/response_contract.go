@@ -8,10 +8,12 @@ import (
 	"github.com/google/uuid"
 	"google.golang.org/protobuf/encoding/protojson"
 
+	"github.com/whale-net/everything/libs/go/logging"
 	"github.com/whale-net/everything/whagent_net/events"
 	"github.com/whale-net/everything/whagent_net/llm"
 	whagentpb "github.com/whale-net/everything/whagent_net/protos"
 	"github.com/whale-net/everything/whagent_net/responsecontract"
+	"github.com/whale-net/everything/whagent_net/session"
 )
 
 // responseContractChangeID gates response contract enforcement in the
@@ -203,6 +205,9 @@ type responseContractOps struct {
 	recordProgress func(context.Context, uuid.UUID, int, events.ResponseProgress) error
 	sumCost        func(context.Context, uuid.UUID) (float64, error)
 	prices         *llm.PriceTable
+	// recordCall writes one response's cost on arrival and reports whether it
+	// landed. Nil leaves persistence to the caller.
+	recordCall func(ctx context.Context, usage llm.UsageReport, searchLimit int) bool
 }
 
 // enforceResponseContract validates the first answer candidate and runs the
@@ -220,7 +225,12 @@ func (a *Activities) enforceResponseContract(ctx context.Context, in CallModelIn
 			return err
 		},
 		sumCost: func(ctx context.Context, sessionID uuid.UUID) (float64, error) {
-			return a.Store.Usage().SumCost(ctx, sessionID)
+			// This turn's own responses are already in turn_usage; the cap check
+			// adds this turn's tally itself, so leave the turn out here.
+			return a.Store.Usage().SumCostExcludingTurn(ctx, sessionID, in.Turn)
+		},
+		recordCall: func(ctx context.Context, usage llm.UsageReport, searchLimit int) bool {
+			return a.recordArrivedUsage(ctx, in, usage, searchLimit)
 		},
 	}
 	return enforceResponseContractWithOps(ctx, in, baseMessages, firstResp, ops)
@@ -240,12 +250,34 @@ func enforceResponseContractWithOps(ctx context.Context, in CallModelInput, base
 	}
 
 	accumulator := newResponseUsageAccumulator()
+	// Price missing writes individually so mixed estimates and provider charges
+	// keep their original costs, even when only part of the loop is unrecorded.
+	var unrecorded *session.TurnUsage
+	fail := func(err error) (CallModelResult, error) {
+		if unrecorded == nil {
+			return CallModelResult{}, err
+		}
+		return CallModelResult{Failure: err.Error(), UnrecordedUsage: unrecorded}, nil
+	}
+	addUnrecorded := func(usage llm.UsageReport, searchLimit int, cost llm.CostUSD, estimated bool) {
+		if unrecorded == nil {
+			unrecorded = &session.TurnUsage{Model: in.Model}
+		}
+		searches, incomplete := webSearchCount(usage, searchLimit)
+		unrecorded.PromptTokens += usage.PromptTokens
+		unrecorded.CompletionTokens += usage.CompletionTokens
+		unrecorded.CostUSD += cost.Float64()
+		unrecorded.CostEstimated = unrecorded.CostEstimated || estimated
+		unrecorded.WebSearchRequests += searches
+		unrecorded.WebSearchCountIncomplete = unrecorded.WebSearchCountIncomplete || incomplete
+		if usage.GenerationID != "" {
+			genID := usage.GenerationID
+			unrecorded.GenerationID = &genID
+		}
+	}
 	resp := firstResp
 	attempt := int32(1)
-	searchLimit := 0
-	if in.WebSearch != nil {
-		searchLimit = in.WebSearch.MaxSearches
-	}
+	searchLimit := in.searchLimit()
 	if firstResp.Message.Role == "" {
 		resp.Message.Role = llm.RoleAssistant
 	}
@@ -256,15 +288,20 @@ func enforceResponseContractWithOps(ctx context.Context, in CallModelInput, base
 	)
 
 	for {
-		if err := ctx.Err(); err != nil {
-			return CallModelResult{}, err
-		}
-
-		attemptCost, _, err := resolveCost(ops.prices, resp.Usage, in.Model, searchLimit)
+		attemptCost, estimated, err := resolveCost(ops.prices, resp.Usage, in.Model, searchLimit)
 		if err != nil {
-			return CallModelResult{}, fmt.Errorf("call model: response contract cost: %w", err)
+			return fail(fmt.Errorf("call model: response contract cost: %w", err))
 		}
+		// Every response is recorded on arrival, before anything can stop the
+		// loop: a response the provider charged for is a cost.
+		recorded := ops.recordCall != nil && ops.recordCall(ctx, resp.Usage, searchLimit)
 		accumulator.add(resp.Usage, attemptCost, searchLimit)
+		if ops.recordCall != nil && !recorded {
+			addUnrecorded(resp.Usage, searchLimit, attemptCost, estimated)
+		}
+		if err := ctx.Err(); err != nil {
+			return fail(err)
+		}
 
 		candidate := resp.Message.Content
 		var violation *responsecontract.Violation
@@ -273,12 +310,26 @@ func enforceResponseContractWithOps(ctx context.Context, in CallModelInput, base
 		} else {
 			if validated, v := responsecontract.ValidateCandidate(contract.Schema, candidate); v == nil {
 				outcome := events.AcceptedResponseOutcome(validated)
+				usage := accumulator.usage()
+				var adjustment llm.CostUSD
+				if ops.recordCall != nil && usage.ProviderCostUSD == nil {
+					// Accepted turns keep aggregate pricing; interrupted turns keep the actual per-call charges.
+					if legacyCost, _, err := resolveCost(ops.prices, usage, in.Model, in.searchLimit()); err == nil {
+						adjustment = legacyCost - accumulator.costUSD
+					} else {
+						logging.Get("worker").WarnContext(ctx, "cannot price aggregate response usage; keeping per-call charges",
+							"session_id", in.SessionID, "turn", in.Turn, "error", err)
+					}
+				}
 				return CallModelResult{
 					Response: llm.Response{
 						Message: llm.Message{Role: llm.RoleAssistant, Content: validated},
-						Usage:   accumulator.usage(),
+						Usage:   usage,
 					},
-					ResponseOutcome: &outcome,
+					ResponseOutcome:        &outcome,
+					UsageRecorded:          ops.recordCall != nil && unrecorded == nil,
+					UnrecordedUsage:        unrecorded,
+					AcceptedCostAdjustment: adjustment,
 				}, nil
 			} else {
 				violation = v
@@ -289,6 +340,8 @@ func enforceResponseContractWithOps(ctx context.Context, in CallModelInput, base
 			return CallModelResult{
 				Response:        llm.Response{Usage: accumulator.usage()},
 				ResponseOutcome: &outcome,
+				UsageRecorded:   ops.recordCall != nil && unrecorded == nil,
+				UnrecordedUsage: unrecorded,
 			}, nil
 		}
 
@@ -299,16 +352,18 @@ func enforceResponseContractWithOps(ctx context.Context, in CallModelInput, base
 			if !costCapRead {
 				sum, err := ops.sumCost(ctx, in.SessionID)
 				if err != nil {
-					return CallModelResult{}, fmt.Errorf("call model: sum cost: %w", err)
+					return fail(fmt.Errorf("call model: sum cost: %w", err))
 				}
 				baseCost = sum + in.ResponsePriorCostUSD
 				costCapRead = true
 			}
 			if check := checkCostCap(ResolveAgentDefinitionResult{MaxCostUSD: in.ResponseMaxCostUSD}, baseCost+accumulator.costUSD.Float64()); check.Capped {
 				return CallModelResult{
-					Response: llm.Response{Usage: accumulator.usage()},
-					Capped:   true,
-					CapKind:  check.CapKind,
+					Response:        llm.Response{Usage: accumulator.usage()},
+					Capped:          true,
+					CapKind:         check.CapKind,
+					UsageRecorded:   ops.recordCall != nil && unrecorded == nil,
+					UnrecordedUsage: unrecorded,
 				}, nil
 			}
 		}
@@ -318,10 +373,10 @@ func enforceResponseContractWithOps(ctx context.Context, in CallModelInput, base
 			Attempt:      nextAttempt,
 			AttemptLimit: limit,
 		}); err != nil {
-			return CallModelResult{}, fmt.Errorf("call model: record response progress: %w", err)
+			return fail(fmt.Errorf("call model: record response progress: %w", err))
 		}
 		if err := ctx.Err(); err != nil {
-			return CallModelResult{}, err
+			return fail(err)
 		}
 
 		correctionMessages := make([]llm.Message, 0, len(baseMessages)+2)
@@ -338,11 +393,20 @@ func enforceResponseContractWithOps(ctx context.Context, in CallModelInput, base
 			Provider:     in.Provider,
 			ResponseMode: llm.ResponseModeBuffered,
 		})
+		// Correction requests cannot search, even if the provider reports a count.
+		nextResp.Usage.WebSearchRequests = nil
 		if err != nil {
-			if ctxErr := ctx.Err(); ctxErr != nil {
-				return CallModelResult{}, ctxErr
+			if ops.recordCall != nil && hasReportedUsage(nextResp.Usage) && !ops.recordCall(ctx, nextResp.Usage, 0) {
+				cost, estimated, costErr := resolveCost(ops.prices, nextResp.Usage, in.Model, 0)
+				if costErr != nil {
+					return fail(fmt.Errorf("call model: correction attempt %d: cannot price unrecorded usage: %w", nextAttempt, costErr))
+				}
+				addUnrecorded(nextResp.Usage, 0, cost, estimated)
 			}
-			return CallModelResult{}, fmt.Errorf("call model: correction attempt %d: %w", nextAttempt, sanitizeProviderError(err))
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return fail(ctxErr)
+			}
+			return fail(fmt.Errorf("call model: correction attempt %d: %w", nextAttempt, sanitizeProviderError(err)))
 		}
 
 		resp = nextResp

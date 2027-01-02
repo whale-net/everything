@@ -31,11 +31,11 @@ type TurnUsage struct {
 	CreatedAt                time.Time
 }
 
-// UsageSummary is FR4's read-path aggregate over a session's committed
-// `turn_usage` rows (NFR5: summed fresh from the rows every call, never a
-// separately-mutated counter -- the same rule SumCost already follows).
+// UsageSummary aggregates the session's turn_usage rows at read time.
 type UsageSummary struct {
-	// TurnsUsed is COUNT(*) of turn_usage rows for the session.
+	// TurnsUsed is COUNT(*) of turn_usage rows for the session. A turn counts from
+	// its first recorded response even if it never commits. The turn cap uses
+	// the workflow's ordinal instead.
 	TurnsUsed int
 	// CostUSD is COALESCE(SUM(cost_usd), 0) across those rows, to full
 	// NUMERIC(12,6) precision.
@@ -56,9 +56,17 @@ type UsageSummary struct {
 type UsageStore interface {
 	// RecordTurn inserts one turn's usage row.
 	RecordTurn(ctx context.Context, usage TurnUsage) error
+	// RecordModelCall records one model response's cost (model_call_usage,
+	// model_call_usage.go), keyed by CallID; a repeat is a no-op.
+	RecordModelCall(ctx context.Context, call ModelCallUsage) error
 	// SumCost returns the total cost_usd across every turn_usage row for
 	// sessionID, including rows with CostEstimated true.
 	SumCost(ctx context.Context, sessionID uuid.UUID) (float64, error)
+	// SumCostExcludingTurn is SumCost without turn's own row. A turn's
+	// in-flight cost is already in turn_usage (RecordModelCall), so a cap
+	// check that adds that turn's own tally must exclude it to avoid
+	// charging it twice.
+	SumCostExcludingTurn(ctx context.Context, sessionID uuid.UUID, turn int) (float64, error)
 	// Summary returns sessionID's UsageSummary: turn count, summed cost,
 	// and whether any row's cost was estimated -- one query, always
 	// derived fresh from turn_usage (NFR5).
@@ -104,6 +112,18 @@ func (s usageStore) SumCost(ctx context.Context, sessionID uuid.UUID) (float64, 
 	`, sessionID).Scan(&total)
 	if err != nil {
 		return 0, fmt.Errorf("sum turn usage cost: %w", err)
+	}
+	return total, nil
+}
+
+// SumCostExcludingTurn is SumCost over every turn_usage row but turn's own.
+func (s usageStore) SumCostExcludingTurn(ctx context.Context, sessionID uuid.UUID, turn int) (float64, error) {
+	var total float64
+	err := s.pool.QueryRow(ctx, `
+		SELECT COALESCE(SUM(cost_usd), 0) FROM turn_usage WHERE session_id = $1 AND turn <> $2
+	`, sessionID, turn).Scan(&total)
+	if err != nil {
+		return 0, fmt.Errorf("sum turn usage cost excluding turn: %w", err)
 	}
 	return total, nil
 }

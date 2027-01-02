@@ -64,9 +64,9 @@ service SessionService {
   rpc ReadTranscript(ReadTranscriptRequest) returns (ReadTranscriptResponse);
 
   // GetSessionUsage returns a session's turns-used-of-turn-cap and
-  // cost-used-of-cost-cap (FR4), derived the same way cap evaluation is:
-  // turns_used/cost_usd are summed from committed `turn_usage` rows
-  // (NFR5, never a running counter), turn_cap/cost_cap_usd come from the
+  // cost-used-of-cost-cap (FR4). turns_used and cost_usd come from
+  // `turn_usage` rows, not running counters. A turn can get a row before
+  // it finishes. turn_cap/cost_cap_usd come from the
   // session's pinned agent_definition (caps.go's documented defaults when
   // a definition field is zero-valued), and cost_estimated is true when
   // any summed row's own cost was estimated rather than provider-reported.
@@ -435,19 +435,17 @@ message ReadTranscriptResponse {
   int64 next_from_seq = 2;
 }
 
-// SessionUsage is FR4's usage figures for a session: turns/cost used
-// against the caps the session's pinned agent_definition sets, both
-// derived by summing committed `turn_usage` rows (NFR5) -- never from a
-// counter mutated alongside them, the same rule cap evaluation follows
-// (whagent_net/worker/caps.go).
+// SessionUsage reports usage from turn_usage rows, not running counters.
+// The workflow enforces the turn cap using its turn ordinal.
 message SessionUsage {
-  // COUNT(*) of committed turn_usage rows for the session.
+  // COUNT(*) of turn_usage rows for the session, so a turn counts from its
+  // first recorded model response.
   int32 turns_used = 1;
   // The session's pinned agent_definition's effective MaxTurns (caps.go's
   // default applied when the definition's field is zero-valued).
   int32 turn_cap = 2;
-  // COALESCE(SUM(cost_usd), 0) across the session's committed turn_usage
-  // rows, to full NUMERIC(12,6) precision.
+  // COALESCE(SUM(cost_usd), 0) across the session's turn_usage rows, to full
+  // NUMERIC(12,6) precision.
   double cost_usd = 3;
   // The session's pinned agent_definition's effective MaxCostUSD (caps.go's
   // default applied when the definition's field is zero-valued).
@@ -455,7 +453,7 @@ message SessionUsage {
   // True when any summed turn_usage row's cost was estimated (from tokens)
   // rather than provider-reported.
   bool cost_estimated = 5;
-  // Web searches reported across the session's committed turns.
+  // Web searches reported across the session's recorded model responses.
   int64 web_search_requests = 6;
   // True when a searching call reported no count, so web_search_requests is
   // not a confirmed total.

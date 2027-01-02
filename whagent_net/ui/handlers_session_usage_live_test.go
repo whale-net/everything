@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -56,18 +57,37 @@ func (f *fakeUsageSessionServer) setUsage(u *whagentpb.SessionUsage) {
 	f.usage = u
 }
 
-// startUsageStream connects to handleSessionUsageEvents for sessionID over
-// a real *httptest.ResponseRecorder, waits for its handler to register on
-// transport, and lets the connect-time fragment flush -- shared setup for
-// both tests below.
-func startUsageStream(t *testing.T, app *App, transport *fakeLiveTransport, sessionID uuid.UUID) (*httptest.ResponseRecorder, func()) {
+type usageStreamRecorder struct {
+	*httptest.ResponseRecorder
+	flushed chan struct{}
+}
+
+func (w *usageStreamRecorder) Flush() {
+	w.ResponseRecorder.Flush()
+	w.flushed <- struct{}{}
+}
+
+func (w *usageStreamRecorder) waitForFlush(t *testing.T, n int) {
+	t.Helper()
+	timer := time.NewTimer(time.Second)
+	defer timer.Stop()
+	for range n {
+		select {
+		case <-w.flushed:
+		case <-timer.C:
+			t.Fatal("timed out waiting for usage event")
+		}
+	}
+}
+
+func startUsageStream(t *testing.T, app *App, transport *fakeLiveTransport, sessionID uuid.UUID) (*usageStreamRecorder, func()) {
 	t.Helper()
 
 	req := httptest.NewRequest(http.MethodGet, "/sessions/"+sessionID.String()+"/usage-events", nil)
 	req.SetPathValue("id", sessionID.String())
 	ctx, cancel := context.WithCancel(req.Context())
 	req = req.WithContext(ctx)
-	w := httptest.NewRecorder()
+	w := &usageStreamRecorder{ResponseRecorder: httptest.NewRecorder(), flushed: make(chan struct{}, 32)}
 
 	done := make(chan struct{})
 	go func() {
@@ -75,8 +95,9 @@ func startUsageStream(t *testing.T, app *App, transport *fakeLiveTransport, sess
 		close(done)
 	}()
 
+	t.Cleanup(cancel)
 	waitForLiveHandlerRegistered(t, transport, time.Second)
-	time.Sleep(30 * time.Millisecond) // let the connect-time fragment flush
+	w.waitForFlush(t, 1+len(sessionUsageTopics(sessionID))) // headers plus initial topic swaps
 
 	stop := func() {
 		cancel()
@@ -111,7 +132,7 @@ func TestHandleSessionUsageEvents_PublishedEventProducesExactlyOneSwap(t *testin
 
 	topic := events.RoutingKey(sessionID, events.EventTypeAssistantMessage)
 	transport.deliver(topic)
-	time.Sleep(50 * time.Millisecond)
+	w.waitForFlush(t, 1)
 
 	stop()
 
@@ -174,9 +195,9 @@ func TestHandleSessionUsageEvents_DuplicateRepublishDoesNotChangeNumber(t *testi
 
 	topic := events.RoutingKey(sessionID, events.EventTypeAssistantMessage)
 	transport.deliver(topic) // first delivery of this event_id
-	time.Sleep(30 * time.Millisecond)
+	w.waitForFlush(t, 1)
 	transport.deliver(topic) // re-published duplicate of the same event_id
-	time.Sleep(30 * time.Millisecond)
+	w.waitForFlush(t, 1)
 
 	stop()
 
@@ -185,4 +206,77 @@ func TestHandleSessionUsageEvents_DuplicateRepublishDoesNotChangeNumber(t *testi
 	require.Equal(t, 0, strings.Count(body, "10 / 10"), "turns figure must never be doubled by a duplicate re-publish, body %q", body)
 	require.Equal(t, 2, strings.Count(body, "$2.50 / $5.00"), "cost figure must read the same authoritative value on both deliveries, body %q", body)
 	require.Equal(t, 0, strings.Count(body, "$5.00 / $5.00"), "cost figure must never be doubled by a duplicate re-publish, body %q", body)
+}
+
+// TestSessionUsageTopics_RefreshesOnFailureAndStopped proves the usage panel
+// subscribes to the failure and stopped topics as well as assistant_message
+// and capped: a failed or stopped turn keeps the cost of every response it
+// received (model_call_usage, recorded on arrival), and that cost must show
+// without waiting for the next turn.
+func TestSessionUsageTopics_RefreshesOnFailureAndStopped(t *testing.T) {
+	sessionID := uuid.New()
+	topics := sessionUsageTopics(sessionID)
+
+	for _, want := range []string{
+		events.RoutingKey(sessionID, events.EventTypeAssistantMessage),
+		events.RoutingKey(sessionID, events.EventTypeCapped),
+		events.RoutingKey(sessionID, events.EventTypeFailure),
+		events.RoutingKey(sessionID, events.StatusChangeEventType("stopped")),
+	} {
+		if !slices.Contains(topics, want) {
+			t.Errorf("usage panel topics %v must include %q", topics, want)
+		}
+	}
+	if slices.Contains(topics, events.RoutingKey(sessionID, events.StatusChangeEventType("running"))) {
+		t.Errorf("usage panel topics %v must stay narrow: status_change:running adds no usage", topics)
+	}
+}
+
+// TestHandleSessionUsageEvents_FailureAndStoppedDeliveriesRefreshPanel
+// delivers a failure and a stopped event to the usage stream and expects
+// each to re-render the panel once, with the re-read figure.
+func TestHandleSessionUsageEvents_FailureAndStoppedDeliveriesRefreshPanel(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		topic func(uuid.UUID) string
+	}{
+		{name: "failure", topic: func(id uuid.UUID) string { return events.RoutingKey(id, events.EventTypeFailure) }},
+		{name: "stopped", topic: func(id uuid.UUID) string {
+			return events.RoutingKey(id, events.StatusChangeEventType("stopped"))
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sessionID := uuid.New()
+			server := &fakeUsageSessionServer{
+				session: &whagentpb.Session{SessionId: sessionID.String(), State: whagentpb.SessionState_SESSION_STATE_RUNNING},
+				usage:   &whagentpb.SessionUsage{TurnsUsed: 1, TurnCap: 10, CostUsd: 0.5, CostCapUsd: 5},
+			}
+			app := &App{
+				auth:    devModeAuthenticator(t),
+				session: newBufconnUISessionClient(t, server),
+			}
+			transport := &fakeLiveTransport{}
+			app.sseHub = newLiveTestHub(transport)
+			defer app.sseHub.Close()
+
+			w, stop := startUsageStream(t, app, transport, sessionID)
+
+			// The turn's model costs are visible even without a final reply.
+			server.setUsage(&whagentpb.SessionUsage{TurnsUsed: 1, TurnCap: 10, CostUsd: 0.75, CostCapUsd: 5})
+
+			topic := tc.topic(sessionID)
+			transport.deliver(topic)
+			w.waitForFlush(t, 1)
+
+			stop()
+
+			body := w.Body.String()
+			if got := strings.Count(body, swapTarget(topic, components.UsageSSERegion)); got != 2 {
+				t.Fatalf("expected exactly 2 swaps for topic %s (connect + one delivered event), got %d in body %q", topic, got, body)
+			}
+			if !strings.Contains(body, "$0.75 / $5.00") {
+				t.Errorf("expected the re-read cost figure %q in the delivered swap, got %q", "$0.75 / $5.00", body)
+			}
+		})
+	}
 }

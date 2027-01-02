@@ -95,11 +95,14 @@ restriction.
 ## Session usage
 
 `GetSessionUsage` returns `web_search_requests`, the searches reported across
-the session's committed turns, beside turns and cost. When
+the session's turns, alongside the turn count and cost. When
 `web_search_count_incomplete` is true, a searching call reported no count:
 treat the number as a lower bound (unknown when zero), not a total. Turns
-that end capped, failed or stopped without a final response are excluded
-from usage, including their searches and cost.
+that end capped, failed or stopped still count every model response they
+received, searches and cost included: each response is recorded as it
+arrives. Only a model call that never returned is left out. `turns_used` counts a
+turn from its first recorded response, even if it later fails or stops; the
+turn cap still uses the workflow's turn ordinal.
 
 ## Pinned context
 
