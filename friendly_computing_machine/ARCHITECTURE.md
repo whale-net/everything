@@ -23,6 +23,7 @@ prompted with a one-time link (see below) instead of being given a session.
 | Workflow worker | `workflow run` | Temporal worker that runs the long-running workflows and calls whagent-net. |
 | Identity-link & OAuth web | `web run` | FastAPI app that performs browser OIDC login (Slack→Keycloak mapping) and Slack OAuth install routes (`GET /slack/install`, `GET /slack/oauth_redirect`). |
 | Migration job | `migration run` | Applies Alembic migrations. |
+| Queue MCP tool server | `queue-mcp` (Go, `friendly_computing_machine/mcp`) | Serves queue tools to whagent-net over MCP. Verifies the whagent-net token and reads queue data only through the web app's queue API, for the verified person. No database or Slack access. |
 
 The workflow worker also hosts the Shitposter brain job runner
 (`ShitposterBrainJobWorkflow`): one job per persona at a time, enforced by a
