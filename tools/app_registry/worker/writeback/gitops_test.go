@@ -272,7 +272,8 @@ func TestGitOpsActivities_Publish_ConflictRetry(t *testing.T) {
 
 type fakePromotionClient struct {
 	pb.PromotionRegistryClient
-	getEnvState func(ctx context.Context, in *pb.GetEnvironmentStateRequest) (*pb.GetEnvironmentStateResponse, error)
+	getEnvState         func(ctx context.Context, in *pb.GetEnvironmentStateRequest) (*pb.GetEnvironmentStateResponse, error)
+	getPromotionDetails func(ctx context.Context, in *pb.GetPromotionDetailsRequest) (*pb.GetPromotionDetailsResponse, error)
 }
 
 func (f *fakePromotionClient) GetEnvironmentState(ctx context.Context, in *pb.GetEnvironmentStateRequest, opts ...grpc.CallOption) (*pb.GetEnvironmentStateResponse, error) {
@@ -280,6 +281,23 @@ func (f *fakePromotionClient) GetEnvironmentState(ctx context.Context, in *pb.Ge
 		return f.getEnvState(ctx, in)
 	}
 	return nil, errors.New("unimplemented")
+}
+
+func (f *fakePromotionClient) GetPromotionDetails(ctx context.Context, in *pb.GetPromotionDetailsRequest, opts ...grpc.CallOption) (*pb.GetPromotionDetailsResponse, error) {
+	if f.getPromotionDetails != nil {
+		return f.getPromotionDetails(ctx, in)
+	}
+	return nil, errors.New("unimplemented")
+}
+
+// promotedChartDetailsFixture answers GetPromotionDetails with a promotion
+// whose chart_id is chartID, for every promotion id.
+func promotedChartDetailsFixture(chartID string) func(context.Context, *pb.GetPromotionDetailsRequest) (*pb.GetPromotionDetailsResponse, error) {
+	return func(_ context.Context, in *pb.GetPromotionDetailsRequest) (*pb.GetPromotionDetailsResponse, error) {
+		return &pb.GetPromotionDetailsResponse{Details: &pb.PromotionDetails{
+			Promotion: &pb.Promotion{PromotionId: in.PromotionId, ChartId: chartID},
+		}}, nil
+	}
 }
 
 type fakeAppClient struct {
@@ -296,6 +314,7 @@ func (f *fakeAppClient) ListCharts(ctx context.Context, in *pb.ListChartsRequest
 
 func TestGitOpsActivities_RenderEnvironmentState(t *testing.T) {
 	fakeClient := &fakePromotionClient{
+		getPromotionDetails: promotedChartDetailsFixture("chart-123"),
 		getEnvState: func(ctx context.Context, in *pb.GetEnvironmentStateRequest) (*pb.GetEnvironmentStateResponse, error) {
 			require.Equal(t, "dev", in.EnvironmentKey)
 			require.Equal(t, "app-registry", in.Domain)
@@ -353,6 +372,7 @@ func TestGitOpsActivities_RenderEnvironmentState(t *testing.T) {
 // entry -- while ChartName itself is unaffected.
 func TestGitOpsActivities_RenderEnvironmentState_ArgoApplicationNameOverride(t *testing.T) {
 	fakeClient := &fakePromotionClient{
+		getPromotionDetails: promotedChartDetailsFixture("chart-123"),
 		getEnvState: func(ctx context.Context, in *pb.GetEnvironmentStateRequest) (*pb.GetEnvironmentStateResponse, error) {
 			return &pb.GetEnvironmentStateResponse{
 				StateHash: "hash-123",
@@ -418,6 +438,7 @@ func TestGitOpsActivities_RenderEnvironmentState_ArgoApplicationNameOverride(t *
 
 func TestGitOpsActivities_RenderEnvironmentState_MissingChartError(t *testing.T) {
 	fakeClient := &fakePromotionClient{
+		getPromotionDetails: promotedChartDetailsFixture("chart-123"),
 		getEnvState: func(ctx context.Context, in *pb.GetEnvironmentStateRequest) (*pb.GetEnvironmentStateResponse, error) {
 			return &pb.GetEnvironmentStateResponse{
 				StateHash: "hash-123",
@@ -433,7 +454,113 @@ func TestGitOpsActivities_RenderEnvironmentState_MissingChartError(t *testing.T)
 		Domain:         "app-registry",
 	})
 	require.Error(t, err)
-	require.Contains(t, err.Error(), "no chart artifact found")
+	require.Contains(t, err.Error(), "no chart artifact for chart \"chart-123\"")
+}
+
+// twoChartDomainClients is one domain (app-registry) with two charts in dev:
+// the "web" chart's artifact sits first in the environment state, so a
+// first-entry lookup would wrongly pick it for promotions of "api".
+// promo-web promotes chart-web, promo-api promotes chart-api.
+func twoChartDomainClients() (*fakePromotionClient, *fakeAppClient) {
+	promotedChart := map[string]string{"promo-web": "chart-web", "promo-api": "chart-api"}
+	client := &fakePromotionClient{
+		getPromotionDetails: func(_ context.Context, in *pb.GetPromotionDetailsRequest) (*pb.GetPromotionDetailsResponse, error) {
+			return &pb.GetPromotionDetailsResponse{Details: &pb.PromotionDetails{
+				Promotion: &pb.Promotion{PromotionId: in.PromotionId, ChartId: promotedChart[in.PromotionId]},
+			}}, nil
+		},
+		getEnvState: func(_ context.Context, _ *pb.GetEnvironmentStateRequest) (*pb.GetEnvironmentStateResponse, error) {
+			return &pb.GetEnvironmentStateResponse{
+				StateHash: "hash-two-charts",
+				Entries: []*pb.EnvironmentStateEntry{
+					{Artifact: &pb.Artifact{Kind: pb.ArtifactKind_ARTIFACT_KIND_CHART, ChartId: "chart-web", Version: "v2.0.0"}},
+					{Artifact: &pb.Artifact{Kind: pb.ArtifactKind_ARTIFACT_KIND_CHART, ChartId: "chart-api", Version: "v1.4.0"}},
+				},
+			}, nil
+		},
+	}
+	app := &fakeAppClient{
+		listCharts: func(_ context.Context, in *pb.ListChartsRequest) (*pb.ListChartsResponse, error) {
+			return &pb.ListChartsResponse{Charts: []*pb.Chart{
+				{ChartId: "chart-web", Domain: in.Domain, Name: "web", FullName: in.Domain + "-web"},
+				{ChartId: "chart-api", Domain: in.Domain, Name: "api", FullName: in.Domain + "-api"},
+			}}, nil
+		},
+	}
+	return client, app
+}
+
+// TestGitOpsActivities_TwoChartsInDomain_EachPromotionWritesOwnChart proves
+// that with two charts in one domain, each promotion renders and publishes
+// only its own chart: its own <domain>/<chart>/versions/<env>.yaml path, its
+// own version and its own ArgoCD Application name -- even though the other
+// chart's artifact is first in the environment state.
+func TestGitOpsActivities_TwoChartsInDomain_EachPromotionWritesOwnChart(t *testing.T) {
+	requireGit(t)
+	bareDir := t.TempDir()
+	runTestGit(t, "", "init", "--bare", "--initial-branch=main", bareDir)
+
+	a := newTestGitOpsActivities(t, bareDir)
+	a.Client, a.AppClient = twoChartDomainClients()
+
+	web, err := a.RenderEnvironmentState(context.Background(), WritebackInput{PromotionID: "promo-web", EnvironmentKey: "dev", Domain: "app-registry"})
+	require.NoError(t, err)
+	require.Equal(t, "app-registry-web", web.ChartName)
+	require.Equal(t, "app-registry-web-dev", web.ArgoApplicationName)
+	require.Equal(t, "targetRevision: v2.0.0\n", string(web.Document))
+
+	api, err := a.RenderEnvironmentState(context.Background(), WritebackInput{PromotionID: "promo-api", EnvironmentKey: "dev", Domain: "app-registry"})
+	require.NoError(t, err)
+	require.Equal(t, "app-registry-api", api.ChartName)
+	require.Equal(t, "app-registry-api-dev", api.ArgoApplicationName)
+	require.Equal(t, "targetRevision: v1.4.0\n", string(api.Document))
+
+	apiResult, err := a.Publish(context.Background(), api)
+	require.NoError(t, err)
+	require.Equal(t, filepath.Join("app-registry", "app-registry-api", "versions", "dev.yaml"), apiResult.Location)
+	webResult, err := a.Publish(context.Background(), web)
+	require.NoError(t, err)
+	require.Equal(t, filepath.Join("app-registry", "app-registry-web", "versions", "dev.yaml"), webResult.Location)
+
+	checkDir := t.TempDir()
+	runTestGit(t, "", "clone", bareDir, checkDir)
+	require.Equal(t,
+		"app-registry/app-registry-api/versions/dev.yaml\napp-registry/app-registry-web/versions/dev.yaml",
+		strings.TrimSpace(runTestGitOutput(t, checkDir, "ls-files")),
+		"each promotion must commit exactly its own chart's file")
+	apiDoc, err := os.ReadFile(filepath.Join(checkDir, "app-registry", "app-registry-api", "versions", "dev.yaml"))
+	require.NoError(t, err)
+	require.Equal(t, "targetRevision: v1.4.0\n", string(apiDoc))
+	webDoc, err := os.ReadFile(filepath.Join(checkDir, "app-registry", "app-registry-web", "versions", "dev.yaml"))
+	require.NoError(t, err)
+	require.Equal(t, "targetRevision: v2.0.0\n", string(webDoc))
+}
+
+// TestGitOpsActivities_PromotedChartMissingFromState_NoFallback proves a
+// promotion whose chart has no entry in the environment state errors, and
+// never renders another chart's version in its place.
+func TestGitOpsActivities_PromotedChartMissingFromState_NoFallback(t *testing.T) {
+	client, app := twoChartDomainClients()
+	client.getPromotionDetails = promotedChartDetailsFixture("chart-missing")
+	a := &GitOpsActivities{Client: client, AppClient: app}
+
+	rendered, err := a.RenderEnvironmentState(context.Background(), WritebackInput{PromotionID: "promo-x", EnvironmentKey: "dev", Domain: "app-registry"})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), `no chart artifact for chart "chart-missing"`)
+	require.Empty(t, rendered.Document)
+}
+
+// TestGitOpsActivities_PromotionWithoutChart_Errors proves a promotion that
+// names no chart fails rendering rather than falling back to a sole or first
+// chart in the domain.
+func TestGitOpsActivities_PromotionWithoutChart_Errors(t *testing.T) {
+	client, app := twoChartDomainClients()
+	client.getPromotionDetails = promotedChartDetailsFixture("")
+	a := &GitOpsActivities{Client: client, AppClient: app}
+
+	_, err := a.RenderEnvironmentState(context.Background(), WritebackInput{PromotionID: "promo-x", EnvironmentKey: "dev", Domain: "app-registry"})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "names no chart")
 }
 
 // --- test helpers ---
