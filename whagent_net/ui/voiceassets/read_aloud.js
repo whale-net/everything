@@ -4,6 +4,7 @@
 
 import { getPref, setPref } from "./voice_prefs.js";
 import {
+  PLAYBACK_OUTCOMES,
   RECORDING_END_EVENT,
   RECORDING_START_EVENT,
   REPLY_PLAY_SELECTOR,
@@ -11,6 +12,8 @@ import {
 
 export const READ_ALOUD_PREF = "read-aloud";
 export const READ_ALOUD_TOGGLE_SELECTOR = "[data-reply-read-aloud]";
+export const BLOCKED_SOUND_SELECTOR = "[data-reply-blocked]";
+export const BLOCKED_PLAY_SELECTOR = "[data-reply-blocked-play]";
 
 function hasOwn(object, key) {
   return Object.prototype.hasOwnProperty.call(object, key);
@@ -82,6 +85,11 @@ export function createReadAloud(deps = {}) {
   let toggle = null;
   let toggleBound = false;
   let unsubscribeOutcome = null;
+  let blocked = false;
+  let unlocked = false;
+  let unlocking = null;
+  let blockedEl = null;
+  let blockedButton = null;
 
   function isRecording() {
     if (recording) return true;
@@ -129,6 +137,98 @@ export function createReadAloud(deps = {}) {
     }
   }
 
+  function findBlockedRoot() {
+    if (deps.blocked) return deps.blocked;
+    if (!doc || typeof doc.querySelector !== "function") return null;
+    try {
+      return doc.querySelector(BLOCKED_SOUND_SELECTOR);
+    } catch {
+      return null;
+    }
+  }
+
+  function findBlockedPlayButton() {
+    const root = blockedEl || (blockedEl = findBlockedRoot());
+    if (root && typeof root.querySelector === "function") {
+      try {
+        const found = root.querySelector(BLOCKED_PLAY_SELECTOR);
+        if (found) return found;
+      } catch {
+        // fall through to the document query
+      }
+    }
+    if (!doc || typeof doc.querySelector !== "function") return null;
+    try {
+      return doc.querySelector(BLOCKED_PLAY_SELECTOR);
+    } catch {
+      return null;
+    }
+  }
+
+  function renderBlocked() {
+    if (!blockedEl) blockedEl = findBlockedRoot();
+    if (blockedEl) {
+      try {
+        blockedEl.hidden = !blocked;
+      } catch {
+        // A read-only node still leaves the message text intact.
+      }
+      if (typeof blockedEl.setAttribute === "function") {
+        try {
+          if (blocked) blockedEl.removeAttribute("hidden");
+          else blockedEl.setAttribute("hidden", "");
+        } catch {
+          // Visibility is best-effort.
+        }
+      }
+    }
+    if (!blockedButton) blockedButton = findBlockedPlayButton();
+    if (blockedButton) {
+      try {
+        blockedButton.disabled = isRecording();
+      } catch {
+        // A read-only button still accepts clicks.
+      }
+    }
+  }
+
+  // requestUnlock must be called synchronously from a user gesture so the
+  // browser sees play() inside the handler.
+  function requestUnlock() {
+    if (unlocked) return Promise.resolve(true);
+    if (unlocking) return unlocking;
+    if (!player || typeof player.unlock !== "function") {
+      unlocked = true;
+      return Promise.resolve(true);
+    }
+    let pending;
+    try {
+      pending = player.unlock();
+    } catch {
+      pending = Promise.resolve(true);
+    }
+    unlocking = Promise.resolve(pending).then(
+      (allowed) => {
+        unlocking = null;
+        const ok = allowed !== false;
+        if (ok) unlocked = true;
+        return ok;
+      },
+      () => {
+        unlocking = null;
+        unlocked = true;
+        return true;
+      },
+    );
+    return unlocking;
+  }
+
+  function markBlocked() {
+    blocked = true;
+    unlocked = false;
+    renderBlocked();
+  }
+
   function markPresentSeen() {
     for (const id of replyIdsInPageOrder(doc)) seen.add(id);
   }
@@ -157,9 +257,20 @@ export function createReadAloud(deps = {}) {
   }
 
   function pump() {
-    if (disposed || !enabled || isRecording() || activeEventId()) return;
+    if (disposed || !enabled || blocked || isRecording() || activeEventId()) return;
     if (queue.length === 0) return;
     if (!player || typeof player.playReply !== "function") return;
+    if (!unlocked) {
+      requestUnlock().then((allowed) => {
+        if (disposed) return;
+        if (!allowed) {
+          markBlocked();
+          return;
+        }
+        pump();
+      });
+      return;
+    }
     const eventId = queue.shift();
     const before = outcomeSeq;
     try {
@@ -193,25 +304,67 @@ export function createReadAloud(deps = {}) {
     if (disposed) return;
     const eventId = outcome && typeof outcome.eventId === "string" ? outcome.eventId : "";
     outcomeSeq += 1;
+    if (outcome && outcome.outcome === PLAYBACK_OUTCOMES.BLOCKED) {
+      if (eventId) {
+        removeFromQueue(eventId);
+        queue.unshift(eventId);
+      }
+      markBlocked();
+      return;
+    }
     if (eventId) removeFromQueue(eventId);
     scheduleAdvance();
   }
 
+  function playBlocked() {
+    const pending = requestUnlock();
+    blocked = false;
+    renderBlocked();
+    pending.then((allowed) => {
+      if (disposed) return;
+      if (!allowed) {
+        markBlocked();
+        return;
+      }
+      blocked = false;
+      renderBlocked();
+      scheduleAdvance();
+    });
+  }
+
   function handleClick(event) {
     if (disposed) return;
-    const button = closestMatch(event && event.target, REPLY_PLAY_SELECTOR);
+    const target = event && event.target;
+    const blockedPlay = closestMatch(target, BLOCKED_PLAY_SELECTOR);
+    if (blockedPlay) {
+      if (typeof event.preventDefault === "function") event.preventDefault();
+      if (blockedPlay.disabled || isRecording()) return;
+      playBlocked();
+      return;
+    }
+    const button = closestMatch(target, REPLY_PLAY_SELECTOR);
     if (!button || button.disabled) return;
     if (isRecording()) return;
     const id = eventIdOf(button);
     if (id) removeFromQueue(id);
+    if (blocked) {
+      blocked = false;
+      renderBlocked();
+      requestUnlock().then((allowed) => {
+        if (disposed) return;
+        if (!allowed) markBlocked();
+      });
+    }
   }
 
   function handleRecordingStart() {
     recording = true;
+    renderBlocked();
   }
 
   function handleRecordingEnd() {
     recording = false;
+    renderBlocked();
     scheduleAdvance();
   }
 
@@ -229,6 +382,8 @@ export function createReadAloud(deps = {}) {
     syncToggle();
     if (!enabled) {
       queue.length = 0;
+      blocked = false;
+      renderBlocked();
       if (player && typeof player.stop === "function") {
         try {
           player.stop();
@@ -238,6 +393,8 @@ export function createReadAloud(deps = {}) {
       }
       return;
     }
+    blocked = false;
+    renderBlocked();
     if (changed) {
       // Replies already on the page, or present when the toggle is turned
       // on, are not read.
@@ -248,11 +405,18 @@ export function createReadAloud(deps = {}) {
   function handleToggleChange() {
     if (!toggle) return;
     applyEnabled(toggle.checked, true);
+    if (enabled) {
+      // A hand toggle is a user gesture; unlock now so the tap is not needed.
+      requestUnlock();
+    }
   }
 
   enabled = Boolean(readPref(READ_ALOUD_PREF));
   toggle = findToggle();
+  blockedEl = findBlockedRoot();
+  blockedButton = findBlockedPlayButton();
   syncToggle();
+  renderBlocked();
   if (toggle && typeof toggle.addEventListener === "function") {
     toggle.addEventListener("change", handleToggleChange);
     toggleBound = true;
