@@ -15,11 +15,15 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import event
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, create_engine, select
 
 from friendly_computing_machine.src.friendly_computing_machine.db import (
     util as db_util,
+)
+from friendly_computing_machine.src.friendly_computing_machine.db.dal import (
+    queue_answer_dal as queue_answer_dal_mod,
 )
 from friendly_computing_machine.src.friendly_computing_machine.db.dal.ping_queue_dal import (
     DeclineOutcome,
@@ -1722,3 +1726,115 @@ def test_answer_repeat_same_key_returns_first_result_across_restart(
     )
     assert retried["code"] == "ok"
     assert retried["display_name"] == {USER_TEXT_KEY: "Ada"}
+
+
+def test_answer_decline_repeat_same_key_returns_first_result_after_restart(
+    answer_queue_db,
+) -> None:
+    now = _answer_now()
+    _link_person(TEAM, USER_A)
+    seed_slack_users({USER_A: "Ada"}, team_id=TEAM)
+    snapshot = make_queue(
+        now=now,
+        capacity=2,
+        title="Decline repeats",
+        joined=[USER_A],
+        mentions=[(USER_A, True)],
+        message_ts=TS_AGENT,
+    )
+    slack = AnswerSlack()
+    ref = make_queue_reference(snapshot.queue.id, TEAM, USER_A)
+    payload = {"queue": ref, "idempotency_key": "k-decline-repeat"}
+    first_client = _answer_client(
+        slack,
+        person_headers={
+            **ANSWER_PERSON_HEADERS,
+            "X-Acting-Agent-Id": "agent-decline-a",
+            "X-Whagent-Session-Id": "session-decline-a",
+        },
+    )
+    first = _post_answer(first_client, "decline", payload)
+    assert first["code"] == "ok"
+    assert first["gave_up_place"] is True
+    edits_after_first = len(slack.calls)
+
+    restarted = _answer_client(
+        slack,
+        person_headers={
+            **ANSWER_PERSON_HEADERS,
+            "X-Acting-Agent-Id": "agent-decline-b",
+            "X-Whagent-Session-Id": "session-decline-b",
+        },
+    )
+    repeat = _post_answer(restarted, "decline", payload)
+    assert repeat == first
+    assert len(slack.calls) == edits_after_first
+    assert len(_declines(answer_queue_db, snapshot.queue.id)) == 1
+    assert _active_signups(answer_queue_db, snapshot.queue.id) == []
+
+    # A later join is not undone when the decline call is replayed again.
+    rejoined = _post_answer(
+        restarted,
+        "join",
+        {"queue": ref, "idempotency_key": "k-decline-rejoin"},
+    )
+    assert rejoined["code"] == "ok"
+    replayed_again = _post_answer(restarted, "decline", payload)
+    assert replayed_again == first
+    assert [s.slack_user_id for s in _active_signups(answer_queue_db, snapshot.queue.id)] == [
+        USER_A
+    ]
+    assert [c.idempotency_key for c in _tool_calls(answer_queue_db)] == [
+        "k-decline-repeat",
+        "k-decline-rejoin",
+    ]
+
+
+def test_answer_decline_write_failure_keeps_place_and_records_nothing(
+    answer_queue_db, monkeypatch
+) -> None:
+    now = _answer_now()
+    _link_person(TEAM, USER_A)
+    seed_slack_users({USER_A: "Ada"}, team_id=TEAM)
+    snapshot = make_queue(
+        now=now,
+        capacity=2,
+        title="Write fails",
+        joined=[USER_A],
+        mentions=[(USER_A, True)],
+        message_ts=TS_AGENT,
+    )
+    client = _answer_client(AnswerSlack())
+    ref = make_queue_reference(snapshot.queue.id, TEAM, USER_A)
+    real_add_tool_call = queue_answer_dal_mod._add_tool_call
+    failing = {"on": True}
+
+    def _add_tool_call_until_restored(*args, **kwargs):
+        if failing["on"]:
+            raise SQLAlchemyError("simulated write failure")
+        return real_add_tool_call(*args, **kwargs)
+
+    monkeypatch.setattr(
+        queue_answer_dal_mod, "_add_tool_call", _add_tool_call_until_restored
+    )
+    unknown = _post_answer(
+        client, "decline", {"queue": ref, "idempotency_key": "k-write-fail"}
+    )
+
+    assert unknown == {"code": "unconfirmed", "message": UNCONFIRMED_TEXT}
+    assert [s.slack_user_id for s in _active_signups(answer_queue_db, snapshot.queue.id)] == [
+        USER_A
+    ]
+    assert _declines(answer_queue_db, snapshot.queue.id) == []
+    assert _tool_calls(answer_queue_db) == []
+
+    # Nothing was recorded, so the same key is judged afresh and now succeeds.
+    failing["on"] = False
+    retried = _post_answer(
+        client, "decline", {"queue": ref, "idempotency_key": "k-write-fail"}
+    )
+    assert retried["code"] == "ok"
+    assert retried["gave_up_place"] is True
+    assert _active_signups(answer_queue_db, snapshot.queue.id) == []
+    assert len(_declines(answer_queue_db, snapshot.queue.id)) == 1
+    assert len(_tool_calls(answer_queue_db)) == 1
