@@ -103,7 +103,6 @@ scad_mesh_test(
             "30",
         ],
     },
-
 )
 
 scad_mesh_test(
