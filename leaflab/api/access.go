@@ -50,15 +50,19 @@ const (
 type FieldClass string
 
 const (
-	FieldBoardName    FieldClass = "board_name"
-	FieldOwnerName    FieldClass = "owner_display_name"
-	FieldSensorName   FieldClass = "sensor_name"
-	FieldSensorType   FieldClass = "sensor_type"
-	FieldReadings     FieldClass = "readings"
-	FieldLocation     FieldClass = "location"
-	FieldConfig       FieldClass = "config"
-	FieldWiring       FieldClass = "wiring_history"
-	FieldChanges      FieldClass = "sensor_changes"
+	FieldBoardName  FieldClass = "board_name"
+	FieldOwnerName  FieldClass = "owner_display_name"
+	FieldSensorName FieldClass = "sensor_name"
+	FieldSensorType FieldClass = "sensor_type"
+	FieldReadings   FieldClass = "readings"
+	FieldLocation   FieldClass = "location"
+	FieldConfig     FieldClass = "config"
+	FieldWiring     FieldClass = "wiring_history"
+	FieldChanges    FieldClass = "sensor_changes"
+	// FieldBoardChanges is the board change log (M17-06): who changed the
+	// board and what changed. Owner, household members and support viewers
+	// see it; friends and location-only viewers never do.
+	FieldBoardChanges FieldClass = "board_changes"
 	FieldFirmware     FieldClass = "firmware"
 	FieldEnrolment    FieldClass = "enrolment"
 	FieldOwnerContact FieldClass = "owner_email"
@@ -76,6 +80,7 @@ func allFieldClasses() map[FieldClass]bool {
 		FieldConfig:       true,
 		FieldWiring:       true,
 		FieldChanges:      true,
+		FieldBoardChanges: true,
 		FieldFirmware:     true,
 		FieldEnrolment:    true,
 		FieldOwnerContact: true,
@@ -100,16 +105,17 @@ func friendFieldClasses() map[FieldClass]bool {
 // except enrolment codes and owner contact.
 func householdFieldClasses() map[FieldClass]bool {
 	return map[FieldClass]bool{
-		FieldBoardName:  true,
-		FieldOwnerName:  true,
-		FieldSensorName: true,
-		FieldSensorType: true,
-		FieldReadings:   true,
-		FieldLocation:   true,
-		FieldConfig:     true,
-		FieldWiring:     true,
-		FieldChanges:    true,
-		FieldFirmware:   true,
+		FieldBoardName:    true,
+		FieldOwnerName:    true,
+		FieldSensorName:   true,
+		FieldSensorType:   true,
+		FieldReadings:     true,
+		FieldLocation:     true,
+		FieldConfig:       true,
+		FieldWiring:       true,
+		FieldChanges:      true,
+		FieldBoardChanges: true,
+		FieldFirmware:     true,
 	}
 }
 
@@ -117,16 +123,17 @@ func householdFieldClasses() map[FieldClass]bool {
 // everything the target owns, except enrolment codes and owner contact.
 func supportFieldClasses() map[FieldClass]bool {
 	return map[FieldClass]bool{
-		FieldBoardName:  true,
-		FieldOwnerName:  true,
-		FieldSensorName: true,
-		FieldSensorType: true,
-		FieldReadings:   true,
-		FieldLocation:   true,
-		FieldConfig:     true,
-		FieldWiring:     true,
-		FieldChanges:    true,
-		FieldFirmware:   true,
+		FieldBoardName:    true,
+		FieldOwnerName:    true,
+		FieldSensorName:   true,
+		FieldSensorType:   true,
+		FieldReadings:     true,
+		FieldLocation:     true,
+		FieldConfig:       true,
+		FieldWiring:       true,
+		FieldChanges:      true,
+		FieldBoardChanges: true,
+		FieldFirmware:     true,
 	}
 }
 
