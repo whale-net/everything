@@ -49,15 +49,55 @@ VALUES (<slackchannel.id for the target channel>, '<whagent-net agent_id>', true
 
 `slack_channel_id` is the `slackchannel` table's own row id (not Slack's string channel id) — look it up by Slack channel id first. The linked `whagent_agent_id` must already exist as an `agent_definition` row in whagent-net (see `whagent_net/README.md` "Agent definition config"). If it has a `required_role`, grant that realm role to fcm's client **service account** (Keycloak → Clients → fcm's client → Service accounts roles) — whagent-net checks it on the caller, not the mentioning user, and fcm holds no agent roles by default.
 
+### Starter-only
+
+A linked channel is starter-only by default: in an agent thread only the person who started the thread is heard. Anyone else who replies or `@mention`s the bot in that thread is not passed to the agent, now or combined into a later turn; they get a message only they can see saying the agent is acting for someone else and to mention the bot outside the thread to start their own. A thread whose record has no starter keeps back everyone, starter included, with a message saying the agent no longer follows the thread. Kept-back messages are still stored like any other Slack message. Music round-up threads never reach an agent.
+
+Agents answer in the open thread, so what the agent says about the starter is visible to everyone in the channel. Switching starter-only off is meant only for agents with no tools. Do not switch it off for an agent that has tools: another person's message would be passed on as though the starter wrote it, and the agent and its tools would act as the starter.
+
+Read the current setting:
+
+```sql
+SELECT l.id, c.slack_id, c.name, l.whagent_agent_id, l.enabled, l.starter_only
+FROM fcm.slackchannelagentlink l
+JOIN fcm.slackchannel c ON c.id = l.slack_channel_id
+ORDER BY l.id;
+```
+
+Switch starter-only off for a channel:
+
+```sql
+UPDATE fcm.slackchannelagentlink
+SET starter_only = false
+WHERE slack_channel_id = <slackchannel.id for the target channel>
+  AND whagent_agent_id = '<whagent-net agent_id>';
+```
+
+It is on for every new and existing link unless an operator switches it off. Changing a channel's agent (`whagent_agent_id`), changing its channel, or re-enabling a disabled link always switches it back on, even when done by a direct database edit. Run the `starter_only = false` update as a separate statement after linking or changing the link; setting it in the same statement is overridden. Changes take effect without a restart, within 5 minutes.
+
+Switching it off applies only to threads recorded as started with the channel's current agent. Threads started with another agent, or whose agent is not recorded (including threads started before this release), stay starter-only.
+
+To find messages kept back by starter-only, search the bot logs for the INFO entry `starter-only kept thread message`:
+
+```
+starter-only kept thread message channel=<slack channel id> thread_ts=<thread ts> slack_user_id=<Slack user id> reason=<reason>
+```
+
+The entry names the channel, thread, Slack user and reason, never the message text. The two reasons are:
+
+- `not_starter` — written by someone other than the thread's starter while starter-only applied.
+- `starter_not_recorded` — the thread has no recorded starter, so nobody's message is passed on.
+
+Traces from the same path carry `whagent.starter_only.kept=true` and `whagent.starter_only.reason=<reason>`.
+
 ## Data (schema `fcm`)
 
 | Table | Purpose |
 |---|---|
-| `slackchannelagentlink` | Which whagent-net `agent_id` a channel uses. Hand-inserted for now; `enabled` lets a link be disabled without deleting it. |
-| `slackthreadsession` | Maps an active Slack thread (`slack_channel_id`, `thread_ts`) to its whagent-net `whagent_session_id` and status (`ACTIVE`/`CLOSED`), so a reply in a tracked thread is recognized as a continuation rather than a new mention. |
+| `slackchannelagentlink` | Which whagent-net `agent_id` a channel uses. Hand-inserted for now; `enabled` lets a link be disabled without deleting it, and `starter_only` records whether only the thread's starter is heard (default `true`). |
+| `slackthreadsession` | Maps an active Slack thread (`slack_channel_id`, `thread_ts`) to its whagent-net `whagent_session_id` and status (`ACTIVE`/`CLOSED`), so a reply in a tracked thread is recognized as a continuation rather than a new mention. Records the thread's `starter_slack_user_id` and `whagent_agent_id`; both are null on older rows. |
 
 ## Roadmap notes
 
 - v1 is mention-only (no slash command trigger) and single-agent-per-channel.
-- Only the starter's replies in an active thread become turns of that thread's session by default, which runs on behalf of the user who started it; other people's replies are kept back with an ephemeral notice unless the channel's agent link has `starter_only` switched off.
 - Channel↔agent linking is hand-inserted SQL; an admin command/UI is a planned follow-up.
