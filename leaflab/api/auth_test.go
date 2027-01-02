@@ -320,6 +320,93 @@ func TestSelectiveUnary_AuthModeNoneDevClaim_WriteAllowlist(t *testing.T) {
 	})
 }
 
+// TestSelectiveUnary_AuthModeNone_DevWebClientKnob proves the local dev knob
+// stamps the declared web client id onto AuthModeNone dev claims only, so
+// support access works locally without widening OIDC or credentialed callers.
+func TestSelectiveUnary_AuthModeNone_DevWebClientKnob(t *testing.T) {
+	const devWebClient = "leaflab-ui-local"
+	unaryAuth, _, err := grpcauth.NewServerInterceptors(context.Background(), grpcauth.ServerConfig{
+		Mode: grpcauth.AuthModeNone,
+	})
+	if err != nil {
+		t.Fatalf("constructing interceptors: %v", err)
+	}
+	collect := func(interceptor grpc.UnaryServerInterceptor, ctx context.Context, method string) (*grpcauth.Claims, error) {
+		var got *grpcauth.Claims
+		handler := func(ctx context.Context, _ interface{}) (interface{}, error) {
+			got, _ = grpcauth.ClaimsFromContext(ctx)
+			return "ok", nil
+		}
+		_, err := interceptor(ctx, nil, &grpc.UnaryServerInfo{FullMethod: method}, handler)
+		return got, err
+	}
+	const writeMethod = "/leaflab.api.v1.LeafLabAPI/StartSupportAccess"
+	const readMethod = "/leaflab.api.v1.LeafLabAPI/ListBoards"
+
+	t.Run("no bearer dev claim carries declared web client", func(t *testing.T) {
+		t.Setenv("GRPC_WEB_CLIENT_ID", devWebClient)
+		t.Setenv("GRPC_GRANT_CLIENT_ID", "")
+		t.Setenv(devWebClientEnv, devWebClient)
+		interceptor := selectiveUnaryInterceptorWithClaims(unaryAuth, nil, nil, grpcauth.AuthModeNone, devWebClient)
+		got, err := collect(interceptor, context.Background(), writeMethod)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got == nil || got.ClientID != devWebClient {
+			t.Fatalf("claims = %+v, want ClientID %q", got, devWebClient)
+		}
+		if !IsWebUISignIn(got) {
+			t.Fatal("declared dev web claim must be a web UI sign-in")
+		}
+	})
+
+	t.Run("knob unset keeps dev claims without azp", func(t *testing.T) {
+		t.Setenv("GRPC_WEB_CLIENT_ID", devWebClient)
+		t.Setenv("GRPC_GRANT_CLIENT_ID", "")
+		t.Setenv(devWebClientEnv, "")
+		interceptor := selectiveUnaryInterceptorWithClaims(unaryAuth, nil, nil, grpcauth.AuthModeNone)
+		got, err := collect(interceptor, context.Background(), readMethod)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got == nil || got.ClientID != "" {
+			t.Fatalf("claims = %+v, want empty ClientID", got)
+		}
+		if IsWebUISignIn(got) {
+			t.Fatal("dev claim without declared knob must not be a web UI sign-in")
+		}
+	})
+
+	t.Run("dev bearer carries declared web client", func(t *testing.T) {
+		t.Setenv("GRPC_WEB_CLIENT_ID", devWebClient)
+		t.Setenv("GRPC_GRANT_CLIENT_ID", "")
+		t.Setenv(devWebClientEnv, devWebClient)
+		interceptor := selectiveUnaryInterceptorWithClaims(unaryAuth, nil, nil, grpcauth.AuthModeNone, devWebClient)
+		got, err := collect(interceptor, devBearerCtx(devBearerForSubject("dev-friend")), writeMethod)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got == nil || got.Subject != "dev-friend" || got.ClientID != devWebClient {
+			t.Fatalf("claims = %+v, want dev-friend with ClientID %q", got, devWebClient)
+		}
+	})
+
+	t.Run("non-dev bearer is not stamped", func(t *testing.T) {
+		t.Setenv("GRPC_WEB_CLIENT_ID", devWebClient)
+		t.Setenv("GRPC_GRANT_CLIENT_ID", "")
+		t.Setenv(devWebClientEnv, devWebClient)
+		interceptor := selectiveUnaryInterceptorWithClaims(unaryAuth, nil, nil, grpcauth.AuthModeNone)
+		ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs("authorization", "Bearer a.b.c"))
+		got, err := collect(interceptor, ctx, readMethod)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got == nil || got.ClientID != "" {
+			t.Fatalf("claims = %+v, non-dev bearer must not get the dev azp", got)
+		}
+	})
+}
+
 // --- OIDC mode, no token -------------------------------------------------
 
 // TestSelectiveUnary_OIDCMode_NoToken_EveryMethodRejected is this task's

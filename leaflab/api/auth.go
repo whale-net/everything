@@ -149,22 +149,37 @@ func allowWriteClient(claims *grpcauth.Claims, allowed map[string]bool) bool {
 	return allowed[claims.ClientID]
 }
 
+// validateWebClient checks a declared web login client id env value: when set
+// it must be allowed to write and must not be the agent/export grant client.
+// Empty is off.
+func validateWebClient(envName, clientID, grantClientID string, writeClientIDs []string) error {
+	if clientID == "" {
+		return nil
+	}
+	if grantClientID != "" && clientID == grantClientID {
+		return fmt.Errorf("%s %q must not equal GRPC_GRANT_CLIENT_ID", envName, clientID)
+	}
+	for _, id := range writeClientIDs {
+		if id == clientID {
+			return nil
+		}
+	}
+	return fmt.Errorf("%s %q must be listed in GRPC_WRITE_CLIENT_IDS", envName, clientID)
+}
+
 // validateSupportWebClient checks GRPC_WEB_CLIENT_ID when it is set: the web
 // UI's login client must be allowed to write and must not be the agent/export
 // grant client. Empty leaves support access off.
 func validateSupportWebClient(webClientID, grantClientID string, writeClientIDs []string) error {
-	if webClientID == "" {
-		return nil
-	}
-	if grantClientID != "" && webClientID == grantClientID {
-		return fmt.Errorf("GRPC_WEB_CLIENT_ID %q must not equal GRPC_GRANT_CLIENT_ID", webClientID)
-	}
-	for _, id := range writeClientIDs {
-		if id == webClientID {
-			return nil
-		}
-	}
-	return fmt.Errorf("GRPC_WEB_CLIENT_ID %q must be listed in GRPC_WRITE_CLIENT_IDS", webClientID)
+	return validateWebClient("GRPC_WEB_CLIENT_ID", webClientID, grantClientID, writeClientIDs)
+}
+
+// validateDevWebClient checks LEAFLAB_DEV_WEB_CLIENT_ID when it is set: the
+// declared local dev web login client must be a permitted write client and
+// must not be the agent/export grant client. Empty leaves dev claims without
+// an azp.
+func validateDevWebClient(devWebClientID, grantClientID string, writeClientIDs []string) error {
+	return validateWebClient("LEAFLAB_DEV_WEB_CLIENT_ID", devWebClientID, grantClientID, writeClientIDs)
 }
 
 // parseWriteClientIDs parses GRPC_WRITE_CLIENT_IDS (comma-separated OIDC azp
@@ -214,8 +229,7 @@ func credentialMethods() map[string]bool {
 
 // IsWebUISignIn reports whether claims come from a person signed in to the
 // LeafLab web UI's own login client. API tokens, agent/export/notebook
-// credentials, grant-client sign-ins, service accounts and AuthModeNone dev
-// claims (no azp) are all false, so support metadata from them is ignored.
+// credentials, grant-client sign-ins and service accounts are all false.
 func IsWebUISignIn(claims *grpcauth.Claims) bool {
 	if claims == nil || claims.IsServiceAccount || claims.Issuer == apitoken.Issuer {
 		return false
@@ -357,6 +371,7 @@ func selectiveUnaryInterceptorWithClaims(auth grpc.UnaryServerInterceptor, token
 			if !ok {
 				return nil, status.Error(codes.Unauthenticated, "invalid dev bearer")
 			}
+			devClaims = devWebClaims(devClaims)
 			devCtx := grpcauth.ContextWithClaims(ctx, devClaims)
 			if publicMethods[info.FullMethod] {
 				return handler(devCtx, req)
@@ -381,7 +396,11 @@ func selectiveUnaryInterceptorWithClaims(auth grpc.UnaryServerInterceptor, token
 		if publicMethods[info.FullMethod] {
 			return handler(ctx, req)
 		}
-		return auth(ctx, req, info, requireClaimsAndAccess(handler, info.FullMethod, allowed))
+		inner := requireClaimsAndAccess(handler, info.FullMethod, allowed)
+		if allowDevBearer && !hasBearer {
+			inner = withDevWebClientUnary(inner)
+		}
+		return auth(ctx, req, info, inner)
 	}
 }
 
@@ -410,6 +429,7 @@ func selectiveStreamInterceptorWithClaims(auth grpc.StreamServerInterceptor, tok
 				if !ok {
 					return status.Error(codes.Unauthenticated, "invalid dev bearer")
 				}
+				devClaims = devWebClaims(devClaims)
 				wrapped := &claimsServerStream{ServerStream: ss, ctx: grpcauth.ContextWithClaims(ss.Context(), devClaims)}
 				if publicMethods[info.FullMethod] {
 					return handler(srv, wrapped)
@@ -427,7 +447,12 @@ func selectiveStreamInterceptorWithClaims(auth grpc.StreamServerInterceptor, tok
 		if publicMethods[info.FullMethod] {
 			return handler(srv, ss)
 		}
-		return auth(srv, ss, info, requireClaimsAndAccessStream(handler, info.FullMethod, allowed))
+		inner := requireClaimsAndAccessStream(handler, info.FullMethod, allowed)
+		_, hasBearer := bearerFromContext(ss.Context())
+		if allowDevBearer && !hasBearer {
+			inner = withDevWebClientStream(inner)
+		}
+		return auth(srv, ss, info, inner)
 	}
 }
 
@@ -554,6 +579,56 @@ func devBearerClaims(raw string) (*grpcauth.Claims, bool) {
 		return nil, false
 	}
 	return &grpcauth.Claims{Subject: string(sub), Roles: []string{"admin"}}, true
+}
+
+// devWebClientEnv declares the local dev web login client id carried by
+// AuthModeNone dev claims; empty keeps them without an azp.
+const devWebClientEnv = "LEAFLAB_DEV_WEB_CLIENT_ID"
+
+// devWebClientID returns the declared local dev web login client id.
+func devWebClientID() string {
+	return strings.TrimSpace(os.Getenv(devWebClientEnv))
+}
+
+// devWebClaims returns a copy of claims carrying the declared dev web client
+// id when it is set. Only AuthModeNone dev claims (no issuer, not a service
+// account, no azp yet) are widened so production identities stay unchanged.
+func devWebClaims(claims *grpcauth.Claims) *grpcauth.Claims {
+	if claims == nil {
+		return nil
+	}
+	id := devWebClientID()
+	if id == "" || claims.ClientID != "" || claims.Issuer != "" || claims.IsServiceAccount {
+		return claims
+	}
+	copied := *claims
+	copied.ClientID = id
+	return &copied
+}
+
+// withDevWebClientUnary stamps the declared dev web client id onto the
+// no-bearer AuthModeNone dev claims before access checks run.
+func withDevWebClientUnary(next grpc.UnaryHandler) grpc.UnaryHandler {
+	return func(ctx context.Context, req interface{}) (interface{}, error) {
+		if claims, ok := grpcauth.ClaimsFromContext(ctx); ok {
+			if stamped := devWebClaims(claims); stamped != claims {
+				ctx = grpcauth.ContextWithClaims(ctx, stamped)
+			}
+		}
+		return next(ctx, req)
+	}
+}
+
+// withDevWebClientStream is withDevWebClientUnary for a stream handler.
+func withDevWebClientStream(next grpc.StreamHandler) grpc.StreamHandler {
+	return func(srv interface{}, ss grpc.ServerStream) error {
+		if claims, ok := grpcauth.ClaimsFromContext(ss.Context()); ok {
+			if stamped := devWebClaims(claims); stamped != claims {
+				ss = &claimsServerStream{ServerStream: ss, ctx: grpcauth.ContextWithClaims(ss.Context(), stamped)}
+			}
+		}
+		return next(srv, ss)
+	}
 }
 
 // claimsServerStream carries a context with dev claims into a stream handler.

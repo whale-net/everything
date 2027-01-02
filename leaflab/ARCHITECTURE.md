@@ -316,7 +316,9 @@ an open `board_share` row whose ownership period is still open, and `support`
 from an active `support_access` row whose requesting admin is still an admin
 and whose target still owns the board. A support grant is view-only, requested
 only by the web UI's own login client (`GRPC_WEB_CLIENT_ID`) through the
-`x-leaflab-support-access` metadata, reports its access id, and yields only
+`x-leaflab-support-access` metadata (in `GRPC_AUTH_MODE=none`, the opt-in
+`LEAFLAB_DEV_WEB_CLIENT_ID` gives AuthModeNone dev claims that azp; see
+[SUPPORT-ACCESS.md](SUPPORT-ACCESS.md)), reports its access id, and yields only
 what the target currently owns within the target's current ownership window.
 A support grant discloses the same broad classes as ownership (board and owner
 names, sensors, readings, locations, configuration, wiring, changes and

@@ -11,9 +11,10 @@
 | `PG_DATABASE_URL` | `""` | PostgreSQL connection string |
 | `GRPC_AUTH_MODE` | `none` | `none` or `oidc` — see `libs/go/grpcauth`. `none` is the local-development and integration-test default; `leaflab/Tiltfile` sets no OIDC config and relies on it. |
 | `GRPC_OIDC_ISSUER` | `""` (local Tilt: `dev-issuer`) | Keycloak/OIDC realm URL; required when `GRPC_AUTH_MODE=oidc`. Also required for whagent-net claim callers: a claim's `sub_iss` must equal it, so with setup help on it must be byte-identical to leaflab-ui's `OIDC_ISSUER` and whagent-net `api`'s `WHAGENT_OIDC_ISSUER`. Unset leaves every claim refused (startup WARN `LEAFLAB_API_WHAGENT_* or GRPC_OIDC_ISSUER unset: whagent-net claims are refused`; per-call log `cause=whagent_auth_not_configured`); a different value logs `cause=claim_subject_issuer_mismatch`. |
-| `GRPC_WRITE_CLIENT_IDS` | `""` | Comma-separated OIDC `azp` (client ID) values permitted to invoke write (or unclassified) RPCs. Required non-empty when `GRPC_AUTH_MODE=oidc`; ignored in `none` mode. Checked regardless of user roles. |
+| `GRPC_WRITE_CLIENT_IDS` | `""` (local Tilt: `leaflab-ui-local`) | Comma-separated OIDC `azp` (client ID) values permitted to invoke write (or unclassified) RPCs. Required non-empty when `GRPC_AUTH_MODE=oidc`; in `none` mode, empty exempts writes, and a set list applies to `LEAFLAB_DEV_WEB_CLIENT_ID` dev claims. Checked regardless of user roles. |
 | `GRPC_GRANT_CLIENT_ID` | `""` | OIDC `azp` of the login client used for agent and export grants. Every write from it is refused with `PermissionDenied`, whatever the user's roles. Set it to the same value as `GRANT_OIDC_CLIENT_ID` on `leaflab-ui` and `leaflab-mcp`; startup fails if it is also listed in `GRPC_WRITE_CLIENT_IDS`. |
-| `GRPC_WEB_CLIENT_ID` | `""` (local Tilt: `leaflab-ui-local`) | OIDC `azp` of the LeafLab web UI's own login client. The `x-leaflab-support-access` metadata is honoured only from a human web sign-in whose `azp` equals this value; every other caller ignores it. Must be listed in `GRPC_WRITE_CLIENT_IDS` and must not equal `GRPC_GRANT_CLIENT_ID` (startup fails otherwise). Unset under `oidc` leaves admin support access off; deployed values set it to the UI's `OIDC_CLIENT_ID`. In `none` mode dev claims carry no `azp`, so support access is off locally and the metadata is ignored. |
+| `GRPC_WEB_CLIENT_ID` | `""` (local Tilt: `leaflab-ui-local`) | OIDC `azp` of the LeafLab web UI's own login client. The `x-leaflab-support-access` metadata is honoured only from a human web sign-in whose `azp` equals this value; every other caller ignores it. Must be listed in `GRPC_WRITE_CLIENT_IDS` and must not equal `GRPC_GRANT_CLIENT_ID` (startup fails otherwise). Unset under `oidc` leaves admin support access off; deployed values set it to the UI's `OIDC_CLIENT_ID`. In `none` mode dev claims carry no `azp` unless `LEAFLAB_DEV_WEB_CLIENT_ID` is set. |
+| `LEAFLAB_DEV_WEB_CLIENT_ID` | `""` (local Tilt: `leaflab-ui-local`) | Opt-in declared web login client for local dev only. When set, `GRPC_AUTH_MODE=none` dev claims carry this value as `azp`, so `IsWebUISignIn` recognises the local web UI and admin support access works under Tilt. Validated like `GRPC_WEB_CLIENT_ID`: must be listed in `GRPC_WRITE_CLIENT_IDS` and must not equal `GRPC_GRANT_CLIENT_ID` (startup fails otherwise). Ignored outside `GRPC_AUTH_MODE=none`; API tokens, grants, service accounts and agent/MCP callers stay false in `IsWebUISignIn`. |
 | `FIRMWARE_S3_BUCKET` | `""` | Bucket for dev firmware images. Required for `RequestDevUpload`; when unset the RPC returns `FailedPrecondition` and a WARN is logged at startup |
 | `FIRMWARE_S3_REGION` | `us-east-1` | S3 region |
 | `FIRMWARE_S3_ENDPOINT` | `""` | Internal S3 endpoint (MinIO/OVH) |
@@ -119,7 +120,8 @@ agent/export/notebook credential or grant-client sign-in: the three write RPCs
 are in `apitoken.CredentialDenied` and the reads are not in `apiTokenMethods`.
 The support-wide read widening is honoured only when `GRPC_WEB_CLIENT_ID` is
 set and the request's web sign-in `azp` matches it. In `none` mode dev claims
-carry no `azp`, so support access is off locally even with the metadata present.
+carry no `azp` unless `LEAFLAB_DEV_WEB_CLIENT_ID` declares the local dev web
+client (see [`../SUPPORT-ACCESS.md`](../SUPPORT-ACCESS.md)).
 
 ### API tokens
 

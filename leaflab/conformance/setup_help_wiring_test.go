@@ -144,11 +144,11 @@ func TestLeaflabMCPTiltAuthModeForwardsClaims(t *testing.T) {
 	}
 }
 
-// TestLeaflabAPITiltNoneModeOmitsWriteClientAllowlist proves the local
-// leaflab-api deployment runs without OIDC auth and without an OIDC write
-// client allowlist: AuthModeNone dev claims carry no azp, so a set list would
-// reject every write (including ShareBoard).
-func TestLeaflabAPITiltNoneModeOmitsWriteClientAllowlist(t *testing.T) {
+// TestLeaflabAPITiltNoneModeDeclaresDevWebClient proves the local leaflab-api
+// deployment keeps GRPC_AUTH_MODE=none and declares one consistent dev web
+// login client for support access: the write allowlist, the web login client
+// and the dev knob are all wired from the same default.
+func TestLeaflabAPITiltNoneModeDeclaresDevWebClient(t *testing.T) {
 	leaflabTF := mustRead(t, "leaflab/Tiltfile")
 	blockRe := regexp.MustCompile(`(?s)name: leaflab-api\n.*?(?:\n---|\z)`)
 	block := blockRe.FindString(leaflabTF)
@@ -160,12 +160,12 @@ func TestLeaflabAPITiltNoneModeOmitsWriteClientAllowlist(t *testing.T) {
 	if match := authModeRe.FindStringSubmatch(block); len(match) == 2 && match[1] != "none" {
 		t.Errorf("leaflab-api GRPC_AUTH_MODE = %q, want none (or unset, defaulting to none)", match[1])
 	}
-	for _, env := range []string{"GRPC_WRITE_CLIENT_IDS", "GRPC_WEB_CLIENT_ID"} {
-		envRe := regexp.MustCompile(`- name: ` + regexp.QuoteMeta(env) + `\s*\n`)
-		if envRe.MatchString(block) {
-			t.Errorf("leaflab-api deployment must not set %s while GRPC_AUTH_MODE=none (empty allowlist exempts dev writes)", env)
-		}
+	for _, env := range []string{"GRPC_WRITE_CLIENT_IDS", "GRPC_WEB_CLIENT_ID", "LEAFLAB_DEV_WEB_CLIENT_ID"} {
+		assertEnvWired(t, "leaflab/Tiltfile", block, env, "leaflab_dev_web_client_id")
 	}
+	assertContains(t, "leaflab/Tiltfile", leaflabTF,
+		"leaflab_dev_web_client_id = os.environ.get('LEAFLAB_DEV_WEB_CLIENT_ID', 'leaflab-ui-local')")
+	assertContains(t, "leaflab/Tiltfile format()", leaflabTF, "leaflab_dev_web_client_id=leaflab_dev_web_client_id")
 }
 
 // TestSetupHelpTiltDeploymentsWireEnv proves each local Tilt deployment gets

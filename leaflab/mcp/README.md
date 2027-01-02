@@ -130,7 +130,7 @@ A caller with no current consent (including one whose grant predates the separat
 
 ## Support Access
 
-Support access is available in the web UI only. An admin starts and ends it on the LeafLab web UI, and only the web UI's own sign-in lets the admin view another user's content view-only. No agent tool offers, starts, ends or gains access through support access: agent credentials, API tokens, notebook credentials and export credentials never carry it, the MCP server sends no support-access metadata, and every tool answers as if no support access existed.
+Support access is available in the web UI only. An admin starts and ends it on the LeafLab web UI, and only the web UI's own sign-in lets the admin view another user's content view-only. No agent tool offers, starts, ends or gains access through support access: agent credentials, API tokens, notebook credentials and export credentials never carry it, the MCP server sends no support-access metadata, and every tool answers as if no support access existed. For the local Tilt verification path (declared dev web client, psql admin grant, dev user cookie and smoke script) see [`../SUPPORT-ACCESS.md`](../SUPPORT-ACCESS.md).
 
 ## Revoking Credentials
 
