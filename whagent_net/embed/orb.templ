@@ -30,7 +30,7 @@ templ orbPanel(prefix string, notice string) {
 	<section class="wa-orb-panel" aria-label="Assistant">
 		<div class="wa-orb-head">
 			<span>Assistant</span>
-			<button type="button" class="wa-orb-close" hx-get={ prefix + "/panel/close" } hx-target="#wa-orb-panel" hx-swap="innerHTML">Close</button>
+			<button type="button" class="wa-orb-close" hx-get={ prefix + "/panel/close" } hx-target="#wa-orb-panel" hx-swap="innerHTML" onclick="var m=document.getElementById('wa-orb-messages');if(m&&window.htmx)htmx.trigger(m,'htmx:abort')">Close</button>
 		</div>
 		if notice != "" {
 			<p class="wa-orb-notice">{ notice }</p>

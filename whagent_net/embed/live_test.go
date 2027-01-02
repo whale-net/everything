@@ -164,3 +164,27 @@ func TestConvLiveBrowserLeaveClosesStream(t *testing.T) {
 	}
 	liveTestWaitFor(t, "no open streams after the browser left", func() bool { return fake.OpenStreams() == 0 })
 }
+
+// TestConvLiveDefaultWaitIs25s checks the live request's bound is 25 seconds,
+// so a held request ends before a host's usual write timeout.
+func TestConvLiveDefaultWaitIs25s(t *testing.T) {
+	if liveFollowWait != 25*time.Second {
+		t.Fatalf("liveFollowWait = %s, want 25s", liveFollowWait)
+	}
+}
+
+// TestConvLiveCloseAbortsInFlightRequest checks the panel's Close button
+// aborts the pending live request, so its stream closes when the panel closes.
+func TestConvLiveCloseAbortsInFlightRequest(t *testing.T) {
+	fake := conversation.NewFakeWhagent()
+	mux := convPanelMux(t, fake, true)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/assistant/panel", nil))
+	body := rec.Body.String()
+	if !strings.Contains(body, "wa-orb-close") {
+		t.Fatalf("panel has no Close button: %s", body)
+	}
+	if !strings.Contains(body, "getElementById('wa-orb-messages')") || !strings.Contains(body, "'htmx:abort'") {
+		t.Fatalf("Close does not abort the live request: %s", body)
+	}
+}

@@ -47,6 +47,15 @@ the session through `StreamEvents` from the end of the transcript and closes
 that stream when the turn ends. When the stream is unavailable it polls `Read`
 once a second, so the reply still arrives. It takes no session id.
 
+**Browser transport (decision).** The requirement fixes only that the reply
+appears without user action, not the wire format. The panel therefore uses a
+held HTML request (`hx-get` on load, bounded at 25 s, re-armed while pending)
+rather than SSE. It needs no SSE extension in the host page. Closing the panel
+aborts the pending request (`htmx:abort` on the Close button), and a browser
+that leaves cancels it; either ends the request and its `StreamEvents` stream.
+The abort hook is not exercised in a real browser here; the Go tests check the
+rendered hook and the server-side close.
+
 ## Read
 
 `Read` returns the user's messages, the latest accepted turn's state and
