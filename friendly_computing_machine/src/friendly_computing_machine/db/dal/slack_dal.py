@@ -424,16 +424,14 @@ def insert_thread_session(
     session: Optional[Session] = None,
 ) -> SlackThreadSession:
     """Insert a new Slack thread -> whagent-net session mapping."""
-    if starter_slack_user_id is not None or whagent_agent_id is not None:
-        raise NotImplementedError(
-            "insert_thread_session starter/agent fields: implemented in the Implementation lane"
-        )
     with SessionManager(session) as session:
         thread_session = SlackThreadSession(
             slack_channel_id=slack_channel_id,
             thread_ts=thread_ts,
             whagent_session_id=whagent_session_id,
             status=status,
+            starter_slack_user_id=starter_slack_user_id,
+            whagent_agent_id=whagent_agent_id,
         )
         session.add(thread_session)
         session.commit()

@@ -160,6 +160,8 @@ async def insert_thread_session_activity(params: InsertThreadSessionParams) -> i
         slack_channel_id=params.slack_channel_id,
         thread_ts=params.thread_ts,
         whagent_session_id=params.whagent_session_id,
+        starter_slack_user_id=params.starter_slack_user_id,
+        whagent_agent_id=params.whagent_agent_id,
     )
     return row.id
 
