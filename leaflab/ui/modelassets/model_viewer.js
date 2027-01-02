@@ -7,6 +7,8 @@
 // optional and carries overrides for reuse and Node tests: fetch, importModule,
 // parseSTL, renderer (instance or factory), document, window, location.
 
+import { createGrid, createPart, createStage, framePart } from "./model_scene.js";
+
 const FALLBACK_MESSAGE =
 	"The interactive 3D preview could not load. The STL download above still works.";
 const STALE_MESSAGE =
@@ -193,22 +195,12 @@ function createDefaultRenderer({ container, doc, win, THREE, OrbitControls, onCo
 	controls.enableZoom = true;
 	controls.enableRotate = true;
 
-	const hemisphere = new THREE.HemisphereLight(0xffffff, 0x444444, 1.2);
-	const directional = new THREE.DirectionalLight(0xffffff, 1.6);
-	scene.add(hemisphere);
-	scene.add(directional);
-	scene.add(directional.target);
+	const stage = createStage({ THREE, scene, camera });
 
-	const material = new THREE.MeshStandardMaterial({
-		color: 0x2563eb,
-		roughness: 0.55,
-		metalness: 0.05,
-		side: THREE.DoubleSide,
-	});
-
-	let mesh = null;
+	let part = null;
+	let grid = null;
+	let gridColor = null;
 	let geometry = null;
-	let frame = null;
 	let disposed = false;
 	let contextLost = false;
 	let resizeObserver = null;
@@ -220,35 +212,33 @@ function createDefaultRenderer({ container, doc, win, THREE, OrbitControls, onCo
 	canvas.setAttribute("aria-label", "3D model preview");
 	container.appendChild(canvas);
 
-	const readColors = () => ({
-		background: readCSSColor(
-			cssVar(doc, win, "--color-base-100"),
+	const applyColors = () => {
+		scene.background = readCSSColor(
+			cssVar(doc, win, "--color-base-200"),
 			THREE,
 			doc,
-			"#ffffff",
-		),
-		model: readCSSColor(
-			cssVar(doc, win, "--color-primary"),
-			THREE,
-			doc,
-			"#2563eb",
-		),
-		foreground: readCSSColor(
+			"#f3f4f6",
+		);
+		gridColor = readCSSColor(
 			cssVar(doc, win, "--color-base-content"),
 			THREE,
 			doc,
-			"#111111",
-		),
-	});
-
-	const applyColors = () => {
-		const colors = readColors();
-		scene.background = colors.background;
-		material.color.copy(colors.model);
-		hemisphere.color.copy(colors.foreground);
-		hemisphere.groundColor.copy(colors.background);
-		directional.color.copy(colors.foreground);
+			"#1e293b",
+		);
+		replaceGrid();
 		renderOnce();
+	};
+
+	const replaceGrid = () => {
+		if (grid) {
+			scene.remove(grid);
+			grid.dispose?.();
+			grid = null;
+		}
+		if (geometry?.boundingBox) {
+			grid = createGrid({ THREE, box: geometry.boundingBox, color: gridColor });
+			scene.add(grid);
+		}
 	};
 
 	const renderOnce = () => {
@@ -290,46 +280,11 @@ function createDefaultRenderer({ container, doc, win, THREE, OrbitControls, onCo
 		renderOnce();
 	};
 
-	const frameModel = () => {
-		if (!geometry) {
-			return;
-		}
-		geometry.computeBoundingBox?.();
-		geometry.computeBoundingSphere?.();
-		const box = geometry.boundingBox;
-		if (!box || !box.min || !box.max) {
-			return;
-		}
-		const center = new THREE.Vector3();
-		box.getCenter(center);
-		const halfDiagonal = new THREE.Vector3();
-		box.getSize(halfDiagonal);
-		halfDiagonal.multiplyScalar(0.5);
-		const radius = Math.max(
-			geometry.boundingSphere?.radius ?? 0,
-			halfDiagonal.length(),
-			1,
-		);
-		const halfFov = (camera.fov / 2) * (Math.PI / 180);
-		const halfWidthFov = Math.atan(Math.tan(halfFov) * (camera.aspect || 1));
-		const distance =
-			(radius / Math.sin(Math.min(halfFov, halfWidthFov))) * 1.15;
-		const direction = new THREE.Vector3(1, -1.15, 0.9).normalize();
-		const position = center.clone().add(direction.multiplyScalar(distance));
-		frame = { center, position, radius, distance };
-
-		directional.position
-			.copy(center)
-			.add(new THREE.Vector3(radius, -radius, radius * 1.5));
-		directional.target.position.copy(center);
-		directional.target.updateMatrixWorld?.();
-		resetView();
-	};
-
 	const resetView = () => {
-		if (!frame) {
+		if (!geometry?.boundingBox) {
 			return;
 		}
+		const frame = framePart({ THREE, geometry, camera });
 		camera.up.set(0, 0, 1);
 		camera.position.copy(frame.position);
 		camera.near = Math.max(0.1, frame.radius / 100);
@@ -341,15 +296,14 @@ function createDefaultRenderer({ container, doc, win, THREE, OrbitControls, onCo
 	};
 
 	const clearGeometry = () => {
-		if (mesh) {
-			scene.remove(mesh);
+		if (part) {
+			scene.remove(part.object);
+			part.dispose();
 		}
-		if (geometry) {
-			geometry.dispose?.();
-		}
-		mesh = null;
+		geometry?.dispose?.();
+		part = null;
 		geometry = null;
-		frame = null;
+		replaceGrid();
 		renderOnce();
 	};
 
@@ -365,9 +319,11 @@ function createDefaultRenderer({ container, doc, win, THREE, OrbitControls, onCo
 		if (!geometry.attributes?.normal && typeof geometry.computeVertexNormals === "function") {
 			geometry.computeVertexNormals();
 		}
-		mesh = new THREE.Mesh(geometry, material);
-		scene.add(mesh);
-		frameModel();
+		geometry.computeBoundingBox?.();
+		part = createPart({ THREE, geometry, stage });
+		scene.add(part.object);
+		replaceGrid();
+		resetView();
 	};
 
 	const onLost = (event) => {
@@ -413,9 +369,7 @@ function createDefaultRenderer({ container, doc, win, THREE, OrbitControls, onCo
 			controls.removeEventListener?.("change", renderOnce);
 			controls.dispose?.();
 			clearGeometry();
-			directional.dispose?.();
-			hemisphere.dispose?.();
-			material.dispose?.();
+			stage.dispose();
 			webgl.dispose?.();
 			canvas.remove?.();
 			if (canvas.parentNode === container) {

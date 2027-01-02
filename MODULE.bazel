@@ -269,6 +269,26 @@ use_repo(python, "python_versions")
 # These are optimized, production-ready builds (~20MB binary vs ~108MB debug)
 http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
 
+# Tailwind compiler for stylesheets built ahead of time (//tools/tailwind).
+# Matches TailwindBrowserVersion in //libs/go/htmxbase.
+# renovate: datasource=npm depName=tailwindcss
+TAILWIND_VERSION = "4.3.5"
+
+http_archive(
+    name = "tailwindcss",
+    build_file_content = """
+package(default_visibility = ["//visibility:public"])
+exports_files(["LICENSE", "package.json"])
+filegroup(
+    name = "package",
+    srcs = glob(["*.css", "dist/*.mjs"]),
+)
+""",
+    sha256 = "3e30a765102ecded1dc1bf50d95de93d94ae0807f86cda155bb2aff4945ebb8b",
+    strip_prefix = "package",
+    urls = ["https://registry.npmjs.org/tailwindcss/-/tailwindcss-{v}.tgz".format(v = TAILWIND_VERSION)],
+)
+
 # ── ESP32 Xtensa GCC cross-compiler (Espressif crosstool-NG, GCC 15.2) ──────
 # GCC version: 15.2.0
 # When upgrading, update _GCC_VERSION in tools/firmware/esp32/BUILD.bazel to match.

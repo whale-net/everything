@@ -47,6 +47,10 @@ package htmxui
 // width class. Empty defaults to "max-w-4xl". Use the named ContainerWide
 // preset (container.go) for information-dense pages like dashboards and
 // multi-column detail views, rather than hand-writing breakpoint classes.
+//
+// ExternalThemeScript drops the switcher's inline script, for a page whose CSP
+// forbids inline scripts. That page must load its own script that applies and
+// stores the theme under ThemeSwitcherStorageKey.
 type ShellData struct {
 	Title          string
 	BrandLabel     string
@@ -57,6 +61,8 @@ type ShellData struct {
 	UserLabel      string
 	Themes         []Theme
 	ContainerClass string
+
+	ExternalThemeScript bool
 }
 
 // Shell is htmxui's shared navbar+main chrome (FR1): the navbar frame,
@@ -80,7 +86,11 @@ templ Shell(data ShellData) {
 				@data.HeaderRight
 			}
 			if len(data.Themes) > 0 {
-				@ThemeSwitcher(data.Themes)
+				if data.ExternalThemeScript {
+					@themeSwitcherMenu(data.Themes)
+				} else {
+					@ThemeSwitcher(data.Themes)
+				}
 			}
 			if data.UserLabel != "" {
 				<span class="mr-2 text-sm opacity-90">{ data.UserLabel }</span>

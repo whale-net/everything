@@ -2,17 +2,25 @@ package pages
 
 import (
 	"context"
+	"html"
 	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/a-h/templ"
 
+	"github.com/whale-net/everything/leaflab/ui/components"
 	"github.com/whale-net/everything/leaflab/ui/modelassets"
+	"github.com/whale-net/everything/libs/go/htmxauth"
 	"github.com/whale-net/everything/libs/go/htmxui"
 )
 
-func renderModelsLayoutForTest(t *testing.T, data ModelsLayoutData) string {
+// modelsLayoutForTest is a signed-in user's page chrome.
+func modelsLayoutForTest(title string) components.LayoutData {
+	return components.LayoutData{Title: title, User: &htmxauth.UserInfo{PreferredUsername: "alice"}}
+}
+
+func renderModelsLayoutForTest(t *testing.T, data components.LayoutData) string {
 	t.Helper()
 	var buf strings.Builder
 	ctx := templ.WithChildren(context.Background(), templ.Raw("<p>model page body</p>"))
@@ -23,14 +31,11 @@ func renderModelsLayoutForTest(t *testing.T, data ModelsLayoutData) string {
 }
 
 func TestModelsLayoutLoadsOnlyVersionedSelfHostedAssets(t *testing.T) {
-	body := renderModelsLayoutForTest(t, ModelsLayoutData{
-		Title:    "Models",
-		Username: "alice",
-		Themes:   htmxui.Themes,
-	})
+	body := renderModelsLayoutForTest(t, modelsLayoutForTest("Models"))
 
 	for _, want := range []string{
 		modelassets.URL("daisyui.css"),
+		modelassets.URL("tailwind.css"),
 		modelassets.URL("themes.css"),
 		modelassets.URL("theme.js"),
 		"<p>model page body</p>",
@@ -95,11 +100,7 @@ func TestModelsLayoutLoadsOnlyVersionedSelfHostedAssets(t *testing.T) {
 }
 
 func TestModelsLayoutChromeAndThemeChoice(t *testing.T) {
-	body := renderModelsLayoutForTest(t, ModelsLayoutData{
-		Title:    "Models",
-		Username: "alice",
-		Themes:   htmxui.Themes,
-	})
+	body := renderModelsLayoutForTest(t, modelsLayoutForTest("Models"))
 	for _, want := range []string{
 		`data-theme="light"`,
 		`data-htmxui-theme-storage-key="` + htmxui.ThemeSwitcherStorageKey + `"`,
@@ -108,10 +109,14 @@ func TestModelsLayoutChromeAndThemeChoice(t *testing.T) {
 		`>LeafLab<`,
 		`href="/boards"`,
 		`href="/regions"`,
+		`href="/sharing"`,
+		`href="/household"`,
+		`href="/auth/logout"`,
 		`href="/dashboards/types"`,
 		`href="/settings"`,
 		`href="/flash"`,
-		`>alice<`,
+		`aria-label="Account menu"`,
+		`alice`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("layout missing %q: %s", want, body)
@@ -122,9 +127,61 @@ func TestModelsLayoutChromeAndThemeChoice(t *testing.T) {
 			t.Errorf("layout missing theme choice %q", theme.Value)
 		}
 	}
+}
 
-	preferred := renderModelsLayoutForTest(t, ModelsLayoutData{Title: "Models", Theme: "night"})
-	if !strings.Contains(preferred, `data-theme="night"`) {
-		t.Errorf("layout ignored explicit theme: %s", preferred)
+// daisyUI 5 inputs are bordered by default, so it defines no such class.
+var modelsClassesWithoutCSS = map[string]bool{"input-bordered": true}
+
+// The pages have no Tailwind runtime, so a class missing from the served
+// stylesheets silently renders unstyled.
+func TestModelsPagesUseOnlyClassesTheServedStylesheetsDefine(t *testing.T) {
+	var css strings.Builder
+	for _, name := range []string{"daisyui.css", "tailwind.css", "themes.css"} {
+		asset, ok := modelassets.Lookup(modelassets.Version(), name)
+		if !ok {
+			t.Fatalf("stylesheet %q not served", name)
+		}
+		css.Write(asset.Data)
+	}
+	// CSS escapes a leading digit as its code point, so "2xl" is "\32 xl".
+	sheet := strings.ReplaceAll(css.String(), `\32 `, "2")
+	defined := map[string]bool{}
+	for _, match := range regexp.MustCompile(`\.((?:\\.|[\w-])+)`).FindAllStringSubmatch(sheet, -1) {
+		defined[strings.ReplaceAll(match[1], `\`, "")] = true
+	}
+
+	part := ModelPagePart{ID: "part", Name: "Part", Family: "Family", Alternative: true, Reference: true, QuantityNote: "note", Hardware: []string{"screw"}}
+	enclosures := []ModelPageEnclosure{
+		{ID: "a", Name: "A", Holds: "boards", Models: []ModelPagePart{part}},
+		{ID: "b", Name: "B", Holds: "boards", Models: []ModelPagePart{part}},
+	}
+	layout := modelsLayoutForTest("Models")
+	layout.SupportNotice = &components.SupportNotice{}
+	pages := map[string]templ.Component{
+		"list":       ModelsPage(ModelsPageData{Layout: layout, Enclosures: enclosures}),
+		"empty list": ModelsPage(ModelsPageData{Layout: layout}),
+		"not found":  ModelNotFoundPage(ModelsPageData{Layout: layout}),
+		"detail": ModelDetailPage(ModelDetailPageData{
+			Layout: layout, Model: part, Siblings: []ModelPagePart{part}, EnclosureName: "A", EnclosureHolds: "boards",
+			NoParametersNote: "note", FixedNote: "note",
+			Parameters: []ModelParameterView{{Name: "p", Label: "P", Mates: []string{"Part"}}},
+		}),
+		"licences": ModelLicencesPage(ModelLicencesPageData{Layout: layout, Licences: []ModelLicence{{
+			ID: "x", Name: "X", Version: "1", Copyright: "c", LicenceName: "MIT", LicenceText: "text", VersionBestKnown: true,
+			SHA256: "a", SHA256Subject: "b", ServedWASMSHA256: "c", SourceLinks: []ModelLicenceLink{{Label: "l", URL: "u"}},
+		}}}),
+	}
+	for name, page := range pages {
+		var buf strings.Builder
+		if err := page.Render(context.Background(), &buf); err != nil {
+			t.Fatalf("render %s: %v", name, err)
+		}
+		for _, match := range regexp.MustCompile(`class="([^"]*)"`).FindAllStringSubmatch(buf.String(), -1) {
+			for _, class := range strings.Fields(html.UnescapeString(match[1])) {
+				if !defined[class] && !modelsClassesWithoutCSS[class] {
+					t.Errorf("%s page: no served stylesheet defines class %q", name, class)
+				}
+			}
+		}
 	}
 }

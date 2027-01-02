@@ -26,6 +26,9 @@ var threeLicenceText string
 //go:embed licences/daisyui/LICENSE.txt
 var daisyUiLicenceText string
 
+//go:embed licences/tailwindcss/LICENSE.txt
+var tailwindLicenceText string
+
 // Components returns every third-party component shipped on the models
 // pages, in stable order.
 func Components() []Component {
@@ -41,6 +44,14 @@ func baseComponents() []Component {
 			Copyright:   "Copyright (c) 2020 Pouya Saadeghi",
 			LicenceName: "MIT License",
 			LicenceText: daisyUiLicenceText,
+		},
+		{
+			ID:          "tailwindcss",
+			Name:        "Tailwind CSS",
+			Version:     tailwindVersionPinned,
+			Copyright:   "Copyright (c) Tailwind Labs, Inc.",
+			LicenceName: "MIT License",
+			LicenceText: tailwindLicenceText,
 		},
 		{
 			ID:          "three",

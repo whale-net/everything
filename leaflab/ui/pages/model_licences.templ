@@ -1,7 +1,7 @@
 package pages
 
 import (
-	"github.com/whale-net/everything/libs/go/htmxui"
+	"github.com/whale-net/everything/leaflab/ui/components"
 )
 
 // ModelLicenceLink is one source link shown with a component's notice.
@@ -29,17 +29,14 @@ type ModelLicence struct {
 
 // ModelLicencesPageData is what the third-party licences page renders.
 type ModelLicencesPageData struct {
-	Title     string
-	Username  string
-	Themes    []htmxui.Theme
-	Theme     string
+	Layout components.LayoutData
 	Licences  []ModelLicence
 }
 
 // ModelLicencesPage lists the third-party components shipped on the models
 // pages with their version, copyright notice and full licence text.
 templ ModelLicencesPage(data ModelLicencesPageData) {
-	@ModelsLayout(ModelsLayoutData{Title: data.Title, Username: data.Username, Themes: data.Themes, Theme: data.Theme}) {
+	@ModelsLayout(data.Layout) {
 		<header class="space-y-2">
 			<h1 class="text-3xl font-bold tracking-tight">Third-party licences</h1>
 			<p class="max-w-2xl text-base-content/70">Components shipped with the LeafLab 3D model pages, with their version, copyright notice and licence text.</p>

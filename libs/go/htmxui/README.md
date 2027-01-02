@@ -29,7 +29,8 @@ these primitives.
   `UserLabel` is plain display text, and `ContainerClass` overrides the
   default `max-w-4xl` wrapper — Shell has no dependency on
   `//libs/go/htmxauth` or any auth-specific user type. See `ShellData`'s
-  doc comment for the full app-owned/shared boundary.
+  doc comment for the full app-owned/shared boundary. A page whose CSP forbids
+  inline scripts sets `ExternalThemeScript` and loads its own theme script.
 - **`ContainerWide`** (`container.go`) — the named `ShellData.ContainerClass`
   preset for information-dense pages (dashboards, multi-column detail
   views) that need more horizontal room at larger breakpoints while

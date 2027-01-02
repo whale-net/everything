@@ -69,6 +69,7 @@ if (!SCENARIOS.includes(scenario)) {
 const ENV_PATHS = {
 	MODEL_VIEWER_REPRO_HARNESS: process.env.MODEL_VIEWER_REPRO_HARNESS,
 	MODEL_VIEWER_JS: process.env.MODEL_VIEWER_JS,
+	MODEL_SCENE_JS: process.env.MODEL_SCENE_JS,
 	MODEL_CUSTOMIZE_JS: process.env.MODEL_CUSTOMIZE_JS,
 	MODEL_RENDERER_JS: process.env.MODEL_RENDERER_JS,
 	THREE_MODULE_JS: process.env.THREE_MODULE_JS,
@@ -314,6 +315,10 @@ const staticAssets = {
 	],
 	"/models/assets/v1/openscad_worker.js": [
 		Buffer.from(FAKE_WORKER_SOURCE, "utf8"),
+		"text/javascript; charset=utf-8",
+	],
+	"/models/assets/v1/model_scene.js": [
+		readFileSync(ENV_PATHS.MODEL_SCENE_JS),
 		"text/javascript; charset=utf-8",
 	],
 	"/models/assets/v1/three.module.min.js": [

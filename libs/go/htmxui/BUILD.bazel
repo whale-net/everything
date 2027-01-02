@@ -21,6 +21,14 @@ templ_library(
     deps = [],
 )
 
+# Class-name sources for apps that compile their Tailwind CSS ahead of time
+# (//tools/tailwind).
+filegroup(
+    name = "class_sources",
+    srcs = glob(["*.templ"]) + ["container.go"],
+    visibility = ["//visibility:public"],
+)
+
 # Content-primitive unit tests (#1003, FR1/FR1b): rendering each
 # button/badge/card/confirm variant to a buffer and asserting on the
 # emitted daisyUI classes, slot ordering/dropping, and forwarded

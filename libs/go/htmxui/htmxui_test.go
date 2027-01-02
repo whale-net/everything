@@ -470,6 +470,16 @@ func TestShell_UserLabelRendersExactSpan(t *testing.T) {
 	}
 }
 
+func TestShell_ExternalThemeScriptKeepsSwitcherWithoutInlineScript(t *testing.T) {
+	body := render(t, Shell(ShellData{Themes: Themes, ExternalThemeScript: true}))
+	if !strings.Contains(body, "data-htmxui-theme-switcher") {
+		t.Errorf("expected the theme switcher markup, got %q", body)
+	}
+	if strings.Contains(body, "<script") {
+		t.Errorf("expected no inline script, got %q", body)
+	}
+}
+
 func TestShell_EmptyUserLabelOmitsLabel(t *testing.T) {
 	body := render(t, Shell(ShellData{
 		BrandLabel: "Brand",

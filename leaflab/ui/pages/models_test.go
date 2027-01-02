@@ -11,7 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/whale-net/everything/leaflab/ui/components"
-	"github.com/whale-net/everything/libs/go/htmxui"
 )
 
 func renderModelsCataloguePageForTest(t *testing.T, data ModelsPageData) string {
@@ -34,9 +33,7 @@ func renderModelDetailPageForTest(t *testing.T, data ModelDetailPageData) string
 
 func TestModelsPageRendersGroupingAndPartFields(t *testing.T) {
 	data := ModelsPageData{
-		Title:    "3D models · LeafLab",
-		Username: "alice",
-		Themes:   htmxui.Themes,
+		Layout: modelsLayoutForTest("3D models · LeafLab"),
 		Enclosures: []ModelPageEnclosure{
 			{
 				ID:    "sensor_hub",
@@ -127,9 +124,7 @@ func TestModelsPageRendersGroupingAndPartFields(t *testing.T) {
 
 func TestModelsPageRendersFamilySectionsAndGalleryScript(t *testing.T) {
 	data := ModelsPageData{
-		Title:            "3D models · LeafLab",
-		Username:         "alice",
-		Themes:           htmxui.Themes,
+		Layout:           modelsLayoutForTest("3D models · LeafLab"),
 		GalleryScriptURL: "/models/assets/v1/model_gallery.js",
 		Enclosures: []ModelPageEnclosure{
 			{
@@ -175,9 +170,7 @@ func TestModelsPageRendersFamilySectionsAndGalleryScript(t *testing.T) {
 
 func TestModelDetailPageRendersDownloadViewerAndSiblings(t *testing.T) {
 	data := ModelDetailPageData{
-		Title:          "Mux box body · 3D models · LeafLab",
-		Username:       "alice",
-		Themes:         htmxui.Themes,
+		Layout:         modelsLayoutForTest("Mux box body · 3D models · LeafLab"),
 		EnclosureName:  "Breakout boxes",
 		EnclosureHolds: "TCA9548A multiplexer and breakouts",
 		Model: ModelPagePart{
@@ -236,9 +229,7 @@ func TestModelDetailPageRendersDownloadViewerAndSiblings(t *testing.T) {
 
 func TestModelDetailPageDownloadStaysUsableWithoutViewerScript(t *testing.T) {
 	data := ModelDetailPageData{
-		Title:    "Mux box body · 3D models · LeafLab",
-		Username: "alice",
-		Themes:   htmxui.Themes,
+		Layout: modelsLayoutForTest("Mux box body · 3D models · LeafLab"),
 		Model: ModelPagePart{
 			ID:          "mux_box",
 			Name:        "Mux box body",
@@ -264,9 +255,7 @@ func TestModelDetailPageDownloadStaysUsableWithoutViewerScript(t *testing.T) {
 
 func TestModelDetailPageViewerLoadsNoEngineOrWorkerAsset(t *testing.T) {
 	data := ModelDetailPageData{
-		Title:    "Mux box body · 3D models · LeafLab",
-		Username: "alice",
-		Themes:   htmxui.Themes,
+		Layout: modelsLayoutForTest("Mux box body · 3D models · LeafLab"),
 		Model: ModelPagePart{
 			ID:          "mux_box",
 			Name:        "Mux box body",
@@ -300,9 +289,7 @@ func TestModelDetailPageViewerLoadsNoEngineOrWorkerAsset(t *testing.T) {
 func TestModelNotFoundPageRendersPlain404MessageAndBackLink(t *testing.T) {
 	var buf strings.Builder
 	err := ModelNotFoundPage(ModelsPageData{
-		Title:    "Model not found · 3D models · LeafLab",
-		Username: "alice",
-		Themes:   htmxui.Themes,
+		Layout: modelsLayoutForTest("Model not found · 3D models · LeafLab"),
 	}).Render(context.Background(), &buf)
 	require.NoError(t, err)
 	body := buf.String()

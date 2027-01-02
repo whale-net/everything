@@ -4,10 +4,10 @@ import (
 	"net/http"
 
 	"github.com/whale-net/everything/leaflab/models"
+	"github.com/whale-net/everything/leaflab/ui/components"
 	"github.com/whale-net/everything/leaflab/ui/modelassets"
 	"github.com/whale-net/everything/leaflab/ui/pages"
 	"github.com/whale-net/everything/libs/go/htmxauth"
-	"github.com/whale-net/everything/libs/go/htmxui"
 )
 
 const modelsPageTitle = "3D models · LeafLab"
@@ -17,9 +17,7 @@ func (app *App) handleModels(w http.ResponseWriter, r *http.Request) {
 	setModelPageHeaders(w)
 	w.Header().Set("Cache-Control", "no-store")
 	data := pages.ModelsPageData{
-		Title:            modelsPageTitle,
-		Username:         modelPageUsername(r),
-		Themes:           htmxui.Themes,
+		Layout:           app.modelPageLayout(r, modelsPageTitle),
 		Enclosures:       modelPageEnclosures(),
 		GalleryScriptURL: modelassets.URL("model_gallery.js"),
 	}
@@ -42,9 +40,7 @@ func (app *App) handleModelDetail(w http.ResponseWriter, r *http.Request) {
 	}
 	enclosure, siblings := modelPageEnclosureAndSiblings(id)
 	data := pages.ModelDetailPageData{
-		Title:              model.Name + " · " + modelsPageTitle,
-		Username:           modelPageUsername(r),
-		Themes:             htmxui.Themes,
+		Layout:             app.modelPageLayout(r, model.Name+" · "+modelsPageTitle),
 		Model:              modelPagePartFromModel(model),
 		EnclosureName:      enclosure.Name,
 		EnclosureHolds:     enclosure.Holds,
@@ -65,24 +61,21 @@ func (app *App) handleModelDetail(w http.ResponseWriter, r *http.Request) {
 func (app *App) renderModelNotFound(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotFound)
 	data := pages.ModelsPageData{
-		Title:    "Model not found · " + modelsPageTitle,
-		Username: modelPageUsername(r),
-		Themes:   htmxui.Themes,
+		Layout: app.modelPageLayout(r, "Model not found · "+modelsPageTitle),
 	}
 	if err := pages.ModelNotFoundPage(data).Render(r.Context(), w); err != nil {
 		app.log().Error("failed to render model not found page", "err", err)
 	}
 }
 
-func modelPageUsername(r *http.Request) string {
-	user := htmxauth.GetUser(r.Context())
-	if user == nil {
-		return ""
+// modelPageLayout is the shared page chrome for every /models page.
+func (app *App) modelPageLayout(r *http.Request, title string) components.LayoutData {
+	return components.LayoutData{
+		Title:         title,
+		User:          htmxauth.GetUser(r.Context()),
+		SetupHelp:     app.setupHelpOffered(),
+		SupportNotice: app.supportNotice(r.Context()),
 	}
-	if user.PreferredUsername != "" {
-		return user.PreferredUsername
-	}
-	return user.Name
 }
 
 func modelPagePartFromModel(m models.Model) pages.ModelPagePart {

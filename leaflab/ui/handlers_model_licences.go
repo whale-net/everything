@@ -5,8 +5,6 @@ import (
 
 	"github.com/whale-net/everything/leaflab/ui/modelassets"
 	"github.com/whale-net/everything/leaflab/ui/pages"
-	"github.com/whale-net/everything/libs/go/htmxauth"
-	"github.com/whale-net/everything/libs/go/htmxui"
 )
 
 const modelLicencesTitle = "Third-party licences · LeafLab"
@@ -38,15 +36,8 @@ func (app *App) handleModelLicences(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	data := pages.ModelLicencesPageData{
-		Title:    modelLicencesTitle,
-		Themes:   htmxui.Themes,
+		Layout:   app.modelPageLayout(r, modelLicencesTitle),
 		Licences: licences,
-	}
-	if user := htmxauth.GetUser(r.Context()); user != nil {
-		data.Username = user.PreferredUsername
-		if data.Username == "" {
-			data.Username = user.Name
-		}
 	}
 	if err := pages.ModelLicencesPage(data).Render(r.Context(), w); err != nil {
 		app.log().Error("failed to render model licences page", "err", err)

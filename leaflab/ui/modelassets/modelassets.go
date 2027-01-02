@@ -27,6 +27,9 @@ const (
 //go:embed daisyui.css
 var daisyUICSS []byte
 
+//go:embed tailwind.css
+var tailwindCSS []byte
+
 //go:embed theme.js
 var themeJS []byte
 
@@ -35,6 +38,9 @@ var modelViewerJS []byte
 
 //go:embed model_gallery.js
 var modelGalleryJS []byte
+
+//go:embed model_scene.js
+var modelSceneJS []byte
 
 //go:embed model_renderer.js
 var modelRendererJS []byte
@@ -85,6 +91,9 @@ func verifyPinnedVersions() {
 	if !strings.Contains(string(daisyUICSS), "daisyUI "+daisyUIVersionPinned) {
 		panic("modelassets: vendored daisyui.css does not match pinned DAISYUI_VERSION " + daisyUIVersionPinned)
 	}
+	if !strings.Contains(string(tailwindCSS), "tailwindcss v"+tailwindVersionPinned) {
+		panic("modelassets: compiled tailwind.css does not match pinned TAILWIND_VERSION " + tailwindVersionPinned)
+	}
 	want := threeRevisionFromVersion(threeVersionPinned)
 	if got, ok := threeRevision(threeCoreJS); !ok || got != want {
 		panic(fmt.Sprintf("modelassets: vendored three.core.min.js revision %q does not match pinned THREE_VERSION %q (revision %q)", got, threeVersionPinned, want))
@@ -128,10 +137,12 @@ func threeRevision(data []byte) (string, bool) {
 func buildAssets() []Asset {
 	list := []Asset{
 		{Name: "daisyui.css", ContentType: contentTypeCSS, Component: "daisyui", Data: daisyUICSS},
+		{Name: "tailwind.css", ContentType: contentTypeCSS, Component: "tailwindcss", Data: tailwindCSS},
 		{Name: "themes.css", ContentType: contentTypeCSS, Data: []byte(htmxui.ThemesCSS)},
 		{Name: "theme.js", ContentType: contentTypeJS, Data: themeJS},
 		{Name: "model_viewer.js", ContentType: contentTypeJS, Data: modelViewerJS},
 		{Name: "model_gallery.js", ContentType: contentTypeJS, Data: modelGalleryJS},
+		{Name: "model_scene.js", ContentType: contentTypeJS, Data: modelSceneJS},
 		{Name: "model_renderer.js", ContentType: contentTypeJS, Data: modelRendererJS},
 		{Name: "model_customize.js", ContentType: contentTypeJS, Data: modelCustomizeJS},
 		{Name: "openscad_worker.js", ContentType: contentTypeJS, Data: openscadWorkerJS},

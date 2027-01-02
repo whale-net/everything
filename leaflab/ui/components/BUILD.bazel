@@ -11,6 +11,13 @@ templ_library(
     ],
 )
 
+# Class-name source for the /models stylesheet (//leaflab/ui/modelassets).
+filegroup(
+    name = "layout_class_sources",
+    srcs = ["layout.templ"],
+    visibility = ["//leaflab/ui/modelassets:__pkg__"],
+)
+
 go_test(
     name = "components_test",
     size = "small",

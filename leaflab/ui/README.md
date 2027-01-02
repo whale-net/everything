@@ -38,6 +38,14 @@ page cannot mix old and new assets. Current-version assets are immutable and
 cacheable for a year. STLs are served as `model/stl` attachments,
 `leaflab-<id>.stl`.
 
+The pages render in the same `htmxui.Shell` chrome as every other page
+(`components.SelfHostedLayout`), but their CSP blocks the CDN Tailwind runtime
+the other pages use. `tailwind.css` is therefore compiled at build time by
+`//tools/tailwind` from the class names in the models templates, the shared
+chrome and the page scripts. When another file starts carrying classes for
+these pages, add it to `:tailwind_css` in `modelassets/BUILD.bazel`; a pages
+test fails on any class no served stylesheet defines.
+
 ## Upgrading three.js
 
 `THREE_VERSION` in `MODULE.bazel` pins the vendored three.js build, its
@@ -69,6 +77,12 @@ detail page and the `openscad_worker.js` response allow
 policy. `modelassets/repro` is the manual headless-Chrome harness for the
 viewer scenarios (`normal`, `no-webgl`, `module-load-fail`, `stale-version`,
 `switch-while-loading`, `phone-width`).
+
+`model_scene.js` holds the look shared by the viewer and the list thumbnails:
+neutral lights with the key light on the camera, one mid-tone part colour that
+reads on every theme, edge outlines, and framing that fits the part to the
+view. The viewer adds a 10 mm grid under the part. Only the background and grid
+follow the theme.
 
 ## Model list thumbnails
 

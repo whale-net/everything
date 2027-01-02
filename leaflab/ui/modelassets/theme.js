@@ -26,13 +26,14 @@
 		// Storage blocked; keep the server-rendered theme.
 	}
 
-	document
-		.querySelectorAll(
+	// This script runs in <head>, before the switcher exists, so it listens on
+	// the document.
+	document.addEventListener("click", function (event) {
+		var button = event.target.closest(
 			"[data-htmxui-theme-switcher] [data-htmxui-theme-value]",
-		)
-		.forEach(function (btn) {
-			btn.addEventListener("click", function () {
-				applyTheme(btn.getAttribute("data-htmxui-theme-value"), true);
-			});
-		});
+		);
+		if (button) {
+			applyTheme(button.getAttribute("data-htmxui-theme-value"), true);
+		}
+	});
 })();

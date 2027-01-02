@@ -55,6 +55,12 @@ const ThemeSwitcherStorageKey = "htmxui-theme"
 // ThemesCSS after its daisyUI CDN <link> will see the switcher work (the
 // attribute changes) but the colors silently stay wrong.
 templ ThemeSwitcher(themes []Theme) {
+	@themeSwitcherMenu(themes)
+	@themeSwitcherScript(ThemeSwitcherStorageKey)
+}
+
+// themeSwitcherMenu is ThemeSwitcher's markup without its inline script.
+templ themeSwitcherMenu(themes []Theme) {
 	<div class="dropdown dropdown-end" data-htmxui-theme-switcher>
 		<div tabindex="0" role="button" class="btn btn-ghost btn-sm" aria-label="Switch theme">
 			Theme
@@ -69,7 +75,6 @@ templ ThemeSwitcher(themes []Theme) {
 			}
 		</ul>
 	</div>
-	@themeSwitcherScript(ThemeSwitcherStorageKey)
 }
 
 // themeSwitcherScript is parameterized on storageKey (rather than

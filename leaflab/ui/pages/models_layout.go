@@ -15,15 +15,6 @@ func fmtMates(mates []string) string {
 	return strings.Join(mates, ", ")
 }
 
-// modelsLayoutTheme defaults the document theme to light so the palette CSS
-// always has a matching data-theme value.
-func modelsLayoutTheme(theme string) string {
-	if theme == "" {
-		return "light"
-	}
-	return theme
-}
-
 // modelPageFamilies returns an enclosure's families, falling back to one
 // unnamed group when only a flat model list was supplied.
 func modelPageFamilies(enclosure ModelPageEnclosure) []ModelPageFamily {

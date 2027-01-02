@@ -8,8 +8,10 @@
 // optional and carries overrides for Node tests: importModule, fetch,
 // document, window, IntersectionObserver, scheduleIdle, createRenderer.
 
-const THUMB_WIDTH = 320;
-const THUMB_HEIGHT = 240;
+import { createPart, createStage, framePart } from "./model_scene.js";
+
+const THUMB_WIDTH = 640;
+const THUMB_HEIGHT = 480;
 const THUMB_SELECTOR = "[data-model-thumb]";
 
 function thumbElements(root) {
@@ -127,20 +129,7 @@ function createSharedRenderer({ THREE, doc, onContextLost }) {
 	const camera = new THREE.PerspectiveCamera(45, THUMB_WIDTH / THUMB_HEIGHT, 0.1, 2000);
 	camera.up.set(0, 0, 1);
 
-	const hemisphere = new THREE.HemisphereLight(0xffffff, 0x444444, 1.2);
-	const directional = new THREE.DirectionalLight(0xffffff, 1.6);
-	scene.add(hemisphere);
-	scene.add(directional);
-	scene.add(directional.target);
-
-	const material = new THREE.MeshStandardMaterial({
-		color: 0x2563eb,
-		roughness: 0.55,
-		metalness: 0.05,
-		side: THREE.DoubleSide,
-	});
-	const mesh = new THREE.Mesh(undefined, material);
-	scene.add(mesh);
+	const stage = createStage({ THREE, scene, camera });
 
 	const onLost = (event) => {
 		event?.preventDefault?.();
@@ -149,41 +138,28 @@ function createSharedRenderer({ THREE, doc, onContextLost }) {
 	canvas.addEventListener?.("webglcontextlost", onLost, false);
 
 	const renderGeometry = (geometry) => {
-		mesh.geometry = geometry;
 		if (!geometry.attributes?.normal && typeof geometry.computeVertexNormals === "function") {
 			geometry.computeVertexNormals();
 		}
 		geometry.computeBoundingBox?.();
-		geometry.computeBoundingSphere?.();
 		const box = geometry.boundingBox;
 		if (!box || !box.min || !box.max) {
 			throw new Error("geometry has no bounds");
 		}
-		const center = new THREE.Vector3();
-		box.getCenter(center);
-		const half = new THREE.Vector3();
-		box.getSize(half);
-		half.multiplyScalar(0.5);
-		const radius = Math.max(
-			geometry.boundingSphere?.radius ?? 0,
-			half.length(),
-			1,
-		);
-		const halfFov = (camera.fov / 2) * (Math.PI / 180);
-		const halfWidthFov = Math.atan(Math.tan(halfFov) * (camera.aspect || 1));
-		const distance = (radius / Math.sin(Math.min(halfFov, halfWidthFov))) * 1.15;
-		const direction = new THREE.Vector3(1, -1.15, 0.9).normalize();
-		camera.position.copy(center).add(direction.multiplyScalar(distance));
-		camera.near = Math.max(0.1, radius / 100);
-		camera.far = Math.max(100, distance * 50);
-		camera.lookAt?.(center);
+		const frame = framePart({ THREE, geometry, camera });
+		camera.position.copy(frame.position);
+		camera.near = Math.max(0.1, frame.radius / 100);
+		camera.far = Math.max(100, frame.distance * 50);
+		camera.lookAt?.(frame.center);
 		camera.updateProjectionMatrix?.();
-		directional.position
-			.copy(center)
-			.add(new THREE.Vector3(radius, -radius, radius * 1.5));
-		directional.target.position.copy(center);
-		directional.target.updateMatrixWorld?.();
-		renderer.render(scene, camera);
+		const part = createPart({ THREE, geometry, stage });
+		scene.add(part.object);
+		try {
+			renderer.render(scene, camera);
+		} finally {
+			scene.remove(part.object);
+			part.dispose();
+		}
 		return canvas;
 	};
 
@@ -193,9 +169,7 @@ function createSharedRenderer({ THREE, doc, onContextLost }) {
 		renderGeometry,
 		dispose() {
 			canvas.removeEventListener?.("webglcontextlost", onLost, false);
-			directional.dispose?.();
-			hemisphere.dispose?.();
-			material.dispose?.();
+			stage.dispose();
 			renderer.dispose?.();
 		},
 	};

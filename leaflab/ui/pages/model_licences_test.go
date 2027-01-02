@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/whale-net/everything/leaflab/ui/modelassets"
-	"github.com/whale-net/everything/libs/go/htmxui"
 )
 
 func renderModelLicencesPageForTest(t *testing.T, data ModelLicencesPageData) string {
@@ -41,9 +40,7 @@ func testModelLicencesForPages() []ModelLicence {
 
 func TestModelLicencesPageRendersManifest(t *testing.T) {
 	body := renderModelLicencesPageForTest(t, ModelLicencesPageData{
-		Title:    "Third-party licences",
-		Username: "alice",
-		Themes:   htmxui.Themes,
+		Layout:   modelsLayoutForTest("Third-party licences"),
 		Licences: testModelLicencesForPages(),
 	})
 
@@ -85,9 +82,7 @@ func TestModelLicencesPageRendersManifest(t *testing.T) {
 
 func TestModelLicencesPageEmptyState(t *testing.T) {
 	body := renderModelLicencesPageForTest(t, ModelLicencesPageData{
-		Title:    "Third-party licences",
-		Username: "alice",
-		Themes:   htmxui.Themes,
+		Layout: modelsLayoutForTest("Third-party licences"),
 	})
 	if !strings.Contains(body, "No third-party components listed.") {
 		t.Errorf("empty licences page missing empty state")
@@ -105,7 +100,7 @@ func firstLicenceLine(text string) string {
 
 func TestModelLicencesPageLabelsBestKnownVersionsBesideVersion(t *testing.T) {
 	bestKnown := renderModelLicencesPageForTest(t, ModelLicencesPageData{
-		Title: "Third-party licences",
+		Layout: modelsLayoutForTest("Third-party licences"),
 		Licences: []ModelLicence{{
 			ID:               "cairo",
 			Name:             "Cairo",
@@ -119,7 +114,7 @@ func TestModelLicencesPageLabelsBestKnownVersionsBesideVersion(t *testing.T) {
 	}
 
 	pinned := renderModelLicencesPageForTest(t, ModelLicencesPageData{
-		Title: "Third-party licences",
+		Layout: modelsLayoutForTest("Third-party licences"),
 		Licences: []ModelLicence{{
 			ID:          "boost",
 			Name:        "Boost",
@@ -134,9 +129,7 @@ func TestModelLicencesPageLabelsBestKnownVersionsBesideVersion(t *testing.T) {
 
 func TestModelLicencesPageEngineNoticeNamesHashSubjects(t *testing.T) {
 	body := renderModelLicencesPageForTest(t, ModelLicencesPageData{
-		Title:    "Third-party licences",
-		Username: "alice",
-		Themes:   htmxui.Themes,
+		Layout:   modelsLayoutForTest("Third-party licences"),
 		Licences: testModelLicencesForPages(),
 	})
 
