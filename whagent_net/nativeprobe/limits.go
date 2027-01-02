@@ -64,6 +64,15 @@ func (r Run) spent() float64 {
 type Ledger struct {
 	path string
 	Runs []Run `json:"runs"`
+	// Totals compare the recorded charges with the key's own usage.
+	Totals []Total `json:"totals,omitempty"`
+}
+
+// Total is one reading of both sides, in USD.
+type Total struct {
+	At          time.Time `json:"at"`
+	ChargesUSD  float64   `json:"charges_usd"`
+	KeyUsageUSD float64   `json:"key_usage_usd"`
 }
 
 // OpenLedger reads the ledger, or starts an empty one if the file is missing.

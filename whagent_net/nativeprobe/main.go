@@ -200,6 +200,7 @@ func settle(ctx context.Context, o options, ledger *Ledger, out io.Writer) error
 	if err != nil {
 		return err
 	}
+	ledger.Totals = append(ledger.Totals, Total{At: time.Now().UTC(), ChargesUSD: ledger.Spent(), KeyUsageUSD: total})
 	fmt.Fprintf(out, "ledger total %.6f USD; key usage %.6f USD\n", ledger.Spent(), total)
 	return ledger.Save()
 }
@@ -244,6 +245,9 @@ func printRun(out io.Writer, r Run) {
 func printTable(out io.Writer, l *Ledger) {
 	for _, r := range l.Runs {
 		printRun(out, r)
+	}
+	for _, t := range l.Totals {
+		fmt.Fprintf(out, "at %s  charges %.6f USD  key usage %.6f USD\n", t.At.Format(time.RFC3339), t.ChargesUSD, t.KeyUsageUSD)
 	}
 	fmt.Fprintf(out, "%d runs, %.6f USD counted\n", len(l.Runs), l.Spent())
 }

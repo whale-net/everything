@@ -423,11 +423,13 @@ client must wait for `response.created` and ask again when it does not come.
 
 - `openrouter.session.started` carries a `session_id`. `GET
   /api/v1/generation?id=<session_id>` returns one record for the connection
-  with its total cost and billed milliseconds. It can take more than 10
-  seconds to appear; every record was there within two and a half
-  minutes of the run starting.
-- The records of all connections add up to the key's own usage total. For a
-  connection over a minute long that total lagged by under two minutes.
+  with its total cost and billed milliseconds. How fast it appears was not
+  measured: the first successful lookups were between 11 s and 2 min 31 s after
+  a run began, which only bounds the delay.
+- The charges of all 17 runs add up to the key's own usage total: both read USD
+  0.438237 at 05:20:20 UTC, about seven minutes after the last connection
+  closed. The key's total can lag: before runs 6, 9-11 and 13-15 it still
+  missed one or more earlier charges.
 - Price: USD 0.08 per minute, billed by the millisecond, plus a small token
   charge. Idle time costs the same as speech: 75.8 s of silence was USD 0.101.
 - Billing ran about 0.1 s past the close in 5 of the 10 runs measured (7-10 and
