@@ -51,14 +51,19 @@ module mux_board() {
 }
 
 module sensor_boards() {
-    // SHT31-D (temperature/humidity) and BH1750 (light) face outward.
-    x = sbox_cav0 + sbox_depth*0.55;
+    // SHT31-D (temperature/humidity) and BH1750 (light) seated on their holder
+    // ledges after dropping in through the top slots.
+    x = sbox_board_x - sbox_pcb_t/2;
+    z = sbox_floor + sbox_hold_h;
     color("#2a7ab0")
-        translate([x, -10 - 6, sbox_floor + 1]) cube([1.6, 12, 10]);
+        translate([x, sbox_sht_y - sht31_w/2, z])
+            cube([sbox_pcb_t, sht31_w, sht31_h]);
     color("#e8e8e0")
-        translate([x + 1.6, -10 - 3, sbox_floor + 3]) cube([1.6, 6, 5]);
+        translate([x + sbox_pcb_t, sbox_sht_y - 3, z + 2])
+            cube([1.0, 6, 5]);
     color("#2a7ab0")
-        translate([x, 8 - 7, sbox_floor + 0.75]) cube([1.6, 13.9, 10.5]);
+        translate([x, sbox_light_y - bh1750_w/2, z])
+            cube([sbox_pcb_t, bh1750_w, bh1750_h]);
 }
 
 module sensor_lid_detached() {

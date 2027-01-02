@@ -1,6 +1,10 @@
 // Fused bottom sensor box: shared dimensions for the pot shell and its
 // friction-fit lid. Local frame: +X outward from the pot, +Y tangent, +Z up
 // from the pot base. All dimensions are millimetres.
+//
+// The box sits low on the shell so the sensors stay near the soil, and the
+// boards drop in from the top: each one slides down a slot in the top wall
+// until it rests on the holder ledge inside the cavity.
 
 /* [Fused sensor box] */
 sbox_angle = 90;          // Sits between the two rim mounts, on the bay's +Y side
@@ -13,12 +17,26 @@ sbox_fit = 0.3;
 sbox_plug_h = 2.4;
 sbox_lid_t = 2.4;
 
+/* [Sensor boards and drop-in slots] */
+sht31_w = 12;             // SHT31-D board width (tangent)
+sht31_h = 10;             // SHT31-D board height
+bh1750_w = 13.9;          // BH1750 board width (tangent)
+bh1750_h = 10.5;          // BH1750 board height
+sbox_pcb_t = 1.6;         // PCB thickness
+sbox_slot_clr = 0.4;      // Clearance around the board in its slot
+sbox_hold_h = 2.0;        // Holder ledge height above the cavity floor
+sbox_sht_y = -10;         // Board centres along Y
+sbox_light_y = 8;
+
 sbox_eps = 0.05;
 sbox_ow = sbox_inner_w + 2*sbox_wall;
 sbox_h = sbox_floor + sbox_nook_h + sbox_wall;
 // Opening plane sits just outside the shell crest at the box top.
 sbox_cav0 = 0.5;
 sbox_front = sbox_cav0 + sbox_depth;
+// Boards slide down at this depth inside the cavity.
+sbox_board_x = sbox_cav0 + sbox_depth*0.55;
+sbox_cable_x = sbox_cav0 + 1.2;
 
 module sbox_solid() {
     // Solid block fused into the shell; the cavity is cut by the pot.
@@ -32,12 +50,41 @@ module sbox_cavity() {
         cube([sbox_depth + sbox_eps, sbox_inner_w, sbox_nook_h]);
 }
 
+module sbox_board_slots() {
+    // Narrow drop-in slots through the top wall, one per sensor board. The
+    // board slides down from above and comes to rest on its holder ledge.
+    for (b = [[sbox_sht_y, sht31_w], [sbox_light_y, bh1750_w]])
+        translate([sbox_board_x - sbox_pcb_t/2 - sbox_slot_clr,
+                   b[0] - b[1]/2 - sbox_slot_clr,
+                   sbox_floor + sbox_nook_h - sbox_eps])
+            cube([sbox_pcb_t + 2*sbox_slot_clr,
+                  b[1] + 2*sbox_slot_clr,
+                  sbox_wall + 2*sbox_eps]);
+}
+
+module sbox_holders() {
+    // Ledges under each board that stop it at the right depth.
+    for (b = [[sbox_sht_y, sht31_w], [sbox_light_y, bh1750_w]])
+        translate([sbox_cav0, b[0] - b[1]/2, sbox_floor])
+            cube([sbox_board_x + 2 - sbox_cav0, b[1], sbox_hold_h]);
+}
+
+module sbox_body() {
+    // The cavity and the top slots are cut before the holders are added back.
+    difference() {
+        sbox_solid();
+        sbox_cavity();
+        sbox_board_slots();
+    }
+    sbox_holders();
+}
+
 module sbox_cable_exits() {
-    // Cables leave through the top wall and run up to the mux bay ports.
-    for (y = [-10, 8])
-        translate([sbox_cav0 + sbox_depth/2, y, sbox_floor + sbox_nook_h - 1])
+    // Leads exit near the back of the top wall and run up to the mux bay.
+    for (y = [sbox_sht_y, sbox_light_y])
+        translate([sbox_cable_x, y, sbox_floor + sbox_nook_h - 1])
             cylinder(d = 4.5, h = sbox_wall + 2);
-    translate([sbox_cav0 + sbox_depth/2, -1, sbox_floor + sbox_nook_h - 1])
+    translate([sbox_cable_x, -1, sbox_floor + sbox_nook_h - 1])
         cylinder(d = 6, h = sbox_wall + 2);
 }
 

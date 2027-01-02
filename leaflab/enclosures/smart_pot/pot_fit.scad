@@ -98,6 +98,20 @@ if (check == "liner") {
             rotate([0, 90, 0]) sbox_lid();
         smart_pot();
     }
+    // Both boards clear the box material when seated on the holder ledges.
+    intersection() {
+        sbox_at() {
+            translate([sbox_board_x - sbox_pcb_t/2,
+                       sbox_sht_y - sht31_w/2,
+                       sbox_floor + sbox_hold_h + 0.05])
+                cube([sbox_pcb_t, sht31_w, sht31_h]);
+            translate([sbox_board_x - sbox_pcb_t/2,
+                       sbox_light_y - bh1750_w/2,
+                       sbox_floor + sbox_hold_h + 0.05])
+                cube([sbox_pcb_t, bh1750_w, bh1750_h]);
+        }
+        smart_pot();
+    }
 } else if (check == "rail") {
     // The rail's stop shelf rides 18 mm below the rim at every liner size.
     difference() {

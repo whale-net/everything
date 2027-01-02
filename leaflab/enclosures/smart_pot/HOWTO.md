@@ -89,8 +89,8 @@ one side wall:
 | Box right | BH1750 (13.9 × 10.5) | Ø4.5 top exit |
 | Box centre | Soil-probe cable | Ø6 top exit |
 
-1. Seat the SHT31-D and BH1750 boards side by side with their component faces
-   outward.
+1. Slide the SHT31-D and BH1750 boards down through their slots in the box top
+   until each sits on its holder ledge, component faces outward.
 2. Thread each sensor lead out its Ø4.5 top exit; the leads run up the shell to
    the mux bay.
 3. Thread the soil-probe cable through the Ø6 top exit and stand the probe in

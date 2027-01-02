@@ -164,7 +164,7 @@ module smart_pot() {
             union() {
                 pot_outer_solid();
                 bay_solid();
-                sbox_at() sbox_solid();
+                sbox_at() sbox_body();
                 for (a = mount_angles)
                     mount_at(a) mount_rail();
             }
@@ -175,10 +175,7 @@ module smart_pot() {
             bay_cavity();
             bay_slots();
             bay_screw_holes();
-            sbox_at() {
-                sbox_cavity();
-                sbox_cable_exits();
-            }
+            sbox_at() sbox_cable_exits();
         }
         standoffs();
     }

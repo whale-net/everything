@@ -36,10 +36,12 @@ accessories such as a chopstick light-sensor holder.
 ## Fused bottom sensor box
 
 The SHT31-D (temperature/humidity) and BH1750 (light) live in a cavity fused
-into the lower wall, on the side opposite the mux bay's -Y wall. The opening is
-covered by the vented `sensor_lid.scad`; its plug is 0.3 mm undersize for a
-friction fit. Two Ø4.5 sensor cable exits and one Ø6 soil-probe exit pass
-through the box's top wall, so the leads run up the shell to the mux bay.
+into the lower wall, keeping them near the soil so the readings reflect the pot.
+Each board drops in through a narrow slot in the box top and rests on a holder
+ledge inside the cavity. The opening is covered by the vented `sensor_lid.scad`;
+its plug is 0.3 mm undersize for a friction fit. Two Ø4.5 sensor cable exits and
+one Ø6 soil-probe exit pass through the box's top wall, so the leads run up the
+shell to the mux bay.
 
 ## Mux bay side ports
 
