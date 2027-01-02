@@ -1047,6 +1047,77 @@ func TestSelectiveStream_AuthModeNone_DevBearerUnknownSubjectRefused(t *testing.
 	}
 }
 
+// TestSelectiveStream_AuthModeNone_DevWebClientKnob proves the stream path
+// stamps the declared dev web client onto AuthModeNone dev claims the same way
+// the unary path does, and leaves them without an azp when the knob is unset.
+func TestSelectiveStream_AuthModeNone_DevWebClientKnob(t *testing.T) {
+	const devWebClient = "leaflab-ui-local"
+	_, streamAuth, err := grpcauth.NewServerInterceptors(context.Background(), grpcauth.ServerConfig{
+		Mode: grpcauth.AuthModeNone,
+	})
+	if err != nil {
+		t.Fatalf("constructing interceptors: %v", err)
+	}
+	collect := func(interceptor grpc.StreamServerInterceptor, ctx context.Context) (*grpcauth.Claims, error) {
+		var got *grpcauth.Claims
+		handler := func(_ interface{}, ss grpc.ServerStream) error {
+			got, _ = grpcauth.ClaimsFromContext(ss.Context())
+			return nil
+		}
+		err := interceptor(nil, &fakeServerStream{ctx: ctx},
+			&grpc.StreamServerInfo{FullMethod: "/leaflab.api.v1.LeafLabAPI/ListBoards"}, handler)
+		return got, err
+	}
+
+	t.Run("no bearer dev claim carries declared web client", func(t *testing.T) {
+		t.Setenv("GRPC_WEB_CLIENT_ID", devWebClient)
+		t.Setenv("GRPC_GRANT_CLIENT_ID", "")
+		t.Setenv(devWebClientEnv, devWebClient)
+		interceptor := selectiveStreamInterceptorWithClaims(streamAuth, nil, nil, grpcauth.AuthModeNone, devWebClient)
+		got, err := collect(interceptor, context.Background())
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got == nil || got.ClientID != devWebClient {
+			t.Fatalf("claims = %+v, want ClientID %q", got, devWebClient)
+		}
+		if !IsWebUISignIn(got) {
+			t.Fatal("declared dev web stream claim must be a web UI sign-in")
+		}
+	})
+
+	t.Run("dev bearer carries declared web client", func(t *testing.T) {
+		t.Setenv("GRPC_WEB_CLIENT_ID", devWebClient)
+		t.Setenv("GRPC_GRANT_CLIENT_ID", "")
+		t.Setenv(devWebClientEnv, devWebClient)
+		interceptor := selectiveStreamInterceptorWithClaims(streamAuth, nil, nil, grpcauth.AuthModeNone, devWebClient)
+		got, err := collect(interceptor, devBearerCtx(devBearerForSubject("dev-friend")))
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got == nil || got.Subject != "dev-friend" || got.ClientID != devWebClient {
+			t.Fatalf("claims = %+v, want dev-friend with ClientID %q", got, devWebClient)
+		}
+	})
+
+	t.Run("knob unset keeps dev claims without azp", func(t *testing.T) {
+		t.Setenv("GRPC_WEB_CLIENT_ID", devWebClient)
+		t.Setenv("GRPC_GRANT_CLIENT_ID", "")
+		t.Setenv(devWebClientEnv, "")
+		interceptor := selectiveStreamInterceptorWithClaims(streamAuth, nil, nil, grpcauth.AuthModeNone)
+		got, err := collect(interceptor, context.Background())
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got == nil || got.ClientID != "" {
+			t.Fatalf("claims = %+v, want empty ClientID", got)
+		}
+		if IsWebUISignIn(got) {
+			t.Fatal("dev stream claim without declared knob must not be a web UI sign-in")
+		}
+	})
+}
+
 // TestSelective_AuthModeOIDC_DevBearerStillTreatedAsAPIToken pins that under
 // OIDC the htmxauth-dev bearer is not resolved to dev claims: unary treats it
 // as an API token and streams keep refusing it as one.
