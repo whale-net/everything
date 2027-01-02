@@ -103,6 +103,8 @@ func sharedMatrixRequestsIncludeShared(req proto.Message) bool {
 		return r.GetIncludeShared()
 	case *leaflabapipb.QueryReadingsRequest:
 		return r.GetIncludeShared()
+	case *leaflabapipb.GetRegionTreeRequest:
+		return r.GetIncludeShared()
 	}
 	return false
 }

@@ -35,7 +35,7 @@ templ APITokens(data components.LayoutData, d APITokensData) {
 		<h1 class="text-2xl font-bold mb-4">API tokens</h1>
 		<p class="mb-4 text-sm">
 			An API token signs calls to leaflab-api as you. Set it as LEAFLAB_API_TOKEN for dev_ota or CI.
-			It reads and changes your own boards, sensors and locations, and makes the dev firmware calls; reads cover what you own unless the request names a shared item or includes shared content, and shared content names its owner. Changes apply only to what you own.
+			It reads and changes your own boards, sensors and locations, and makes the dev firmware calls; reads cover what you own unless the request names a shared item or includes shared content, and shared content names its owner and whether you can view or change it. Changes apply to what you own and to a board shared with your household that you help run; an action that stays with the owner is refused saying it belongs to the owner.
 			A token is read-only unless you allow changes when you create it.
 		</p>
 		if d.NewToken != "" {

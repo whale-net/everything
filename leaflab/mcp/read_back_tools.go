@@ -12,7 +12,7 @@ import (
 
 // ListBoardsInput is the input schema for list_boards.
 type ListBoardsInput struct {
-	IncludeShared bool `json:"include_shared,omitempty" jsonschema:"also include boards shared view-only with you; default false covers your own only"`
+	IncludeShared bool `json:"include_shared,omitempty" jsonschema:"also include boards shared with your household, view-only or help-run; default false covers your own only"`
 }
 
 // BoardItem is one of the caller's boards.
@@ -37,24 +37,62 @@ type ListBoardsOutput struct {
 	Notices       []string    `json:"notices,omitempty"`
 }
 
-// SharedWithMeItem is one open board share granted to the caller.
+// SharedWithMeItem is one open board or location share granted to the caller,
+// by a friend or by the owner's household.
 type SharedWithMeItem struct {
-	BoardShareID     int64  `json:"board_share_id"`
-	BoardID          int64  `json:"board_id"`
+	BoardShareID     int64  `json:"board_share_id,omitempty"`
+	HouseholdShareID int64  `json:"household_share_id,omitempty"`
+	ShareKind        string `json:"share_kind,omitempty" jsonschema:"friend or household"`
+	TargetKind       string `json:"target_kind,omitempty" jsonschema:"board or location"`
+	TargetID         int64  `json:"target_id,omitempty"`
+	TargetName       string `json:"target_name,omitempty"`
+	BoardID          int64  `json:"board_id,omitempty"`
 	BoardName        string `json:"board_name,omitempty"`
 	OwnerDisplayName string `json:"owner_display_name,omitempty"`
 	ViewOnly         bool   `json:"view_only"`
+	Access           string `json:"access,omitempty" jsonschema:"view or help-run"`
 	Since            string `json:"since,omitempty"`
 }
 
-// SharedByMeItem is one open board share the caller granted.
+// SharedByMeItem is one open board or location share the caller granted, to a
+// friend or to the caller's household.
 type SharedByMeItem struct {
-	BoardShareID         int64  `json:"board_share_id"`
-	BoardID              int64  `json:"board_id"`
-	BoardName            string `json:"board_name,omitempty"`
-	RecipientDisplayName string `json:"recipient_display_name,omitempty"`
-	ViewOnly             bool   `json:"view_only"`
-	Since                string `json:"since,omitempty"`
+	BoardShareID          int64  `json:"board_share_id,omitempty"`
+	HouseholdShareID      int64  `json:"household_share_id,omitempty"`
+	ShareKind             string `json:"share_kind,omitempty" jsonschema:"friend or household"`
+	TargetKind            string `json:"target_kind,omitempty" jsonschema:"board or location"`
+	TargetID              int64  `json:"target_id,omitempty"`
+	TargetName            string `json:"target_name,omitempty"`
+	BoardID               int64  `json:"board_id,omitempty"`
+	BoardName             string `json:"board_name,omitempty"`
+	RecipientDisplayName  string `json:"recipient_display_name,omitempty"`
+	SharedWithDisplayName string `json:"shared_with_display_name,omitempty"`
+	ViewOnly              bool   `json:"view_only"`
+	Access                string `json:"access,omitempty" jsonschema:"view or help-run"`
+	Since                 string `json:"since,omitempty"`
+}
+
+// sharedEnumName reports the lower-case suffix of a share enum value, or ""
+// when it is unspecified so the field is left out.
+func sharedEnumName(prefix, full string) string {
+	name := enumName(prefix, full)
+	if name == "unspecified" {
+		return ""
+	}
+	return strings.ReplaceAll(name, "_", "-")
+}
+
+// shareKindName reports friend or household.
+func shareKindName(k leaflabapipb.ShareKind) string { return sharedEnumName("SHARE_KIND_", k.String()) }
+
+// shareTargetKindName reports board or location.
+func shareTargetKindName(k leaflabapipb.ShareTargetKind) string {
+	return sharedEnumName("SHARE_TARGET_KIND_", k.String())
+}
+
+// sharedAccessName reports view or help-run.
+func sharedAccessName(a leaflabapipb.SharedAccess) string {
+	return sharedEnumName("SHARED_ACCESS_", a.String())
 }
 
 // ListSharesInput is the input schema for list_shares.
@@ -237,7 +275,7 @@ func addOwnerReadTool[In, Out any](srv *mcp.Server, name, description string, ca
 }
 
 func registerReadBackTools(srv *mcp.Server, client LeafLabMCPClient) {
-	addOwnerReadTool(srv, "list_boards", "List your boards, whether each is online, and its location. Set include_shared to also list boards shared view-only with you. "+ownershipScopeNote,
+	addOwnerReadTool(srv, "list_boards", "List your boards, whether each is online, and its location. Set include_shared to also list boards shared with your household, view-only or help-run. "+ownershipScopeNote,
 		func(ctx context.Context, in ListBoardsInput) (ListBoardsOutput, error) {
 			resp, err := client.ListBoardsWithState(ctx, &leaflabapipb.ListBoardsWithStateRequest{IncludeShared: in.IncludeShared})
 			if err != nil {
@@ -264,7 +302,7 @@ func registerReadBackTools(srv *mcp.Server, client LeafLabMCPClient) {
 		})
 
 	addOwnerReadTool(srv, "list_shares",
-		"List what is shared with you and what you have shared, both directions, with the owner or recipient name, whether view-only, and since when. Changes to shares are made only on LeafLab's pages.",
+		"List what is shared with you and what you have shared, both directions: friend board shares and household board and location shares, with the owner or recipient name, view or help-run, and since when. Nothing here creates or changes a household or a share: those are made only on LeafLab's pages.",
 		func(ctx context.Context, _ ListSharesInput) (ListSharesOutput, error) {
 			resp, err := client.ListShares(ctx, &leaflabapipb.ListSharesRequest{})
 			if err != nil {
@@ -276,8 +314,12 @@ func registerReadBackTools(srv *mcp.Server, client LeafLabMCPClient) {
 					continue
 				}
 				out.SharedWithMe = append(out.SharedWithMe, SharedWithMeItem{
-					BoardShareID: s.GetBoardShareId(), BoardID: s.GetBoardId(), BoardName: s.GetBoardName(),
-					OwnerDisplayName: s.GetOwnerDisplayName(), ViewOnly: s.GetViewOnly(), Since: formatPBTime(s.GetSince()),
+					BoardShareID: s.GetBoardShareId(), HouseholdShareID: s.GetHouseholdShareId(),
+					ShareKind: shareKindName(s.GetShareKind()), TargetKind: shareTargetKindName(s.GetTargetKind()),
+					TargetID: s.GetTargetId(), TargetName: s.GetTargetName(),
+					BoardID: s.GetBoardId(), BoardName: s.GetBoardName(),
+					OwnerDisplayName: s.GetOwnerDisplayName(), ViewOnly: s.GetViewOnly(),
+					Access: sharedAccessName(s.GetAccess()), Since: formatPBTime(s.GetSince()),
 				})
 			}
 			for _, s := range resp.GetSharedByMe() {
@@ -285,15 +327,19 @@ func registerReadBackTools(srv *mcp.Server, client LeafLabMCPClient) {
 					continue
 				}
 				out.SharedByMe = append(out.SharedByMe, SharedByMeItem{
-					BoardShareID: s.GetBoardShareId(), BoardID: s.GetBoardId(), BoardName: s.GetBoardName(),
-					RecipientDisplayName: s.GetRecipientDisplayName(), ViewOnly: s.GetViewOnly(), Since: formatPBTime(s.GetSince()),
+					BoardShareID: s.GetBoardShareId(), HouseholdShareID: s.GetHouseholdShareId(),
+					ShareKind: shareKindName(s.GetShareKind()), TargetKind: shareTargetKindName(s.GetTargetKind()),
+					TargetID: s.GetTargetId(), TargetName: s.GetTargetName(),
+					BoardID: s.GetBoardId(), BoardName: s.GetBoardName(),
+					RecipientDisplayName: s.GetRecipientDisplayName(), SharedWithDisplayName: s.GetSharedWithDisplayName(),
+					ViewOnly: s.GetViewOnly(), Access: sharedAccessName(s.GetAccess()), Since: formatPBTime(s.GetSince()),
 				})
 			}
 			return out, nil
 		})
 
 	addOwnerReadTool(srv, "get_board",
-		"One of your boards with each sensor's name, chip type, I2C address, mux position, location and state, including inactive and retired sensors. "+ownershipScopeNote,
+		"One of your boards, or a board shared with your household named by board_id, with each sensor's name, chip type, I2C address, mux position, location and state, including inactive and retired sensors. A shared board names its owner and whether you can view or change it. "+ownershipScopeNote,
 		func(ctx context.Context, in BoardIDInput) (GetBoardOutput, error) {
 			resp, err := client.GetBoardDetail(ctx, &leaflabapipb.GetBoardDetailRequest{BoardId: in.BoardID})
 			if err != nil {
@@ -352,7 +398,7 @@ func registerReadBackTools(srv *mcp.Server, client LeafLabMCPClient) {
 		})
 
 	addOwnerReadTool(srv, "list_sensor_changes",
-		"List the sensor adds and rewires submitted for one of your boards, newest first, with status and reason. "+ownershipScopeNote,
+		"List the sensor adds and rewires submitted for one of your boards, or a board shared with your household that you help run, newest first, with status and reason. "+ownershipScopeNote,
 		func(ctx context.Context, in BoardIDInput) (ListSensorChangesOutput, error) {
 			resp, err := client.ListSensorChanges(ctx, &leaflabapipb.ListSensorChangesRequest{BoardId: in.BoardID})
 			if err != nil {

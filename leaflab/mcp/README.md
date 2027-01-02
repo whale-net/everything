@@ -57,7 +57,7 @@ These call `leaflab-api` with the grant token and see only the boards the grant'
 
 | Tool | Purpose | Key behavior |
 | --- | --- | --- |
-| `find_locations` | Search locations via `GetRegionTree` | Returns `id`, `full_path`, and `owner_display_name` (never email or `oidc_sub`). |
+| `find_locations` | Search locations via `GetRegionTree` | Returns `id`, `full_path`, `owner_display_name` (never email or `oidc_sub`) and `access_level`; `include_shared` adds household-shared locations and the owner's sensors placed in them. |
 | `find_sensors` | Search sensors via `ListSensors` | Current placement only, including descendant locations. Returns active, inactive and retired sensors with `state` and `last_heard_at`. |
 | `reading_summary` | Summarize readings via `QueryReadings` | Returns highest, lowest, and average in one call with unit, timestamp & sensor of extremum, resolved start/end/zone, and no-data/excluded/inferred-placement notes. |
 | `reading_series` | Fetch time-series points via `QueryReadings` | Default `max_points=200`, max `1000` (refuses `>1000`). Covers the whole range and reports bucket width and excluded count. |
@@ -66,12 +66,14 @@ Period resolution uses the fallback chain: explicit request zone → user's save
 
 ### Boards, sensor changes and enrolment codes
 
-These call `leaflab-api` with the agent's own credential, so they see what the owner owns by default; set `include_shared` on `list_boards`, `find_sensors`, `reading_summary` and `reading_series` to also cover boards shared view-only with the owner. Results name each owner they include.
+These call `leaflab-api` with the agent's own credential, so they see what the owner owns by default; set `include_shared` on `list_boards`, `find_locations`, `find_sensors`, `reading_summary` and `reading_series` to also cover what others shared with the owner: friend board shares (view-only), and household board shares (view-only or help-run) and household location shares (view-only, with the owner's locations beneath the shared one and the owner's sensors currently placed in them). Without it a left-out answer says shared content exists, and a user who owns nothing matching is offered shared content. Results name each owner they include and whether the caller can view or change it. A shared location shows only the owner's readings taken there.
+
+Naming a shared board by id (`get_board`, `diagnose_board`, `plan_mux_wiring`) answers with its owner and access level; `get_board_configuration` answers for a shared board the caller helps run but names no owner, as the setup-agent path carries no ownership field. A household member may change a board shared help-run through the same write tools as their own; an action that stays with the owner is refused with a message saying it belongs to the owner. No agent tool creates or changes a household or a share.
 
 | Tool | Returns |
 | --- | --- |
 | `list_boards` | Your boards, whether each is online, reporting state and location; set `include_shared` to also list shared boards. |
-| `list_shares` | What is shared with you and what you have shared, with owner or recipient names, whether view-only, and since when. |
+| `list_shares` | What is shared with you and what you have shared, both ways: friend board shares and household board and location shares, with owner or recipient names, view or help-run, and since when. |
 | `get_board` | One board's sensors, including inactive and retired: name, chip type, I2C address, mux position, location, state, last heard, disabled. |
 | `list_chip_types` | Chips that can be added, with measurements and known addresses. |
 | `list_sensor_changes` | A board's submitted adds and rewires with time, status and reason. |
@@ -105,6 +107,7 @@ Register every tool that changes anything with `AddWriteTool` (`write.go`), neve
 - Without change access the call fails and the handler never runs, even for owners and admins.
 - With it, the handler's `leaflab-api` calls carry the agent's own credential instead of the grant token, so the API checks its change access and its owner's rights. Reads keep the grant token.
 - Only board, sensor and location configuration RPCs (`ConfigurationRPCs`) can be registered; anything else, including firmware, owner and credential actions, panics at startup.
+- A household member's write tools reach a board shared with their household for help-run, named by its id; the board stays its owner's. Release, re-pair, firmware, sharing and the owner's own locations stay with the owner and are refused with a message saying the action belongs to the owner. Tool descriptions tell the agent to say whose item it is and ask the user before changing anything.
 
 Each write tool makes one `leaflab-api` call, so effects, refusals and reasons are the API's. A refusal for retiring sensors lists the ids to resubmit in `retire_sensor_ids`. `parity_test.go` fails if these tools and `apitoken.CredentialWrites` (less the firmware `RequestDevUpload` and `QueueDevOffer`) differ.
 

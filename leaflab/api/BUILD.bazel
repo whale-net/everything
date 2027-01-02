@@ -339,6 +339,7 @@ go_test(
         "sharing_integration_test.go",
         "discovery_integration_test.go",
         "export_integration_test.go",
+        "export_household_share_integration_test.go",
         "export_owner_integration_test.go",
         "friend_grant_api_integration_test.go",
         "membership_integration_test.go",
