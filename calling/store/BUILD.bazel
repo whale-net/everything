@@ -1,4 +1,4 @@
-load("@rules_go//go:def.bzl", "go_library")
+load("@rules_go//go:def.bzl", "go_library", "go_test")
 
 # pgx repository over migration 002's tables. Every query on the tester
 # list, test calls, live state, charges and the stop switch lives here.
@@ -18,5 +18,35 @@ go_library(
         "@com_github_google_uuid//:uuid",
         "@com_github_jackc_pgx_v5//:pgx",
         "@com_github_jackc_pgx_v5//pgxpool",
+    ],
+)
+
+# Real Postgres tests of admission, dial claims, charges and the stop switch
+# over migration 002. Needs Docker, so it is excluded from `bazel test //...`.
+# See //libs/go/dbtest's README.
+#   bazel test //calling/store:store_integration_test --test_output=all
+go_test(
+    name = "store_integration_test",
+    size = "large",
+    timeout = "long",
+    srcs = ["store_integration_test.go"],
+    gotags = ["integration"],
+    tags = [
+        "external",
+        "integration",
+        "manual",
+        "no-cache",
+        "no-sandbox",
+        "requires-network",
+    ],
+    deps = [
+        ":store",
+        "//calling/migrate/schema",
+        "//libs/go/dbtest",
+        "//libs/go/migrate",
+        "@com_github_google_uuid//:uuid",
+        "@com_github_jackc_pgx_v5//stdlib",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
     ],
 )
