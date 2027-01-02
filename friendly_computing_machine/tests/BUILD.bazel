@@ -2,6 +2,12 @@ load("//tools/bazel:pytest.bzl", "py_test")
 
 package(default_visibility = ["//friendly_computing_machine:__pkg__"])
 
+# Fake Slack client shared with the queue API answer tests.
+exports_files(
+    ["ping/fake_slack_edits.py"],
+    visibility = ["//friendly_computing_machine/tests/queue_api:__pkg__"],
+)
+
 # Bot tests
 py_test(
     name = "test_bot",

@@ -32,6 +32,7 @@ py_test(
         "conftest.py",
         "queue_fixtures.py",
         "test_answer_queue.py",
+        "//friendly_computing_machine/tests:ping/fake_slack_edits.py",
     ],
     deps = [
         "//friendly_computing_machine/src:fcm_lib",
