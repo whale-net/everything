@@ -764,6 +764,84 @@ def test_decline_racing_join_for_freed_place(answer_engine) -> None:
         assert active == []
 
 
+def test_agent_decline_repeats_and_concurrent_key(answer_engine) -> None:
+    queue_id = _open_answer_queue(answer_engine, capacity=2)
+    holder = _user("U_ANSWER_DEC_REPEAT")
+    assert (
+        agent_join(PERSON, holder, queue_id, None, None, "j-drep", "hj-drep", _deadline()).code
+        == AnswerCode.OK
+    )
+    first = agent_decline(PERSON, holder, queue_id, "d-rep", "hd-rep", _deadline())
+    assert first.code == AnswerCode.OK and first.gave_up_place is True
+    version = _queue(answer_engine, queue_id).redraw_version
+
+    repeated = agent_decline(PERSON, holder, queue_id, "d-rep", "hd-rep", _deadline())
+    assert repeated == first
+    assert _queue(answer_engine, queue_id).redraw_version == version
+    assert len(_declines(answer_engine, queue_id)) == 1
+
+    reused = agent_decline(PERSON, holder, queue_id, "d-rep", "hd-other", _deadline())
+    assert reused.code == AnswerCode.KEY_REUSED
+
+    # A later join is not undone by repeating the earlier decline key.
+    assert (
+        agent_join(PERSON, holder, queue_id, None, None, "j-drep-2", "hj-drep-2", _deadline()).code
+        == AnswerCode.OK
+    )
+    after_rejoin = agent_decline(PERSON, holder, queue_id, "d-rep", "hd-rep", _deadline())
+    assert after_rejoin == first
+    assert [s.slack_user_id for s in _active_signups(answer_engine, queue_id)] == [
+        holder.slack_user_id
+    ]
+
+    # Two identical decline calls at once have one effect.
+    race_queue = _open_answer_queue(answer_engine, capacity=1)
+    racer = _user("U_ANSWER_DEC_RACE")
+    assert (
+        agent_join(PERSON, racer, race_queue, None, None, "j-drace", "hj-drace", _deadline()).code
+        == AnswerCode.OK
+    )
+
+    def decline():
+        return agent_decline(PERSON, racer, race_queue, "same-dec", "h-same", _deadline(10))
+
+    results = run_concurrently(decline, decline)
+    assert not [r for r in results if isinstance(r, BaseException)], results
+    assert results[0] == results[1]
+    assert results[0].code == AnswerCode.OK
+    assert results[0].gave_up_place is True
+    assert results[0].queue_reopened is True
+    assert len(_declines(answer_engine, race_queue)) == 1
+    assert len(_tool_calls(answer_engine)) == 5
+
+
+def test_agent_decline_lock_past_deadline_is_unconfirmed(answer_engine) -> None:
+    queue_id = _open_answer_queue(answer_engine, capacity=2)
+    holder = _user("U_ANSWER_DEC_SLOW")
+    assert (
+        agent_join(PERSON, holder, queue_id, None, None, "j-dslow", "hj-dslow", _deadline()).code
+        == AnswerCode.OK
+    )
+    version = _queue(answer_engine, queue_id).redraw_version
+    with answer_engine.begin() as blocker:
+        blocker.execute(
+            text("SELECT id FROM fcm.ping_queue WHERE id = :queue_id FOR UPDATE"),
+            {"queue_id": queue_id},
+        )
+        started = time.monotonic()
+        result = agent_decline(
+            PERSON, holder, queue_id, "d-slow", "hd-slow", _deadline(0.25)
+        )
+        elapsed = time.monotonic() - started
+    assert result.code == AnswerCode.UNCONFIRMED
+    assert elapsed < 2.0
+    time.sleep(0.1)
+    assert len(_active_signups(answer_engine, queue_id)) == 1
+    assert _declines(answer_engine, queue_id) == []
+    assert len(_tool_calls(answer_engine)) == 1
+    assert _queue(answer_engine, queue_id).redraw_version == version
+
+
 def test_lock_past_deadline_is_unconfirmed_and_nothing_saved(answer_engine) -> None:
     queue_id = _open_answer_queue(answer_engine, capacity=2)
     slack = _user()
