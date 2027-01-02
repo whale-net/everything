@@ -22,6 +22,10 @@ func New(pool *pgxpool.Pool) *Store {
 	return &Store{pool: pool}
 }
 
+// ErrNotImplemented marks a method whose query lands in the Implementation
+// phase.
+var ErrNotImplemented = errors.New("calling/store: not implemented")
+
 // ErrNotFound is returned when no row matches.
 var ErrNotFound = errors.New("calling/store: not found")
 
