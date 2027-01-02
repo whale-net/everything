@@ -1,14 +1,27 @@
 package pages
 
 import (
+	"fmt"
+
 	"github.com/whale-net/everything/leaflab/ui/components"
 )
 
-// Home is the minimal authenticated landing page (Scaffold's "Home page"
-// requirement): it shows the signed-in user and links to the boards list
-// (#1502's screen), enough to prove sign-in end to end.
-templ Home(data components.LayoutData) {
+// HomeInvitation is the signed-in user's own pending household invitation,
+// shown prominently on the home page.
+type HomeInvitation struct {
+	HouseholdInvitationID int64
+	InviterDisplayName    string
+}
+
+// Home is the authenticated landing page: it shows the signed-in user and
+// links to the boards list (#1502's screen). A pending household invitation
+// is shown prominently at the top with the sender, what accepting means and
+// Accept and Decline controls.
+templ Home(data components.LayoutData, invitation *HomeInvitation) {
 	@components.Layout(data) {
+		if invitation != nil {
+			@HomeInvitationBanner(*invitation, "")
+		}
 		<div class="card bg-base-100 border border-base-300 shadow-sm">
 			<div class="card-body">
 				<h1 class="card-title">Welcome to LeafLab</h1>
@@ -21,4 +34,59 @@ templ Home(data components.LayoutData) {
 			</div>
 		</div>
 	}
+}
+
+// HomeInvitationBanner shows the invitee who invited them, what accepting
+// means and the accept and decline controls. Shown only to the invitee.
+templ HomeInvitationBanner(inv HomeInvitation, actionErr string) {
+	<div id="household-invitation-banner" role="status" class="card bg-base-100 border border-primary shadow-sm mb-4">
+		<div class="card-body">
+			<h2 class="card-title text-base">{ inv.InviterDisplayName } invited you to their household</h2>
+			<p class="text-sm text-base-content/70">
+				If you accept, you see what others in the household choose to share and may help run shared boards. Nothing of yours is shared unless you share it.
+			</p>
+			if actionErr != "" {
+				<div role="alert" class="alert alert-error">
+					<span>{ actionErr }</span>
+				</div>
+			}
+			<div class="card-actions">
+				<form
+					method="post"
+					action={ templ.URL(fmt.Sprintf("/household/invitations/%d/accept", inv.HouseholdInvitationID)) }
+					hx-post={ fmt.Sprintf("/household/invitations/%d/accept", inv.HouseholdInvitationID) }
+					hx-target="#household-invitation-banner"
+					hx-swap="outerHTML"
+				>
+					<button type="submit" class="btn btn-primary">Accept invitation</button>
+				</form>
+				<form
+					method="post"
+					action={ templ.URL(fmt.Sprintf("/household/invitations/%d/decline", inv.HouseholdInvitationID)) }
+					hx-post={ fmt.Sprintf("/household/invitations/%d/decline", inv.HouseholdInvitationID) }
+					hx-target="#household-invitation-banner"
+					hx-swap="outerHTML"
+					hx-confirm="Decline this invitation? You will not join the household."
+				>
+					<button type="submit" class="btn btn-ghost">Decline</button>
+				</form>
+			</div>
+		</div>
+	</div>
+}
+
+// HomeInvitationOutcome replaces the home page's invitation banner once the
+// invitee has answered there.
+templ HomeInvitationOutcome(heading string, body string, showHouseholdLink bool) {
+	<div id="household-invitation-banner" role="status" class="card bg-base-100 border border-base-300 shadow-sm mb-4">
+		<div class="card-body">
+			<h2 class="card-title text-base">{ heading }</h2>
+			<p class="text-sm text-base-content/70">{ body }</p>
+			if showHouseholdLink {
+				<div class="card-actions">
+					<a href="/household" class="btn btn-primary">Open your household</a>
+				</div>
+			}
+		</div>
+	</div>
 }
