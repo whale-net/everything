@@ -33,7 +33,7 @@ func TestRealAgentsYAML_FCMQueueHelper(t *testing.T) {
 	assert.Equal(t, 6, got.MaxToolIterations, "fcm-queue-helper must set an explicit tool-iteration limit")
 
 	require.Len(t, got.ToolSet, 1)
-	assert.Equal(t, "http://friendly-computing-machine-queue-mcp-dev-service.fcm-local-dev.svc.cluster.local:8000/",
+	assert.Equal(t, "http://friendly-computing-machine-mcp-dev-service.fcm-local-dev.svc.cluster.local:8000/",
 		got.ToolSet[0].ServerURL, "server_url must equal FCM_MCP_AUDIENCE verbatim")
 	assert.True(t, strings.HasSuffix(got.ToolSet[0].ServerURL, "/"),
 		"server_url must end in a slash because FCM_MCP_AUDIENCE and the token aud do")

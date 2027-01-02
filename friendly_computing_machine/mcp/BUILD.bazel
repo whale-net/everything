@@ -15,7 +15,7 @@ go_library(
 )
 
 go_binary(
-    name = "queue_mcp",
+    name = "mcp",
     embed = [":mcp_lib"],
     visibility = ["//visibility:public"],
 )
@@ -27,11 +27,11 @@ go_test(
         "release_config_test.go",
     ],
     data = [
-        ":queue_mcp",
+        ":mcp",
         "//friendly_computing_machine:Tiltfile",
         "//friendly_computing_machine:ENV.md",
         "//friendly_computing_machine:.env.example",
-        "//friendly_computing_machine:queue-mcp_metadata",
+        "//friendly_computing_machine:mcp_metadata",
     ],
     embed = [":mcp_lib"],
     deps = [

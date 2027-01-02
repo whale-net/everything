@@ -265,7 +265,7 @@ agents:
     private_sessions: true
     tool_set:
       # In-cluster FCM queue MCP (friendly_computing_machine/Tiltfile, port 8000, root path).
-      - server_url: "http://friendly-computing-machine-queue-mcp-dev-service.fcm-local-dev.svc.cluster.local:8000/"
+      - server_url: "http://friendly-computing-machine-mcp-dev-service.fcm-local-dev.svc.cluster.local:8000/"
         allowed_tools:
           - list_queues
     max_turns: 40

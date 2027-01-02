@@ -1,6 +1,6 @@
 """M14 end to end: the Go tool server, the queue API in the web app and the bot.
 
-Drives the real queue_mcp binary over MCP (this file's MCP test client) into
+Drives the real mcp binary over MCP (this file's MCP test client) into
 the queue API served by the web app, all against a fresh Postgres database
 migrated to head. Three engines on that database stand for the three
 processes: the Go tool server, the queue API in the web app, and the bot
@@ -147,7 +147,7 @@ M14_SUB = "keycloak-sub-m14-end-to-end-person"
 M14_AGENT_ID = "agent-m14-end-to-end"
 M14_SESSION_ID = "session-m14-end-to-end"
 M14_WHAGENT_ISSUER = "whagent-net"
-M14_AUDIENCE = "https://queue-mcp.m14-e2e.test.example/"
+M14_AUDIENCE = "https://mcp.m14-e2e.test.example/"
 M14_KID = "m14-e2e-key-1"
 M14_LINK_HELP = "To link Slack, mention the bot in a channel that has an agent."
 
@@ -544,7 +544,7 @@ class M14OTLPCollector:
 
 
 class M14MCPClient:
-    """Minimal MCP client (streamable HTTP, stateless) for the queue_mcp server."""
+    """Minimal MCP client (streamable HTTP, stateless) for the mcp server."""
 
     def __init__(self, url: str, token: str) -> None:
         self.url = url
@@ -690,7 +690,7 @@ class M14Runtime:
             return "".join(self._log_records)
 
 
-def _queue_mcp_binary() -> str:
+def _mcp_binary() -> str:
     path = os.environ.get("FCM_TEST_QUEUE_MCP", "")
     if path and os.path.isfile(path):
         return path
@@ -700,14 +700,14 @@ def _queue_mcp_binary() -> str:
     if srcdir:
         base = os.path.join(srcdir, workspace)
         candidates = [
-            os.path.join(base, "friendly_computing_machine/mcp/queue_mcp_/queue_mcp"),
-            os.path.join(base, "friendly_computing_machine/mcp/queue_mcp"),
+            os.path.join(base, "friendly_computing_machine/mcp/mcp_/mcp"),
+            os.path.join(base, "friendly_computing_machine/mcp/mcp"),
         ]
     for candidate in candidates:
         if os.path.isfile(candidate):
             return candidate
     raise AssertionError(
-        f"queue_mcp binary not in runfiles (env={path!r}, tried={candidates})"
+        f"mcp binary not in runfiles (env={path!r}, tried={candidates})"
     )
 
 
@@ -742,7 +742,7 @@ def _wait_healthy(base_url: str, process: Any, read_log) -> None:
     while time.monotonic() < deadline:
         if process.poll() is not None:
             raise AssertionError(
-                f"queue_mcp exited with {process.returncode}:\n{read_log()}"
+                f"mcp exited with {process.returncode}:\n{read_log()}"
             )
         try:
             with urllib.request.urlopen(f"{base_url}/health", timeout=2) as response:
@@ -752,7 +752,7 @@ def _wait_healthy(base_url: str, process: Any, read_log) -> None:
         except Exception as exc:  # noqa: BLE001 - polling until healthy
             last = str(exc)
         time.sleep(0.05)
-    raise AssertionError(f"queue_mcp never became healthy: {last}\n{read_log()}")
+    raise AssertionError(f"mcp never became healthy: {last}\n{read_log()}")
 
 
 def _free_port() -> int:
@@ -779,7 +779,7 @@ def m14(pg_engine, m14_engines, queue_api_client) -> M14Runtime:
     jwks = M14JWKSServer(key.public_key())
     bridge = M14QueueApiBridge(app)
     collector = M14OTLPCollector()
-    binary = _queue_mcp_binary()
+    binary = _mcp_binary()
     port = _free_port()
     base_url = f"http://127.0.0.1:{port}"
     env = {

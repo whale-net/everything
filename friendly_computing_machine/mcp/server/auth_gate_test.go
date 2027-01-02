@@ -26,7 +26,7 @@ import (
 )
 
 const (
-	gateTestAudience   = "https://queue-mcp.test.example/"
+	gateTestAudience   = "https://mcp.test.example/"
 	gateTestIssuer     = "whagent-net"
 	gateKeycloakIssuer = "https://keycloak.test/realms/fcm"
 	gateTestKeyID      = "gate-key-1"

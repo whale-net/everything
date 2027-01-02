@@ -25,12 +25,12 @@ const (
 	queueMCPLogsExportMethod  = "/opentelemetry.proto.collector.logs.v1.LogsService/Export"
 )
 
-// queueMCPBinary resolves the built queue_mcp binary from the test's runfiles.
+// queueMCPBinary resolves the built mcp binary from the test's runfiles.
 func queueMCPBinary(t *testing.T) string {
 	t.Helper()
 	for _, candidate := range []string{
-		"_main/friendly_computing_machine/mcp/queue_mcp_/queue_mcp",
-		"_main/friendly_computing_machine/mcp/queue_mcp",
+		"_main/friendly_computing_machine/mcp/mcp_/mcp",
+		"_main/friendly_computing_machine/mcp/mcp",
 	} {
 		path, err := runfiles.Rlocation(candidate)
 		if err != nil {
@@ -40,7 +40,7 @@ func queueMCPBinary(t *testing.T) string {
 			return path
 		}
 	}
-	t.Fatal("queue_mcp binary not found in runfiles")
+	t.Fatal("mcp binary not found in runfiles")
 	return ""
 }
 
@@ -90,7 +90,7 @@ func (b *queueMCPBuffer) String() string {
 	return b.buf.String()
 }
 
-// queueMCPProc is one running queue_mcp child process.
+// queueMCPProc is one running mcp child process.
 type queueMCPProc struct {
 	cmd    *exec.Cmd
 	base   string
@@ -125,7 +125,7 @@ func startQueueMCP(t *testing.T, extraEnv map[string]string) *queueMCPProc {
 	port := queueMCPFreePort(t)
 	unreachable := queueMCPClosedBaseURL(t)
 	env := map[string]string{
-		"FCM_MCP_AUDIENCE":         "https://queue-mcp.test.example/",
+		"FCM_MCP_AUDIENCE":         "https://mcp.test.example/",
 		"FCM_MCP_WHAGENT_JWKS_URL": unreachable + "/.well-known/jwks.json",
 		"FCM_MCP_WHAGENT_ISSUER":   "whagent-net",
 		"FCM_MCP_LINK_HELP":        "Link your Slack account from the FCM web page, then try again.",
@@ -152,7 +152,7 @@ func startQueueMCP(t *testing.T, extraEnv map[string]string) *queueMCPProc {
 	cmd.Stdout = out
 	cmd.Stderr = out
 	if err := cmd.Start(); err != nil {
-		t.Fatalf("start queue_mcp: %v", err)
+		t.Fatalf("start mcp: %v", err)
 	}
 	proc := &queueMCPProc{cmd: cmd, base: "http://127.0.0.1:" + port, out: out, waitCh: make(chan struct{})}
 	go func() {
@@ -171,7 +171,7 @@ func queueMCPWaitHealthy(t *testing.T, proc *queueMCPProc) {
 	for time.Now().Before(deadline) {
 		select {
 		case <-proc.waitCh:
-			t.Fatalf("queue_mcp exited before becoming healthy: %v\nlogs:\n%s", proc.err, proc.out.String())
+			t.Fatalf("mcp exited before becoming healthy: %v\nlogs:\n%s", proc.err, proc.out.String())
 		default:
 		}
 		resp, err := http.Get(proc.base + "/health")
@@ -187,7 +187,7 @@ func queueMCPWaitHealthy(t *testing.T, proc *queueMCPProc) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	t.Fatalf("queue_mcp never became healthy: %v\nlogs:\n%s", lastErr, proc.out.String())
+	t.Fatalf("mcp never became healthy: %v\nlogs:\n%s", lastErr, proc.out.String())
 }
 
 // /health needs no token and stays fine while the queue API and signing keys are unreachable.
@@ -244,10 +244,10 @@ func TestQueueMCPSIGTERMFlushesSpansAndExitsCleanly(t *testing.T) {
 	err, exited := proc.wait(15 * time.Second)
 	if !exited {
 		proc.kill()
-		t.Fatalf("queue_mcp did not exit within 15s of SIGTERM\nlogs:\n%s", proc.out.String())
+		t.Fatalf("mcp did not exit within 15s of SIGTERM\nlogs:\n%s", proc.out.String())
 	}
 	if err != nil {
-		t.Fatalf("queue_mcp exited with %v after SIGTERM, want success\nlogs:\n%s", err, proc.out.String())
+		t.Fatalf("mcp exited with %v after SIGTERM, want success\nlogs:\n%s", err, proc.out.String())
 	}
 	if got := collector.methodCount(queueMCPTraceExportMethod); got == 0 {
 		t.Fatalf("no spans reached the OTLP endpoint after SIGTERM; methods: %v\nlogs:\n%s",

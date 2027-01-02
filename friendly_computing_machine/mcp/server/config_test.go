@@ -7,7 +7,7 @@ import (
 
 // queueMCPFullEnv is a complete, valid set of settings for LoadConfig.
 var queueMCPFullEnv = map[string]string{
-	"FCM_MCP_AUDIENCE":         "http://friendly-computing-machine-queue-mcp-dev-service.ns.svc.cluster.local:8000/",
+	"FCM_MCP_AUDIENCE":         "http://friendly-computing-machine-mcp-dev-service.ns.svc.cluster.local:8000/",
 	"FCM_MCP_WHAGENT_JWKS_URL": "http://whagent-net-api.ns.svc.cluster.local:8090/.well-known/jwks.json",
 	"FCM_MCP_WHAGENT_ISSUER":   "whagent-net",
 	"FCM_MCP_LINK_HELP":        "Link your Slack account from the web page.",

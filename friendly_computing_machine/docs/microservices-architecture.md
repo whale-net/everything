@@ -48,7 +48,7 @@ different sub-command, built as its own image, and deployed as its own release a
 
 ### 5. FCM Queue MCP Tool Server
 - **Purpose**: Serves FCM queue tools to whagent-net over MCP (streamable HTTP, stateless)
-- **Release app**: `queue-mcp` (Go, `friendly_computing_machine/mcp`)
+- **Release app**: `mcp` (Go, `friendly_computing_machine/mcp`)
 - **Dependencies**:
   - whagent-net api JWKS (token verification)
   - FCM web app's queue API (`/internal/queue/v1/`), with the service credential

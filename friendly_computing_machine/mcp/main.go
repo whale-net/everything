@@ -1,4 +1,4 @@
-// Command queue_mcp serves FCM's queue tools over MCP. It reads queue data only
+// Command mcp serves FCM's queue tools over MCP. It reads queue data only
 // through FCM's Python queue API, for the person verified from the whagent-net token.
 package main
 

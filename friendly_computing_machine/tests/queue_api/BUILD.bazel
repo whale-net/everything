@@ -67,11 +67,11 @@ py_test(
         "//friendly_computing_machine/tests:postgres_support.py",
     ],
     data = [
-        "//friendly_computing_machine/mcp:queue_mcp",
+        "//friendly_computing_machine/mcp:mcp",
         "//friendly_computing_machine/src/migrations:migration_versions",
     ],
     env = {
-        "FCM_TEST_QUEUE_MCP": "$(rlocationpath //friendly_computing_machine/mcp:queue_mcp)",
+        "FCM_TEST_QUEUE_MCP": "$(rlocationpath //friendly_computing_machine/mcp:mcp)",
     },
     tags = ["fcm-postgres"],
     deps = [
