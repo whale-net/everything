@@ -1,0 +1,35 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "conversation",
+    srcs = [
+        "client.go",
+        "conversation.go",
+        "fake.go",
+        "send_path.go",
+        "store.go",
+    ],
+    importpath = "github.com/whale-net/everything/whagent_net/conversation",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//libs/go/grpcauth",
+        "//libs/go/grpcclient",
+        "//whagent_net/events",
+        "//whagent_net/protos:whagentpb",
+        "@org_golang_google_grpc//:grpc",
+        "@org_golang_google_grpc//codes",
+        "@org_golang_google_grpc//status",
+    ],
+)
+
+go_test(
+    name = "conversation_test",
+    size = "small",
+    srcs = ["conversation_test.go"],
+    embed = [":conversation"],
+    deps = [
+        "//whagent_net/protos:whagentpb",
+        "@org_golang_google_grpc//codes",
+        "@org_golang_google_grpc//status",
+    ],
+)
