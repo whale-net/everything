@@ -63,13 +63,13 @@ ArgoCD/Helm values or the running pod's environment — the exact names are envi
 check first), run the SQL above, and have a test friend sign in to `WHAGENT_UI_PUBLIC_URL` and
 confirm they reach the agent list.
 
-## 2. Create and grant the role
+## 2. Grant the role (provisioned in code; add friends by hand)
 
-1. In the Keycloak admin console, in the realm FCM and whagent-net share, create the **realm
-   role** `whagent-fcm-queue-helper` (Realm roles → Create role). It must be a realm role, not
-   a client role: whagent-net reads `realm_access.roles` from the caller's token.
-2. Grant it to friends, preferably through a group: create or choose a group, add
-   `whagent-fcm-queue-helper` on the group's Role mapping, and add each friend to the group.
+1. The realm role `whagent-fcm-queue-helper` and the group `whagent-fcm-queue-friends` (which
+   carries that role) are provisioned in code by argok8s (`whagent-net/opentofu/keycloak/shared/main.tf`,
+   argok8s#391/#392). **Do not create them by hand.**
+2. The only manual step is membership: Keycloak console → `whalenet` realm → Groups →
+   `whagent-fcm-queue-friends` → Members → Add member. Add each friend there.
 3. The role also limits who can spend money on the agent: only a caller whose token carries
    `whagent-fcm-queue-helper` may start a session, so nobody else can spend model cost on it.
 4. A friend who cannot start the agent should ask whoever administers the Keycloak realm (or
@@ -395,7 +395,7 @@ verifying while that key remains published.
 | Everyone looks unlinked: every queue question says "Your Slack account is not linked." | The issuer text differs between FCM's login, stored link rows and whagent-net; or the person has not linked; or old link rows carry an old issuer | Compare `FCM_OIDC_ISSUER_URL`, the `DISTINCT keycloak_iss` query and `WHAGENT_OIDC_ISSUER` character by character (step 1). Fix the setting, then relink if old rows carry the old issuer. Confirm the person's row with the check in step 3 and set `FCM_MCP_LINK_HELP` to the way that works in this workspace. |
 | Every request refused (HTTP 401 `unauthenticated`; WARN `request refused`) | Address or issuer mismatch, wrong JWKS, or a bad/missing token | Read `reason=` in the `queue-mcp` log and use the table in step 8. For `wrong_audience`, make the definition's `server_url` equal `FCM_MCP_AUDIENCE` exactly via `GetAgent` + `UpdateAgent` (step 6). For `unknown_issuer`, make `FCM_MCP_WHAGENT_ISSUER` equal whagent-net's `WHAGENT_ISSUER`. For `invalid_signature`, check `FCM_MCP_WHAGENT_JWKS_URL` points at whagent-net `api`'s `/.well-known/jwks.json`. |
 | "may be incomplete" every time | Missing `channels:read` / `groups:read`, scopes added without reinstalling the Slack app, or the bot is not in a private channel | Follow step 4. In `web` logs, look for `ping queue <id>: slack membership check failed (<reason>)`; the reason names a timeout, `no slack client`, or the Slack error class. Reinstall the app after scope changes and invite the bot to each private channel. |
-| The role is missing | The friend is not in the group, the role is a client role instead of a realm role, or a just-granted role is not in their token yet; or trying from Slack where FCM's service account is the caller | Follow step 2. Without the role a web-page start shows `caller lacks required role "whagent-fcm-queue-helper" for agent "fcm-queue-helper"`. Check Keycloak's effective roles and decode the token's `realm_access.roles`; sign out and in. For Slack use, grant the role to FCM's service account (and see [oidc_link_e2e_verification.md](oidc_link_e2e_verification.md) for the delegation permission). |
+| The role is missing | The friend is not in the group, the role is a client role instead of a realm role, or a just-granted role is not in their token yet; or trying from Slack where FCM's service account is the caller | Add the friend to `whagent-fcm-queue-friends` (step 2). Without the role a web-page start shows `caller lacks required role "whagent-fcm-queue-helper" for agent "fcm-queue-helper"`. Check Keycloak's effective roles and decode the token's `realm_access.roles`; sign out and in. For Slack use, grant the role to FCM's service account (and see [oidc_link_e2e_verification.md](oidc_link_e2e_verification.md) for the delegation permission). |
 | The Agents page has no Edit button, or an update is refused | Missing or mismatched agent admin roles | Set `WHAGENT_API_ADMIN_ROLE` on `api` and the same value in `WHAGENT_AGENT_ADMIN_ROLE` on `ui`, and grant that realm role to the operator (see [whagent_net/README.md](../../whagent_net/README.md), "Keycloak role"). |
 | Answers say the queues could not be read | `queue-mcp` cannot reach `web`'s queue API, the queue API is not enabled, or the service credentials differ | Check `FCM_QUEUE_API_ENABLED=true` and `FCM_QUEUE_API_URL` on `queue-mcp`; compare `FCM_QUEUE_API_TOKEN` on `web` and `queue-mcp`; `web` logs warn `queue api refused: service credential missing` or `wrong` on a mismatch, and `queue-mcp` logs the tool failure. |
 | Starting the agent says it was not found | whagent-net's migrate job has not run since this release, or the agent was retired | Check `get_agent` and `list_agents`; deploy whagent-net so the migrate job registers `fcm-queue-helper` (step 6). A retired agent cannot be revived; its id is never reused. |
