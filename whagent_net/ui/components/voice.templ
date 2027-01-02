@@ -55,10 +55,20 @@ templ VoiceStatus(sessionID string) {
 			class="btn btn-ghost min-h-11 hidden"
 			aria-label="Discard recording"
 		>Discard</button>
+		<label class="label cursor-pointer gap-2 min-h-11 px-0">
+			<span class="label-text">Auto-send</span>
+			<input
+				type="checkbox"
+				data-voice-auto-send
+				class="toggle"
+				aria-label="Auto-send transcriptions"
+			/>
+		</label>
 	</div>
 	<script type="module">
 		import { createRecorder, RECORDER_STATES } from "/static/voice/recorder.js";
 		import { openAudioStore } from "/static/voice/audio_store.js";
+		import { getPref, setPref } from "/static/voice/voice_prefs.js";
 		(function() {
 			if (window.__whagentVoiceWired) { return; }
 			var region = document.getElementById("voice-status");
@@ -71,6 +81,13 @@ templ VoiceStatus(sessionID string) {
 			var cancelBtn = region.querySelector("[data-voice-cancel]");
 			var retryBtn = region.querySelector("[data-voice-retry]");
 			var discardBtn = region.querySelector("[data-voice-discard]");
+			var autoSendEl = region.querySelector("[data-voice-auto-send]");
+			if (autoSendEl) {
+				autoSendEl.checked = getPref("auto-send");
+				autoSendEl.addEventListener("change", function() {
+					setPref("auto-send", !!autoSendEl.checked);
+				});
+			}
 
 			var showElement = function(el, visible) {
 				if (!el) { return; }
