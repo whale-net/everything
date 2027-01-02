@@ -16,6 +16,13 @@ templ ReplyPlayer(sessionID string) {
 		>
 			<span data-reply-player-message></span>
 		</div>
+		<template id="reply-player-failure-template" data-reply-failure-template>
+			<span data-reply-failure role="alert" class="inline-flex flex-wrap items-center gap-2">
+				<span class="text-sm text-error" data-reply-failure-message>Could not be read aloud</span>
+				<span class="text-sm text-base-content/70" data-reply-failure-detail hidden></span>
+				<button type="button" class="btn btn-ghost btn-sm min-h-11" data-reply-retry>Retry</button>
+			</span>
+		</template>
 	</div>
 	<script type="module">
 		import { createPlayer } from "/static/voice/player.js";
