@@ -38,6 +38,18 @@ type consoleCountInput struct {
 	PageToken   string `json:"page_token,omitempty" jsonschema:"Accepted for parity with the matching list tool and ignored: a count is of the whole filtered set, never of one page."`
 }
 
+// countOpenNotesInput is consoleCountInput plus the kind narrowing
+// list_open_notes takes, so count_open_notes is asked the question its
+// list is. Kept apart from consoleCountInput so no other count gains it.
+type countOpenNotesInput struct {
+	ScopeID     string `json:"scope_id" jsonschema:"The scope to count, as a UUID string (NFR1)."`
+	ProductID   string `json:"product_id,omitempty" jsonschema:"Optional product to narrow to, exactly as list_open_notes takes it."`
+	MilestoneID string `json:"milestone_id,omitempty" jsonschema:"Optional milestone or milepebble to narrow to, exactly as list_open_notes takes it."`
+	Kind        string `json:"kind,omitempty" jsonschema:"Optional note kind to narrow to, exactly as list_open_notes takes it; absent returns every kind."`
+	PageSize    int    `json:"page_size,omitempty" jsonschema:"Accepted for parity with the matching list tool and ignored: a count is of the whole filtered set, never of one page."`
+	PageToken   string `json:"page_token,omitempty" jsonschema:"Accepted for parity with the matching list tool and ignored: a count is of the whole filtered set, never of one page."`
+}
+
 // consoleEscalatedCountInput is consoleCountInput plus the reason
 // narrowing list_escalated_tasks also takes, so count_escalated_tasks is
 // asked exactly the question its list is.

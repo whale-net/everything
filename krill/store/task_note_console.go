@@ -68,6 +68,8 @@ type OpenNoteRow struct {
 type ListOpenNotesParams struct {
 	ScopeID uuid.UUID
 	ConsoleFilter
+	// Kind narrows to one NoteKind; zero means every kind.
+	Kind NoteKind
 	Page PageParams
 }
 
