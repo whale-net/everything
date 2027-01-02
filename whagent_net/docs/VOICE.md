@@ -377,18 +377,21 @@ Route: `elevenlabs/realtime-v1-mini`, pinned to ElevenLabs with no fallback,
 over OpenRouter Realtime (Alpha, `wss://openrouter.ai/api/alpha/realtime`).
 Measured 2027-01-02 (UTC) with synthetic speech: 17 runs, USD 0.438. Runs are
 made by `whagent_net/nativeprobe`; message shapes with audio and ids removed
-are in `whagent_net/llm/testdata/native/`.
+are in `whagent_net/llm/testdata/native/`, for the latest run of each scenario
+only. Run 17 was pinned to `openai` on purpose, to see a wrong pin refused; it
+never connected and cost nothing. Run 4 stopped on a 30 s timeout during a long
+reply that had started.
 
 | # | Check | Result | Runs |
 |---|---|---|---|
-| 1 | Model and provider confirmed before audio, no alternate | Accepted by decision. `session.created` names the model (`eleven_realtime_v1_mini`) before any audio. Nothing names the provider until the charge record, which said ElevenLabs every time. Pinning a provider that does not serve the model was refused (HTTP 404), so a pin is not bypassed. The owner accepts the pin as confirmation. | 3-17 |
-| 2 | Audio accepted while a reply plays | Met. Speech sent during a reply was transcribed correctly in all 6 runs and answered correctly in 4; see "Asking again". | 7, 11-15 |
+| 1 | Model and provider confirmed before audio, no alternate | Accepted by decision. `session.created` names the model (`eleven_realtime_v1_mini`) before any audio. Nothing names the provider until the charge record, which said ElevenLabs in all 10 runs where it was kept (7-16). Pinning a provider that does not serve the model was refused (HTTP 404), so a pin is not bypassed. The owner accepts the pin as confirmation. | 3-17 |
+| 2 | Audio accepted while a reply plays | Met. Speech sent during a reply was transcribed and answered correctly in the 4 runs that recorded both. Runs 7 and 11 did not get a right answer; see "Asking again". | 7, 11-15 |
 | 3 | A reply can be interrupted | Met. `response.cancel` ended the reply in 64-93 ms with no audio after it, 6 of 6. | 7, 11-15 |
-| 4 | Both transcripts | Met. The speaker's words arrived 1-40 ms after the commit was acknowledged. | 4-7, 9-15 |
+| 4 | Both transcripts | Met. The speaker's words arrived 1-40 ms after the commit was acknowledged, in the runs whose messages were kept. The model's words came with its replies. | speaker: 6, 9, 10, 12-15; model: 5, 6, 9, 10, 12-15 |
 | 5 | Only offered tools, complete arguments | Met in one run. The offered tool was called with complete arguments in `response.function_call_arguments.done`. Asked for a tool that was not offered, the model declined. | 9 |
 | 6 | Required privacy in force | **Waived by decision, not proven.** Zero retention is not required for this route. It was off for the test key (`data_policy.zdr_required.other` was false in `GET /api/v1/key`), so the provider may keep audio and words. An agent that requires zero retention cannot use this route. | none |
 | 7 | Account guardrails apply | Met for the one limit on this key: with a USD 1 budget it was refused a connection (HTTP 403). Other guardrails are not tested. | 1, 2 |
-| 8 | Nothing generated until asked; refused speech kept out | Met, by clearing before commit or by using a new connection. See "Refusing speech". | 6, 10 |
+| 8 | Nothing generated until asked; refused speech kept out | Met, by clearing before commit or by using a new connection. Each was tried once. See "Refusing speech". | 6, 10 |
 | 9 | One traceable charge per connection | Met for normal, interrupted and idle connections. See "Charges". | 3-16 |
 | 10 | Closing stops billing | Met, with a tail after some interruptions. See "Charges". | 7-16 |
 
@@ -396,6 +399,8 @@ are in `whagent_net/llm/testdata/native/`.
 
 With `turn_detection` null the model generated nothing for three seconds
 after a commit, until `response.create`.
+
+Each of these was tried once:
 
 - `input_audio_buffer.clear` before the commit works: the words did not reach
   a later reply.
@@ -408,23 +413,27 @@ after a commit, until `response.create`.
 ### Asking again
 
 After a cancelled reply, the first `response.create` was dropped without an
-error in 5 of 6 runs. A second request worked in all 4 runs that sent one. In
-the sixth run the first request was answered with an unrelated sentence. The
-cause is unknown; leaving out `conversation.item.truncate` made no difference.
-A client must wait for `response.created` and ask again when it does not come.
+error in all 4 runs that recorded it (12-15), and a second request worked each
+time. Run 11 sent one request, got no reply and timed out. In run 7 the one
+request was answered, but not with the right answer. The cause is unknown;
+leaving out `conversation.item.truncate` (runs 13 and 15) made no difference. A
+client must wait for `response.created` and ask again when it does not come.
 
 ### Charges
 
 - `openrouter.session.started` carries a `session_id`. `GET
   /api/v1/generation?id=<session_id>` returns one record for the connection
-  with its total cost and billed milliseconds, readable within about 10
-  seconds of closing.
+  with its total cost and billed milliseconds. It can take more than 10
+  seconds to appear; every record was there within two and a half
+  minutes of the run starting.
 - The records of all connections add up to the key's own usage total. For a
   connection over a minute long that total lagged by under two minutes.
 - Price: USD 0.08 per minute, billed by the millisecond, plus a small token
   charge. Idle time costs the same as speech: 75.8 s of silence was USD 0.101.
-- Billing ran about 0.1 s past the close, but about 3.1 s past it in all 5
-  runs where a long reply had been cancelled. The live
+- Billing ran about 0.1 s past the close in 5 of the 10 runs measured (7-10 and
+  16), and about 3.1 s past it in the other 5 (11-15). Those 5 had cancelled a
+  long reply. Run 7 also cancelled a reply, with other instructions, and had no
+  such tail. The live
   `openrouter.session.cost` estimate does not include this.
 
 ### Limits and timing

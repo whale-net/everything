@@ -131,7 +131,7 @@ func TestPinsProviderAndSettlesBySession(t *testing.T) {
 	if r := l.Runs[0]; r.SessionID != "real-session-id" || r.BilledUSD == nil || *r.BilledUSD != 0.002 || r.EstimatedUSD != 0.001 {
 		t.Fatalf("run = %+v", r)
 	}
-	shape, err := os.ReadFile(filepath.Join(shapes, "short.jsonl"))
+	shape, err := os.ReadFile(filepath.Join(shapes, "short-run1.jsonl"))
 	if err != nil {
 		t.Fatal(err)
 	}

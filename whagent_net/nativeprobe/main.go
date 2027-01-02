@@ -135,7 +135,7 @@ func runScenario(ctx context.Context, o options, ledger *Ledger, sc scenario, ou
 		rec.Results["key usage before"] = fmt.Sprintf("%.6f", before)
 	}
 	if o.shapes != "" {
-		if err := writeShapes(filepath.Join(o.shapes, o.scenario+".jsonl"), conn.Since(0)); err != nil {
+		if err := writeShapes(filepath.Join(o.shapes, fmt.Sprintf("%s-run%d.jsonl", o.scenario, rec.Number)), conn.Since(0)); err != nil {
 			scErr = errors.Join(scErr, err)
 		}
 	}
