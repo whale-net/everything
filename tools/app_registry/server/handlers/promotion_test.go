@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"testing"
 
@@ -128,9 +129,6 @@ func promoteReq(env, ownerFullName string, kind pb.ArtifactKind, key string, opt
 func withReason(reason string) func(*pb.PromoteRequest) {
 	return func(r *pb.PromoteRequest) { r.Reason = reason }
 }
-func withOverride() func(*pb.PromoteRequest) {
-	return func(r *pb.PromoteRequest) { r.AllowOverride = true }
-}
 
 // TestPromote_NotPromotable_Rejected covers ARCHITECTURE.md's promotability
 // table: a DEPLOY_UNIT_NONE app's image is never a legal promotion target.
@@ -143,25 +141,78 @@ func TestPromote_NotPromotable_Rejected(t *testing.T) {
 	}
 }
 
-// TestPromote_ViaChartImage_RequiresAllowOverride covers the override rule:
-// promoting a VIA_CHART image directly is rejected unless allow_override is
-// set, and when set the promotion is stored with is_override=true.
-func TestPromote_ViaChartImage_RequiresAllowOverride(t *testing.T) {
+// TestPromote_ViaChartImage_Refused covers the in-chart refusal: promoting a
+// VIA_CHART image is refused naming its owning chart, with or without
+// allow_override and for dry_run and real calls alike, and nothing is
+// written -- no current promotion and no writeback outbox row.
+func TestPromote_ViaChartImage_Refused(t *testing.T) {
 	f := newPromotionFixture(t)
+	ctx := authedCtx()
 
-	req := promoteReq("dev", "demo-chart-app", pb.ArtifactKind_ARTIFACT_KIND_IMAGE, "promo-viachart-1")
-	_, err := f.promo.Promote(authedCtx(), req)
-	if status.Code(err) != codes.FailedPrecondition {
-		t.Fatalf("expected FailedPrecondition without allow_override, got %v", err)
+	cases := []struct {
+		name  string
+		allow bool
+		dry   bool
+	}{
+		{"real-no-override", false, false},
+		{"real-allow-override", true, false},
+		{"dry-run-no-override", false, true},
+		{"dry-run-allow-override", true, true},
+	}
+	for _, c := range cases {
+		req := promoteReq("dev", "demo-chart-app", pb.ArtifactKind_ARTIFACT_KIND_IMAGE, "promo-viachart-"+c.name)
+		req.AllowOverride = c.allow
+		req.DryRun = c.dry
+		_, err := f.promo.Promote(ctx, req)
+		requireCode(t, err, codes.FailedPrecondition, "Promote "+c.name)
+		if msg := status.Convert(err).Message(); !strings.Contains(msg, "demo-achart") {
+			t.Fatalf("%s: refusal should name the owning chart demo-achart, got %q", c.name, msg)
+		}
 	}
 
-	req2 := promoteReq("dev", "demo-chart-app", pb.ArtifactKind_ARTIFACT_KIND_IMAGE, "promo-viachart-2", withOverride())
-	resp, err := f.promo.Promote(authedCtx(), req2)
+	env, err := f.repo.Environments().Get(ctx, "dev")
 	if err != nil {
-		t.Fatalf("expected allow_override to succeed, got %v", err)
+		t.Fatalf("get env: %v", err)
 	}
-	if !resp.Promotion.IsOverride {
-		t.Fatalf("expected is_override=true when allow_override was used, got %+v", resp.Promotion)
+	targetKey := repository.TargetKey(repository.ArtifactKindImage, "demo-chart-app")
+	if _, err := f.repo.Promotions().GetCurrent(ctx, env.EnvironmentID, targetKey); err == nil {
+		t.Fatalf("a refused Promote must not write a current promotion")
+	}
+	if rows := claimAllOutbox(t, f.repo); len(rows) != 0 {
+		t.Fatalf("a refused Promote must not write an outbox row, got %+v", rows)
+	}
+}
+
+// TestRollback_ViaChartImage_Refused covers the in-chart refusal for Rollback.
+// Rollback has no promotability check of its own, so the refusal must come
+// before GetPrevious: this image has no prior promotion, and the error must
+// still be the chart refusal, not "no prior promotion". Dry-run and real
+// both refuse, and nothing is written.
+func TestRollback_ViaChartImage_Refused(t *testing.T) {
+	f := newPromotionFixture(t)
+	ctx := authedCtx()
+
+	for _, dry := range []bool{false, true} {
+		_, err := f.promo.Rollback(ctx, &pb.RollbackRequest{
+			EnvironmentKey: "dev", OwnerFullName: "demo-chart-app", Kind: pb.ArtifactKind_ARTIFACT_KIND_IMAGE,
+			IdempotencyKey: "rb-viachart", DryRun: dry,
+		})
+		requireCode(t, err, codes.FailedPrecondition, "Rollback")
+		if msg := status.Convert(err).Message(); !strings.Contains(msg, "demo-achart") {
+			t.Fatalf("Rollback(dry_run=%v) refusal should name the owning chart demo-achart, got %q", dry, msg)
+		}
+	}
+
+	env, err := f.repo.Environments().Get(ctx, "dev")
+	if err != nil {
+		t.Fatalf("get env: %v", err)
+	}
+	targetKey := repository.TargetKey(repository.ArtifactKindImage, "demo-chart-app")
+	if _, err := f.repo.Promotions().GetCurrent(ctx, env.EnvironmentID, targetKey); err == nil {
+		t.Fatalf("a refused Rollback must not write a current promotion")
+	}
+	if rows := claimAllOutbox(t, f.repo); len(rows) != 0 {
+		t.Fatalf("a refused Rollback must not write an outbox row, got %+v", rows)
 	}
 }
 
@@ -376,55 +427,6 @@ func TestRollback_NoPriorPromotion_FailedPrecondition(t *testing.T) {
 	})
 	if status.Code(err) != codes.FailedPrecondition {
 		t.Fatalf("expected FailedPrecondition when there is no prior promotion, got %v", err)
-	}
-}
-
-// TestGetEnvironmentState_ReportsDrift covers ARCHITECTURE.md's override
-// drift reporting: promoting the chart, then separately promoting a
-// different digest of the image it pins with allow_override, must surface
-// as a DriftEntry on the chart's EnvironmentStateEntry.
-func TestGetEnvironmentState_ReportsDrift(t *testing.T) {
-	f := newPromotionFixture(t)
-	ctx := authedCtx()
-
-	if _, err := f.promo.Promote(ctx, promoteReq("dev", "demo-achart", pb.ArtifactKind_ARTIFACT_KIND_CHART, "drift-chart")); err != nil {
-		t.Fatalf("promote chart: %v", err)
-	}
-
-	mustRecordArtifact(t, f.art, &pb.RecordArtifactRequest{
-		BuildId: mustRecordBuild(t, f.art, "run-drift-hotfix").BuildId, Kind: pb.ArtifactKind_ARTIFACT_KIND_IMAGE,
-		OwnerFullName: "demo-chart-app", Digest: "sha256:chartapp-hotfix", Version: "v1.0.1",
-		IdempotencyKey: "fixture-artifact-chartapp-hotfix",
-	})
-	req := promoteReq("dev", "demo-chart-app", pb.ArtifactKind_ARTIFACT_KIND_IMAGE, "drift-override", withOverride())
-	req.Version = "v1.0.1"
-	if _, err := f.promo.Promote(ctx, req); err != nil {
-		t.Fatalf("promote override image: %v", err)
-	}
-
-	state, err := f.promo.GetEnvironmentState(ctx, &pb.GetEnvironmentStateRequest{EnvironmentKey: "dev"})
-	if err != nil {
-		t.Fatalf("get state: %v", err)
-	}
-
-	var chartEntry *pb.EnvironmentStateEntry
-	for _, e := range state.Entries {
-		if e.Artifact.Kind == pb.ArtifactKind_ARTIFACT_KIND_CHART {
-			chartEntry = e
-		}
-	}
-	if chartEntry == nil {
-		t.Fatalf("expected a chart entry in the environment state, got %+v", state.Entries)
-	}
-	if len(chartEntry.Drift) != 1 {
-		t.Fatalf("expected exactly 1 drift entry on the chart, got %+v", chartEntry.Drift)
-	}
-	d := chartEntry.Drift[0]
-	if d.ChartPinnedDigest != f.chartImageDigest || d.PromotedDigest != "sha256:chartapp-hotfix" {
-		t.Fatalf("unexpected drift entry: %+v", d)
-	}
-	if state.StateHash == "" {
-		t.Fatalf("expected a non-empty state_hash")
 	}
 }
 
@@ -940,4 +942,3 @@ func TestPromote_NoPublisher_DoesNotPublish(t *testing.T) {
 	}
 	// If we got here without panic, the nil check worked correctly
 }
-
