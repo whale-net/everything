@@ -119,6 +119,28 @@ def _get_binary_path(binary):
     # //demo/hello -> hello
     return binary.split("/")[-1]
 
+def go_entrypoint(binary, package):
+    """Path of a Go binary inside its image.
+
+    pkg_tar(strip_prefix = ".") keeps the binary's path relative to the package
+    that declares the image, so a binary from a subpackage lands one or more
+    directories below /app.
+
+    Args:
+        binary: Label string of the go_binary.
+        package: Package declaring the image (native.package_name()).
+
+    Returns:
+        /app/[<subpackage>/]<name>_/<name>
+    """
+    binary_name = _get_binary_name(binary)
+    subdir = ""
+    if "//" in binary:
+        binary_package = binary.split("//")[1].split(":")[0]
+        if package and binary_package.startswith(package + "/"):
+            subdir = binary_package[len(package) + 1:] + "/"
+    return "/app/" + subdir + binary_name + "_/" + binary_name
+
 def container_image(
     name,
     binary,
@@ -239,10 +261,9 @@ def container_image(
             entrypoint = ["/app/" + binary_path]
         else:
             # Go binaries are packaged by Bazel in a directory with underscore suffix
-            # Bazel's pkg_tar places the binary at /app/{binary_name}_/{binary_name}
-            # For //manman/api:manmanv2-api -> /app/manmanv2-api_/manmanv2-api
-            # For //demo/hello:hello -> /app/hello_/hello
-            entrypoint = ["/app/" + binary_name + "_/" + binary_name]
+            # For //manman/api:manmanv2-api declared in manman/api -> /app/manmanv2-api_/manmanv2-api
+            # For //demo/hello/cmd:hello declared in demo/hello -> /app/cmd/hello_/hello
+            entrypoint = [go_entrypoint(binary, native.package_name())]
     
     # layer_targets is already built with correct ordering in the language-specific sections above
     # For Python: CA certs → Python → additional_tars → deps → app
