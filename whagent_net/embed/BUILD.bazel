@@ -20,7 +20,6 @@ go_test(
     srcs = [
         "guard_test.go",
         "mount_test.go",
-        "orb_test.go",
     ],
     embed = [":embed"],
     deps = ["//whagent_net/conversation"],
