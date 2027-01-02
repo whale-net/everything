@@ -1,0 +1,14 @@
+load("//tools:templ.bzl", "templ_library")
+
+templ_library(
+    name = "embed",
+    srcs = ["orb.templ"],
+    go_srcs = [
+        "embed.go",
+        "guard.go",
+        "mount.go",
+        "orb.go",
+    ],
+    visibility = ["//visibility:public"],
+    deps = ["//whagent_net/conversation"],
+)

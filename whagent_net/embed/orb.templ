@@ -1,0 +1,22 @@
+package embed
+
+// orbButton is the floating button. Its panel loads on the first click, so
+// the host page makes no assistant request when it renders.
+templ orbButton(prefix string) {
+	<style>
+		.wa-orb-button { position: fixed; right: 1rem; bottom: 1rem; z-index: 1000; }
+		#wa-orb-panel { position: fixed; right: 1rem; bottom: 4rem; z-index: 1000; max-width: calc(100vw - 2rem); }
+	</style>
+	<button type="button" class="wa-orb-button" hx-get={ prefix + "/panel" } hx-target="#wa-orb-panel" hx-swap="innerHTML">Assistant</button>
+	<div id="wa-orb-panel"></div>
+}
+
+// orbPanel is the panel shell. Its conversation body is filled in later; the
+// standing notice stays visible whenever the panel is open.
+templ orbPanel(notice string) {
+	<section class="wa-orb-panel" aria-label="Assistant">
+		if notice != "" {
+			<p class="wa-orb-notice">{ notice }</p>
+		}
+	</section>
+}
