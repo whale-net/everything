@@ -56,6 +56,7 @@ def test_handle_whale_admin_command_emits_all_five_action_ids():
         for block in kwargs["blocks"]
         if block.get("type") == "actions"
         for el in block.get("elements", [])
+        if el.get("type") == "button"
     }
     assert action_ids == {
         whale_admin.ACTION_PROCESS_POLL,
@@ -146,6 +147,7 @@ def test_music_menu_opens_modal_when_open_modal_provided():
     )
     assert opened["type"] == "modal"
     assert opened["title"]["text"] == "Music Poll Admin"
+    assert all(block["type"] != "input" for block in opened["blocks"])
     respond.assert_not_called()
 
 

@@ -58,16 +58,33 @@ def build_music_admin_modal(channel_id: str, status: str | None = None) -> dict:
             },
         },
         {
-            "type": "input",
+            "type": "section",
+            "text": {"type": "mrkdwn", "text": "*Backfill track count*"},
+        },
+        {
+            "type": "actions",
             "block_id": BACKFILL_LIMIT_BLOCK,
-            "optional": True,
-            "label": {"type": "plain_text", "text": "Backfill track count"},
-            "element": {
-                "type": "plain_text_input",
-                "action_id": "value",
-                "initial_value": "10",
-                "placeholder": {"type": "plain_text", "text": "e.g. 10"},
-            },
+            "elements": [
+                {
+                    "type": "static_select",
+                    "action_id": "value",
+                    "placeholder": {
+                        "type": "plain_text",
+                        "text": "Backfill track count",
+                    },
+                    "initial_option": {
+                        "text": {"type": "plain_text", "text": "10 tracks"},
+                        "value": "10",
+                    },
+                    "options": [
+                        {
+                            "text": {"type": "plain_text", "text": f"{n} tracks"},
+                            "value": str(n),
+                        }
+                        for n in (5, 10, 25, 50)
+                    ],
+                }
+            ],
         },
     ]
     if status:
@@ -236,7 +253,14 @@ def handle_whale_admin_command(
 
     view = build_music_admin_modal(channel_id)
     if open_modal is not None:
-        open_modal(view)
+        try:
+            open_modal(view)
+        except Exception:
+            logger.exception("failed opening music admin modal")
+            respond(
+                response_type="ephemeral",
+                text="Failed to open the Whale Admin music menu.",
+            )
         return
     respond(
         response_type="ephemeral",
@@ -307,7 +331,9 @@ def slack_whale_admin_command(ack, body, respond, client):
 
 def _backfill_limit_from_body(body: dict, default: int = 10) -> int:
     try:
-        raw = body["view"]["state"]["values"][BACKFILL_LIMIT_BLOCK]["value"]["value"]
+        raw = body["view"]["state"]["values"][BACKFILL_LIMIT_BLOCK]["value"][
+            "selected_option"
+        ]["value"]
     except (KeyError, TypeError):
         return default
     try:
