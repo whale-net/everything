@@ -718,3 +718,15 @@ py_test(
     ],
     deps = ["//friendly_computing_machine/src:fcm_lib"],
 )
+
+# Queue API service credential and acting-person contract (FCM's tool-server boundary).
+py_test(
+    name = "test_queue_api_auth",
+    size = "small",
+    srcs = [
+        "conftest.py",
+        "queue_api/conftest.py",
+        "queue_api/test_auth.py",
+    ],
+    deps = ["//friendly_computing_machine/src:fcm_lib"],
+)
