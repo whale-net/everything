@@ -590,3 +590,37 @@ func TestTurnResponseCallerParity_ServiceConsumerAndParent(t *testing.T) {
 		})
 	}
 }
+
+// TestSendTurn_TurnNumberWithRecordedResponseIsTheNextOrdinal proves SendTurn's
+// returned turn number: for a session awaiting input it is the next ordinal,
+// and while turn 1 runs and has had a model response (its cost recorded on
+// arrival, before any commit) it is the next ordinal too, which is the one the
+// queued turn runs under.
+func TestSendTurn_TurnNumberWithRecordedResponseIsTheNextOrdinal(t *testing.T) {
+	srv, store, temporal := newTurnResponseTestServer(t)
+	ctx := context.Background()
+	caller := ctxAs(humanClaims("alice"))
+	seedTurnResponseAgent(t, store, "agent-turn-number", nil)
+
+	start, err := srv.StartSession(caller, &pb.StartSessionRequest{AgentId: "agent-turn-number"})
+	require.NoError(t, err)
+	sessionID := start.GetSession().GetSessionId()
+	parsedID := mustUUID(t, sessionID)
+	require.NoError(t, store.Sessions().UpdateStatus(ctx, parsedID, session.StatusAwaitingInput, nil))
+
+	first, err := srv.SendTurn(caller, &pb.SendTurnRequest{SessionId: sessionID, Input: "first"})
+	require.NoError(t, err)
+	assert.Equal(t, int32(1), first.GetTurn(), "turn 1 is the first ordinal")
+	assert.Equal(t, pb.SessionState_SESSION_STATE_AWAITING_INPUT, first.GetSession().GetState())
+
+	// Turn 1 has received a response but has not committed.
+	require.NoError(t, store.Sessions().UpdateStatus(ctx, parsedID, session.StatusRunning, nil))
+	require.NoError(t, store.Usage().RecordModelCall(ctx, session.ModelCallUsage{
+		CallID: uuid.New(), SessionID: parsedID, Turn: 1, Model: "test-model", CostUSD: 0.01,
+	}))
+	second, err := srv.SendTurn(caller, &pb.SendTurnRequest{SessionId: sessionID, Input: "second"})
+	require.NoError(t, err)
+	assert.Equal(t, int32(2), second.GetTurn(), "a running turn with a recorded response returns the next ordinal")
+	assert.Equal(t, pb.SessionState_SESSION_STATE_RUNNING, second.GetSession().GetState())
+	assert.Len(t, temporal.signalsSnapshot(), 2)
+}

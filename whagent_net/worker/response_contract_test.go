@@ -1314,3 +1314,39 @@ func TestResponseContractInstructionContainsNoCandidate(t *testing.T) {
 		t.Fatalf("instruction leaked candidate wording: %s", instruction)
 	}
 }
+
+func TestEnforceResponseContract_CorrectionErrorPreservesOnlyUnrecordedUsage(t *testing.T) {
+	first := llm.Response{
+		Message: llm.Message{Role: llm.RoleAssistant, Content: "not JSON"},
+		Usage:   llm.UsageReport{PromptTokens: 2, CompletionTokens: 1, ProviderCostUSD: rcProviderCost(10)},
+	}
+	charged := llm.Response{Usage: llm.UsageReport{PromptTokens: 3, CompletionTokens: 1, ProviderCostUSD: rcProviderCost(20)}}
+	for _, allRecorded := range []bool{true, false} {
+		t.Run(fmt.Sprintf("all_recorded_%t", allRecorded), func(t *testing.T) {
+			var calls []llm.CostUSD
+			ops := responseContractOps{
+				complete: func(context.Context, llm.Request) (llm.Response, error) {
+					return charged, errors.New("llm: chat completion: response had no choices")
+				},
+				recordProgress: func(context.Context, uuid.UUID, int, events.ResponseProgress) error { return nil },
+				recordCall: func(_ context.Context, usage llm.UsageReport) bool {
+					calls = append(calls, *usage.ProviderCostUSD)
+					return len(calls) == 1 || allRecorded
+				},
+			}
+			in := CallModelInput{SessionID: uuid.New(), Turn: 1, Model: "test-model", ResponseContract: &ResponseContract{Schema: rcStringSchema("text"), AttemptLimit: 3}}
+			res, err := enforceResponseContractWithOps(context.Background(), in, nil, first, ops)
+			assert.Equal(t, []llm.CostUSD{10, 20}, calls)
+			if allRecorded {
+				require.ErrorContains(t, err, "correction attempt 2")
+				return
+			}
+			require.NoError(t, err, "retrying would buy the call again")
+			assert.Contains(t, res.Failure, "correction attempt 2")
+			assert.False(t, res.UsageRecorded)
+			require.NotNil(t, res.UnrecordedUsage)
+			assert.Equal(t, 0.000020, res.UnrecordedUsage.CostUSD)
+			assert.Equal(t, int64(3), res.UnrecordedUsage.PromptTokens)
+		})
+	}
+}

@@ -17,6 +17,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/whale-net/everything/whagent_net/events"
 	pb "github.com/whale-net/everything/whagent_net/protos"
 	"github.com/whale-net/everything/whagent_net/session"
 )
@@ -182,4 +183,46 @@ func TestGetUsageReport_InvalidPeriod(t *testing.T) {
 	_, err := client.GetUsageReport(context.Background(), &pb.GetUsageReportRequest{Period: pb.UsagePeriod(99)})
 	require.Error(t, err)
 	assert.Equal(t, codes.InvalidArgument, status.Code(err))
+}
+
+// TestUsageReadsAgree_EveryResponseOnceAcrossAFailedTurn proves the session
+// total (GetSessionUsage) and the /cost report (GetUsageReport) agree and
+// count each model response exactly once, including the responses of a turn
+// that failed before its commit.
+func TestUsageReadsAgree_EveryResponseOnceAcrossAFailedTurn(t *testing.T) {
+	client, store := newTestServer(t)
+	ctx := context.Background()
+	sess := createSession(t, ctx, store, devSubject, session.StatusRunning)
+
+	usageDef := testAgentDefinition("usage-agree-agent", 25, 5.0)
+	require.NoError(t, store.AgentDefinitions().Upsert(ctx, usageDef))
+	require.NoError(t, store.AgentDefinitions().AssignToSession(ctx, sess.SessionID, usageDef.ID))
+
+	// Turn 1 fails after two responses: both recorded on arrival, never committed.
+	for _, cost := range []float64{0.01, 0.02} {
+		require.NoError(t, store.Usage().RecordModelCall(ctx, session.ModelCallUsage{
+			CallID: uuid.New(), SessionID: sess.SessionID, Turn: 1, Model: "test-model",
+			PromptTokens: 10, CompletionTokens: 5, CostUSD: cost,
+		}))
+	}
+	// Turn 2 commits with its one response already recorded.
+	require.NoError(t, store.Usage().RecordModelCall(ctx, session.ModelCallUsage{
+		CallID: uuid.New(), SessionID: sess.SessionID, Turn: 2, Model: "test-model",
+		PromptTokens: 10, CompletionTokens: 5, CostUSD: 0.005,
+	}))
+	_, err := store.CommitTurn(ctx, session.CommitTurnParams{
+		SessionID: sess.SessionID, Turn: 2, EventType: events.EventTypeAssistantMessage,
+		Payload: []byte(`{"role":"assistant","content":"ok"}`),
+		Usage:   session.TurnUsage{Model: "test-model"},
+	})
+	require.NoError(t, err)
+
+	usage, err := client.GetSessionUsage(ctx, &pb.GetSessionUsageRequest{SessionId: sess.SessionID.String()})
+	require.NoError(t, err)
+	report, err := client.GetUsageReport(ctx, &pb.GetUsageReportRequest{Period: pb.UsagePeriod_USAGE_PERIOD_ALL_TIME})
+	require.NoError(t, err)
+
+	assert.InDelta(t, 0.035, usage.Usage.CostUsd, 0.0000001, "the session total counts each response once")
+	assert.InDelta(t, 0.035, report.Total.CostUsd, 0.0000001, "the /cost report counts each response once")
+	assert.Equal(t, int32(2), usage.Usage.TurnsUsed, "a failed turn with a recorded response counts as a turn")
 }
