@@ -33,6 +33,8 @@ board_w = 21.4;           // TCA9548A PCB width (short edge)
 board_h = 31.5;           // TCA9548A PCB length (long edge)
 board_hole_inset = 4.5;   // M3 holes, diagonal corners
 screw_d = 2.8;            // M3 self-tapping pilot
+boss_d = 6.5;
+boss_flat = 2.2;          // Boss centre to its flat on the header-row side
 
 // Derived, in the mount_at(0) frame so the bay lies parallel to the wall. The
 // bay top meets the rail bottom and stop shelf with no gap, so bay and rail
@@ -110,16 +112,34 @@ module bay_solid() {
         rotate([90, 0, 0])
             linear_extrude(height = ow)
                 polygon([[x0, -(x1 - x0)*chamfer_k], [x1, 0], [x0, 0]]);
-    // Screw bosses around the four M3 holes.
+}
+
+module bay_bosses() {
+    // Screw bosses around the four M3 holes, cut flat towards the header rows
+    // so the solder joints under them hang free. The 45° foot under each one
+    // lets it print without supports.
+    drop = board_standoff * chamfer_k;
     for (sy = [-1, 1], sz = [-1, 1])
         translate([bay_x_back, sy * (board_w/2 - board_hole_inset),
                    bay_z + sz * (board_h/2 - board_hole_inset)])
-            rotate([0, 90, 0]) cylinder(d = 6.5, h = board_standoff);
+            intersection() {
+                hull() {
+                    rotate([0, 90, 0]) cylinder(d = boss_d, h = board_standoff);
+                    translate([0, 0, -drop])
+                        rotate([0, 90, 0]) cylinder(d = boss_d, h = eps);
+                }
+                translate([0, sy > 0 ? -boss_d : -boss_flat, -boss_d - drop])
+                    cube([board_standoff, boss_d + boss_flat, 2*boss_d + drop]);
+            }
 }
 
 module bay_cavity() {
-    translate([bay_cav0, -bay_inner_w/2, bay_z - bay_inner_h/2])
-        cube([bay_outer_x - bay_cav0 + eps, bay_inner_w, bay_inner_h]);
+    // Open outward; the bosses stand off its back wall.
+    difference() {
+        translate([bay_x_back, -bay_inner_w/2, bay_z - bay_inner_h/2])
+            cube([bay_outer_x - bay_x_back + eps, bay_inner_w, bay_inner_h]);
+        bay_bosses();
+    }
 }
 
 module bay_side_slot(yside, xc, zc, w, h) {

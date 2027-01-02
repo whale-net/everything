@@ -155,7 +155,7 @@ module lid() {
     difference() {
         union() {
             difference() {
-                rounded_box(outer_x, outer_y, 2.4, seam, top_z-seam+eps);
+                rounded_box(outer_x, outer_y, 2.4, seam, top_z-seam);
                 rounded_box(inner_x, inner_y, 0.6, seam-eps, lid_inside-seam+eps);
                 openings();
             }

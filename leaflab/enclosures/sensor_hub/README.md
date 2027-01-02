@@ -58,7 +58,8 @@ fixed size.
    4-way block in the -X tower and jumpers from its pins through the floor
    chase to the same pin row.
 2. **Mux:** the TCA9548A screws down onto the four 3 mm bosses (M3 self-tapping
-   into the 2.8 mm pilots). Both 12-pin rows stay clear of the walls.
+   into the 2.8 mm pilots). Both 12-pin rows stay clear of the walls and of
+   the bosses, which are cut flat beside them.
 3. **Internal:** one 6 mm open-topped slot through the divider feeds each pod,
    cut full height to the top of the pods so the leads lay in from above. The
    humidity slot lines up with the SHT31-D header row, the light slot with the

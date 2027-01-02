@@ -113,6 +113,17 @@ if (check == "liner") {
             bay_screw_holes();
         }
     }
+} else if (check == "mux") {
+    // Solder joints under the mux header rows (1.27 mm in from the long edges)
+    // stay off the bay and its bosses, so the board seats flat.
+    no_merge() {
+        smart_pot();
+        mount_at(0)
+            for (i = [-5.5 : 5.5], s = [-1, 1])
+                translate([bay_cav0 - 1.5, s * (board_w/2 - 1.27),
+                           bay_z + i * 2.54])
+                    rotate([0, 90, 0]) cylinder(d = 2, h = 1.49);
+    }
 } else if (check == "fused") {
     // The mux bay joins the wall over its full height, with no gap behind it.
     must_cover() {

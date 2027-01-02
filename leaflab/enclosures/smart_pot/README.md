@@ -79,7 +79,7 @@ All values are millimetres and live at the top of the relevant file.
 | Bottom drain + liner standoffs | Ø34 drain, four Ø9 × 6 standoffs on a Ø64 ring that widens with the liner base |
 | Dished underside | 4 mm raised center so the base never sits flat in runoff; prints upright without supports |
 | Optional feet | Four Ø8 × 2.6 sockets on a Ø60 ring that widens with the liner base |
-| Mux bay | 34 × 38 × 20 inside, for a 21.4 × 31.5 TCA9548A (HW-617) on 4 mm bosses; parallel to the pot wall, 45° underside chamfer, top meets the rail stop shelf with no gap so bay and rail fuse solid |
+| Mux bay | 34 × 38 × 20 inside, for a 21.4 × 31.5 TCA9548A (HW-617) on 4 mm bosses cut flat beside the header rows; parallel to the pot wall, 45° underside chamfer, top meets the rail stop shelf with no gap so bay and rail fuse solid |
 | Mux bay ports | Power slot 12 × 10 on -Y; two 10 × 8 cable slots per wall |
 | Add-on sensor box | 34 × 13 × 12 cavity, floor and walls 2.4, rails on the rim expansion tab; top board slots with holder ledges; vented friction-fit lid |
 | Mount rails | Dovetail 20 × 4 mm, 14 tall, 0/1/2 rails parallel to the pot wall, bottom fixed 18 mm below the rim, 45° chamfered stop shelf |
@@ -145,6 +145,7 @@ every liner range and at a 95/145 mm pot:
 | `pot_fit_sbox_test` | The sensor box hits the pot, seated or while sliding on |
 | `pot_fit_parallel_test` | A gap opens between the seated box and the wall |
 | `pot_fit_bay_test` | The mux bay breaks through into the liner cavity |
+| `pot_fit_mux_test` | A mux boss touches the board's header solder joints |
 | `pot_fit_fused_test` | The mux bay pulls away from the wall behind it |
 | `pot_fit_rail_test` | The stop shelf is missing under the rail |
 | `pot_fit_liner_test`, `pot_fit_growth_test` | The liner does not fit the cavity |

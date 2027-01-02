@@ -152,6 +152,7 @@ LINER_SWEEP = {
         "proud",
         "bay",
         "fused",
+        "mux",
         "sbox",
         "parallel",
         "collisions",
@@ -183,6 +184,30 @@ scad_mesh_test(
         ":mount",
         ":sbox",
     ],
+)
+
+scad_mesh_test(
+    name = "pot_sensor_lid_mesh_test",
+    src = "pot_sensor_lid.scad",
+    deps = [":sbox"],
+)
+
+scad_mesh_test(
+    name = "cable_blank_mesh_test",
+    src = "cable_blank.scad",
+    deps = [":ports"],
+)
+
+scad_mesh_test(
+    name = "power_blank_mesh_test",
+    src = "power_blank.scad",
+    deps = [":ports"],
+)
+
+scad_mesh_test(
+    name = "feet_mesh_test",
+    src = "feet.scad",
+    solids = 4,
 )
 
 filegroup(

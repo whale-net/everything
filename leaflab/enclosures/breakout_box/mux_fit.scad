@@ -2,6 +2,7 @@
 //
 // Every piece of the top-level union must render empty.
 include <mux_dims.scad>
+use <../../../tools/openscad/checks.scad>
 
 $fn = 32;
 
@@ -19,6 +20,17 @@ assert((mux_iy - 2*fit_clearance) + 2*grown > mux_iy,
 module board_gauge() {
     translate([-mux_board_l/2, -mux_board_w/2, floor_t + mux_boss_h + 0.05])
         cube([mux_board_l, mux_board_w, board_t]);
+}
+
+module header_joints() {
+    // Solder joints under the two HW-617 header rows, 1.27 mm in from the long
+    // edges. That board has its M3 holes 4.5 mm in; smaller insets, and boards
+    // too short for a 12-pin row, have unknown header positions.
+    if (mux_hole_inset >= 4.5 && mux_board_l >= 12 * 2.54)
+        for (i = [-5.5 : 5.5], s = [-1, 1])
+            translate([i * 2.54, s * (mux_board_w/2 - 1.27),
+                       floor_t + mux_boss_h - 1.5])
+                cylinder(d = 2, h = 1.49);
 }
 
 module pilot_pins() {
@@ -73,7 +85,11 @@ module expected_bosses() {
         translate([sx * (mux_board_l/2 - mux_hole_inset),
                    sy * (mux_board_w/2 - mux_hole_inset), floor_t])
             difference() {
-                cylinder(d = mux_boss_d - 0.1, h = mux_boss_h - 0.05);
+                intersection() {
+                    cylinder(d = mux_boss_d - 0.1, h = mux_boss_h - 0.05);
+                    translate([-mux_boss_d, sy > 0 ? -mux_boss_d : 0.05 - mux_boss_flat, 0])
+                        cube([2*mux_boss_d, mux_boss_d + mux_boss_flat - 0.05, mux_boss_h]);
+                }
                 translate([0, 0, -1])
                     cylinder(d = mux_pilot_d + 0.1, h = mux_boss_h + 2);
             }
@@ -86,6 +102,7 @@ module expected_lid_plug() {
 }
 
 union() {
+    no_merge() { mux_box(); header_joints(); }
     // Lid plug, board and pilot pins stay clear of the body.
     intersection() { mux_box(); lid_seated_plug(); }
     intersection() { mux_box(); board_gauge(); }
