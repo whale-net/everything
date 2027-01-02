@@ -115,9 +115,9 @@ func TestModelsRoute_EachDetailShowsItsDeclaredControls(t *testing.T) {
 			}
 		}
 	}
-	require.Equal(t, 15, total, "catalogue page count changed")
-	assert.Equal(t, 3, len(withoutParameters), "exactly three models have no parameters")
-	for _, id := range []string{"feet", "port_blank", "hub_lid_humid"} {
+	require.Equal(t, 18, total, "catalogue page count changed")
+	assert.Equal(t, 6, len(withoutParameters), "exactly six models have no parameters")
+	for _, id := range []string{"feet", "port_blank", "hub_lid_humid", "pot_sensor_lid", "cable_blank", "power_blank"} {
 		assert.True(t, withoutParameters[id], "%s must say it has no adjustable sizes", id)
 	}
 	assert.Equal(t, 3, len(fixedNotes), "fixed statements are present where declared")

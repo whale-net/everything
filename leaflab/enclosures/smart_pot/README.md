@@ -2,54 +2,67 @@
 
 A parametric pot shell with a round inner cavity and a fluted geometric outer
 extrusion. It wraps a plain dark nursery-pot liner, keeps the liner out of
-runoff, and gives the TCA9548A mux a side-mounted bay. Two shared dovetail
-mounts at the rim take the print-in-place sensor clip and, later, a chopstick
-light-sensor holder.
+runoff, and carries a TCA9548A mux bay. Every protrusion has a 45° underside
+chamfer, so the pot prints upright (base first) without supports. Dovetail
+expansion rails at the rim take add-on modules: the sensor box slides onto a
+rail, and a future chopstick light-sensor holder can use the other.
 
-![Smart-pot shell with mux bay and rim mounts](smart-pot.png)
+![Smart-pot shell with mux bay, fused bottom sensor box and rim mounts](smart-pot.png)
 
 ![Top-down view showing the round cavity, bottom drain hole, and four liner standoffs](smart-pot-inside.png)
 
 ![Underside showing the dished base, drain hole, and four optional foot sockets](smart-pot-bottom.png)
 
-![Clip-on sensor housing with dedicated SHT31-D and BH1750 nooks](sensor-clip.png)
+![Assembly preview: mux in its bay, SHT31-D and BH1750 in the fused sensor box, soil probe and leads to the distant controller board](smart-pot-preview.png)
 
-![Sensor clip clipped onto the mux-side rail above the mux bay](smart-pot-clip.png)
+![Close-up of the fused bottom sensor box with the vented friction-fit lid lifted off](smart-pot-sensor-box.png)
+
+![Close-up of the mux bay side ports: one power-in slot between cable slots on both walls](smart-pot-mux-bay.png)
 
 ## Parts
 
 | File | Part |
 | --- | --- |
-| `smart_pot.scad` | Pot shell, mux bay, two rim mount rails |
-| `sensor_clip.scad` | Clip-on housing for the SHT31-D, BH1750, and soil/sensor cable exits |
-| `mount.scad` | Shared pot profile and dovetail mount, included by the pot and the clip |
+| `smart_pot.scad` | Pot shell: chamfered mux bay with side ports, optional rim expansion rails |
+| `pot_sensor_box.scad` | Add-on sensor box: slides onto a rim rail, boards drop in from the top |
+| `pot_sensor_lid.scad` | Vented friction-fit lid for the add-on sensor box |
+| `cable_blank.scad` | Friction-fit blank for one unused mux-bay cable slot |
+| `power_blank.scad` | Friction-fit blank for the mux-bay power-in slot |
+| `mount.scad` | Shared pot profile, dovetail rail and chamfered stop shelf |
+| `sbox.scad` | Shared fused-sensor-box and lid dimensions |
+| `ports.scad` | Shared mux-bay port slot sizes and blank geometry |
 | `feet.scad` | Optional glue-in feet for the underside sockets |
 | `preview.scad` | Assembled render-only preview |
+
+## Add-on sensor box
+
+`pot_sensor_box.scad` is a separate part that slides down onto a rim expansion
+rail, the same dovetail socket the shell offers. Its back is cut to the fluted
+shell with 0.3 mm clearance. The SHT31-D (temperature/humidity) and BH1750
+(light) each drop in through a narrow slot in the box top and rest on a holder
+ledge inside the cavity; the opening is covered by the vented `pot_sensor_lid.scad`
+(plug 0.3 mm undersize for a friction fit). Two Ø4.5 sensor cable exits and one
+Ø6 soil-probe exit pass through the box top, so the leads run down the shell to
+the mux bay.
+
+## Mux bay side ports
+
+The bay opens outward for the TCA9548A and has the cable outlets through its
+side walls:
+
+| Port | Wall | Size (mm) | Blank |
+| --- | --- | --- | --- |
+| Power in | -Y | 12 × 10 | `power_blank.scad` |
+| Cable (two per wall) | both | 10 × 8 | `cable_blank.scad` |
+
+Each blank has a 2.5 mm border around the slot and a 0.3 mm clearance plug.
 
 ## Shared rim mount
 
 `mount.scad` defines the dovetail rail (`mount_rail`) and the matching slide-on
-channel (`mount_socket_cut`). The pot places rails at `mount_angles`
-(`[0, 180]` by default; drop one entry for a single mount). The sensor clip
-slides down onto either rail and stops on the rail's shelf; a future chopstick
-holder can use the same rail without changing the pot.
-
-The clip's back is cut with `pot_outer_solid(0.3)`, so it matches the fluted
-shell profile with 0.3 mm print clearance.
-
-## Clip sensor layout
-
-The clip holds both local sensors in dedicated open-front nooks with their own
-drain slots and floor cable exits:
-
-| Nook | Board | Inside (mm) |
-| --- | --- | --- |
-| Left | SHT31-D (12 × 10) | 14 × 12 × 11 |
-| Right | BH1750 (13.9 × 10.5) | 17 × 13 × 10 |
-| Centre floor hole | Soil probe cable | Ø6 |
-
-Both sensor leads exit through Ø4.5 holes in the nook floors. The cable exits
-drop straight into the open front of the mux bay below.
+channel (`mount_socket_cut`). `mount_count` (default 2) places rails at 0° and
+180°; set it to 0 for no rails or 1 for the mux-side rail only. Both the rail
+and its stop shelf have 45° undersides, so they print upright without support.
 
 ## Dimensions
 
@@ -62,25 +75,25 @@ All values are millimetres and live at the top of the relevant file.
 | Bottom drain + liner standoffs | Ø34 drain, four Ø9 × 6 standoffs on a Ø64 ring |
 | Dished underside | 4 mm raised center so the base never sits flat in runoff; prints upright without supports |
 | Optional feet | Four Ø8 × 2.6 sockets in the dished base for the printable feet |
-| Mux bay | 34 × 38 × 20 inside, for a 21.4 × 31.5 TCA9548A (HW-617) on 4 mm bosses; roof ramped 45° toward the outer face |
-| Mount rails | Dovetail 20 × 4 mm, 14 tall, at angles 0° and 180°, bottom fixed 18 mm below the rim (82–96 above the base at the default height) |
-| Sensor clip | 54 wide × 22 tall × 30 deep, clips over either rail |
+| Mux bay | 34 × 38 × 20 inside, for a 21.4 × 31.5 TCA9548A (HW-617) on 4 mm bosses; 45° underside chamfer, top meets the rail stop shelf with no gap so bay and rail fuse solid |
+| Mux bay ports | Power slot 12 × 10 on -Y; two 10 × 8 cable slots per wall |
+| Add-on sensor box | 34 × 13 × 12 cavity, floor and walls 2.4, rails on the rim expansion tab; top board slots with holder ledges; vented friction-fit lid |
+| Mount rails | Dovetail 20 × 4 mm, 14 tall, 0/1/2 rails, bottom fixed 18 mm below the rim, 45° chamfered underside and stop shelf |
 
 ## Customizing the liner size
-
-Three parameters in `mount.scad` size the liner space, offered on both the pot
-and the clip (both read the same values, so the clip stays fitted):
 
 | Variable | Default | Range | Meaning |
 | --- | --- | --- | --- |
 | `liner_base_d` | 90 | 75–95 | Outside diameter at the liner base |
 | `liner_top_d` | 120 | 105–145 | Outside diameter at the liner rim |
 | `liner_h` | 100 | 80–130 | Outside height of the liner |
+| `mount_count` | 2 | 0–2 | Number of rim dovetail rails |
 
 Measure the liner's outside bottom and top diameter and its outside height,
-then render both parts with the same values, e.g.
+then render with those values, e.g.
 `openscad -D liner_base_d=80 -D liner_top_d=110 -D liner_h=90 smart_pot.scad`.
-The rail height and mux bay follow the rim automatically.
+The rail height and mux bay follow the rim automatically. Set
+`-D mount_count=0` to print no rim rails.
 
 ## Print and assemble
 
@@ -88,25 +101,25 @@ The rail height and mux bay follow the rim automatically.
 bazel build //leaflab/enclosures/smart_pot:all
 ```
 
-Or open the `.scad` files directly in OpenSCAD, render (F6), and export. Print
-the pot and clip upright with PLA or PETG, three walls, 0.2 mm layers. Nothing
-needs supports. Rim-down (top of the pot on the bed) also works: the bay roof
-and the bay's opening lip are ramped at 45°, so the bay carries itself; the
-liner cavity's floor is the one overhang that still wants support. If you want
-extra height off wet surfaces, print the four pegs in `feet.scad` and glue them
-into the underside sockets.
+Print the pot upright (base on the bed) with PLA or PETG, three walls, 0.2 mm
+layers. Nothing needs supports: the bay underside, the rim rail undersides and
+the stop shelf are all 45° chamfers. Print the lid and any blanks flat, plate
+down. If you want extra height off wet surfaces, print the four pegs in
+`feet.scad` and glue them into the underside sockets.
 
 1. (Optional) Glue the four printed feet into the underside sockets.
 2. Drop the liner in and check that its rim sits above the shell and its base
    rests on the four interior standoffs.
-3. Mount the TCA9548A on the bay bosses with four M3 screws; run the main bus
-   through the Ø6 hole, the channel leads through the four Ø4.2 holes, and the
-   optional soil probe lead through the middle Ø6 bay floor hole.
-4. Seat the SHT31-D and BH1750 in their clip nooks, thread their leads and the
-   soil probe cable through the floor exits.
-5. Slide the clip down onto the mux-side rail until it seats on the stop shelf,
-   then plug the sensor leads into the mux channel headers. Use the opposite
-   rail later for the chopstick light-sensor holder.
+3. Screw the TCA9548A onto the bay bosses with four M3 screws. Feed the main
+   bus out the -Y power slot and the channel leads out the side cable slots,
+   sliding a `cable_blank` into any slot you leave unused.
+4. Slide the SHT31-D and BH1750 down through the top slots of the add-on sensor
+   box until they rest on their holder ledges, thread their leads out the Ø4.5
+   top exits, and press the vented lid into the opening.
+5. Slide the sensor box down onto a rim expansion rail until it seats on the
+   stop shelf. Thread the soil probe lead through the Ø6 top exit and drop the
+   probe into the liner. Plug the sensor leads into the mux channel headers.
+6. Run the main bus cable from the power slot to the controller board.
 
 Check the fit of your actual nursery pot and TCA9548A before committing a long
 print — the defaults assume the common 90/120 mm tapered pot and the 2×12 HW-617
@@ -118,6 +131,12 @@ See [HOWTO.md](HOWTO.md) for the print, assembly, wiring, and troubleshooting wa
 
 ```sh
 OPENSCAD=openscad ./render.sh
+```
+
+or, without a native OpenSCAD install, with the pinned WASM engine:
+
+```sh
+python3 render_preview.py <node> <openscad.js>
 ```
 
 Re-render and commit the PNGs whenever a dimension changes.

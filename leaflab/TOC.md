@@ -21,7 +21,7 @@ Plant and environment monitoring firmware and data pipeline.
 ## Projects
 
 - [models/README.md](models/README.md) — Packaged enclosure catalogue: model metadata, `.scad` scripts with local libraries, and Bazel-built default STLs
-- [enclosures/smart_pot/README.md](enclosures/smart_pot/README.md) — Parametric fluted outer pot shell: drainage standoffs, side-mounted TCA9548A bay, shared rim mounts, clip-on sensor housing
+- [enclosures/smart_pot/README.md](enclosures/smart_pot/README.md) — Parametric fluted outer pot shell: chamfered base-first print, fused bottom sensor box with vented lid, side-port TCA9548A bay with cable blanks, optional rim mounts
 - [enclosures/smart_pot/HOWTO.md](enclosures/smart_pot/HOWTO.md) — Smart pot print, assembly, wiring, and troubleshooting manual
 - [enclosures/breakout_box/README.md](enclosures/breakout_box/README.md) — Parametric mux and sensor breakout enclosures with tape/Command-strip mounting tabs
 - [enclosures/breakout_carrier/README.md](enclosures/breakout_carrier/README.md) — Parametric 2×8 cm strip-perfboard generator plus a carrier box that turns four 5.08 mm screw blocks on the board into four lidded sensor ports
