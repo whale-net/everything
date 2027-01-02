@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -50,7 +51,7 @@ type TLSConfig struct {
 // - Unix socket: "unix:///path/to/socket"
 //
 // TLS configuration is loaded from environment variables with GRPC_ prefix:
-//   - GRPC_USE_TLS=true (optional): Force TLS (auto-detects if address contains :443 or https://)
+//   - GRPC_USE_TLS=true (optional): Force TLS (auto-detects if address has port 443 or https://)
 //   - GRPC_TLS_SKIP_VERIFY=false (optional): Disable certificate verification (insecure, dev only)
 //   - GRPC_CA_CERT_PATH=/path/to/ca.crt (optional): Custom CA certificate
 //   - GRPC_TLS_SERVER_NAME=api.example.com (optional): Server name for certificate verification
@@ -200,9 +201,11 @@ func buildTLSCredentials(config *TLSConfig) (credentials.TransportCredentials, e
 	return credentials.NewTLS(tlsConfig), nil
 }
 
+// httpsPort matches port 443 itself, not a longer port such as 44312.
+var httpsPort = regexp.MustCompile(`:443(\D|$)`)
+
 // shouldUseTLS determines if TLS should be used based on the address
-// Returns true if address contains :443 or starts with https://
+// Returns true if the address has port 443 or starts with https://
 func shouldUseTLS(address string) bool {
-	lower := strings.ToLower(address)
-	return strings.HasPrefix(lower, "https://") || strings.Contains(lower, ":443")
+	return strings.HasPrefix(strings.ToLower(address), "https://") || httpsPort.MatchString(address)
 }

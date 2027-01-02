@@ -1,4 +1,4 @@
-load("@rules_go//go:def.bzl", "go_library")
+load("@rules_go//go:def.bzl", "go_library", "go_test")
 
 go_library(
     name = "grpcclient",
@@ -11,4 +11,11 @@ go_library(
         "@org_golang_google_grpc//credentials",
         "@org_golang_google_grpc//credentials/insecure",
     ],
+)
+
+go_test(
+    name = "grpcclient_test",
+    size = "small",
+    srcs = ["client_test.go"],
+    embed = [":grpcclient"],
 )
