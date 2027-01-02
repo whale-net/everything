@@ -23,6 +23,10 @@ type BuildContextInput struct {
 	// workflow.go), the one piece of this turn's context BuildContext did
 	// not already have sitting in the transcript before this call.
 	Input string
+	// HostContext is the turn's untrusted host-supplied context
+	// (SendTurnSignal.HostContext); empty when the host sent none. It is
+	// recorded as its own host_context event, never as user text.
+	HostContext string
 	// DefinitionID is the compact lookup identifier for the turn's resolved
 	// agent definition; BuildContext loads the full definition inside the
 	// activity instead of receiving it through workflow history.
