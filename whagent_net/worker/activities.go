@@ -958,11 +958,13 @@ func (a *Activities) CommitTerminalEvent(ctx context.Context, in CommitTerminalE
 		if err != nil {
 			return CommitTerminalEventResult{}, fmt.Errorf("commit terminal event: %w", err)
 		}
+		a.recordTurnEnd(ctx, in)
 		return CommitTerminalEventResult{}, nil
 	}
 	if _, err := a.Store.Transcript().AppendIfAbsent(ctx, in.SessionID, in.Turn, in.EventType, in.Payload); err != nil {
 		return CommitTerminalEventResult{}, fmt.Errorf("commit terminal event: %w", err)
 	}
+	a.recordTurnEnd(ctx, in)
 	return CommitTerminalEventResult{}, nil
 }
 

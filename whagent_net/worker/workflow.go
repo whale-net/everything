@@ -1112,6 +1112,7 @@ func cappedTurnWithUsage(ctx workflow.Context, sessionID uuid.UUID, turn int, ca
 		EventType: events.EventTypeCapped,
 		Payload:   payload,
 		Usage:     usage,
+		Cause:     turnEndCauseForCap(capKind),
 	}).Get(ctx, nil); err != nil {
 		return CommitTurnResult{}, err
 	}
@@ -1158,6 +1159,7 @@ func failTurn(ctx workflow.Context, sessionID uuid.UUID, turn int, cause error) 
 		Turn:      turn,
 		EventType: events.EventTypeFailure,
 		Payload:   payload,
+		Cause:     turnEndCauseForError(cause),
 	}).Get(ctx, nil); err != nil {
 		return CommitTurnResult{}, err
 	}
