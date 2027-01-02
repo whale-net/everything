@@ -192,6 +192,7 @@ type LeafLabAPIServer struct {
 	exportSemOnce      sync.Once
 	exportSem          chan struct{}
 	setupProposalLocks sync.Map
+	boardWriteLocks    sync.Map
 }
 
 // WithDevUploads enables RequestDevUpload. Without it the RPC returns
@@ -306,10 +307,11 @@ func boardNameOrEmpty(name *string) string {
 	return *name
 }
 
-// authorizeBoardWrite returns nil iff the caller is boardID's current
-// owner. Returns codes.PermissionDenied both for a different owner AND for
-// an unowned board (FR6). Consults no role information: FR5 has no admin
-// exception here.
+// authorizeBoardWrite returns nil iff the caller may change boardID: its
+// current owner, or a current household member the board is shared with
+// (M17-07 help-run set). Returns codes.PermissionDenied both for a different
+// owner AND for an unowned board (FR6). Consults no role information: FR5 has
+// no admin exception here. Owner-only actions go through authorizeBoardOwner.
 func (s *LeafLabAPIServer) authorizeBoardWrite(ctx context.Context, boardID int64) (callerUserID int64, err error) {
 	callerUserID, err = s.callerUserID(ctx)
 	if err != nil {
@@ -423,6 +425,7 @@ func (s *LeafLabAPIServer) PushDeviceConfig(ctx context.Context, req *pb.PushDev
 	if err := s.authorizeSensorChange(ctx, boardID); err != nil {
 		return nil, err
 	}
+	defer s.lockBoardWrite(boardID)()
 
 	// Compose the board's full desired sensor list: what LeafLab already wants
 	// of the board, plus what this push changes about it.
@@ -1113,7 +1116,7 @@ func (s *LeafLabAPIServer) CreateRepairCode(ctx context.Context, req *pb.CreateR
 		}
 		return nil, status.Errorf(codes.Internal, "get board identity: %v", err)
 	}
-	callerUserID, err := s.authorizeBoardWrite(ctx, req.BoardId)
+	callerUserID, err := s.authorizeBoardOwner(ctx, req.BoardId, "create a repair code")
 	if err != nil {
 		return nil, err
 	}
@@ -1147,7 +1150,7 @@ func (s *LeafLabAPIServer) RequestDevUpload(ctx context.Context, req *pb.Request
 	if err := s.requireExistingBoard(ctx, req.BoardId); err != nil {
 		return nil, err
 	}
-	callerUserID, err := s.authorizeBoardWrite(ctx, req.BoardId)
+	callerUserID, err := s.authorizeBoardOwner(ctx, req.BoardId, "request a development build upload")
 	if err != nil {
 		return nil, err
 	}
@@ -1182,7 +1185,7 @@ func (s *LeafLabAPIServer) QueueDevOffer(ctx context.Context, req *pb.QueueDevOf
 	if err := s.requireExistingBoard(ctx, req.BoardId); err != nil {
 		return nil, err
 	}
-	callerUserID, err := s.authorizeBoardWrite(ctx, req.BoardId)
+	callerUserID, err := s.authorizeBoardOwner(ctx, req.BoardId, "queue a development build")
 	if err != nil {
 		return nil, err
 	}
@@ -1523,7 +1526,7 @@ func (s *LeafLabAPIServer) ApproveRelease(ctx context.Context, req *pb.ApproveRe
 	if err := s.requireExistingBoard(ctx, req.BoardId); err != nil {
 		return nil, err
 	}
-	callerUserID, err := s.authorizeBoardWrite(ctx, req.BoardId)
+	callerUserID, err := s.authorizeBoardOwner(ctx, req.BoardId, "approve a firmware release")
 	if err != nil {
 		return nil, err
 	}
@@ -1655,6 +1658,11 @@ func (s *LeafLabAPIServer) RenameBoard(ctx context.Context, req *pb.RenameBoardR
 	if err != nil {
 		return nil, err
 	}
+	defer s.lockBoardWrite(req.BoardId)()
+	// Read the previous name under the lock so a concurrent rename is recorded.
+	if fresh, ferr := s.repo.GetBoardIdentity(ctx, req.BoardId); ferr == nil {
+		identity = fresh
+	}
 
 	if strings.TrimSpace(req.Name) == "" {
 		return nil, status.Error(codes.InvalidArgument, "name must not be empty")
@@ -1720,10 +1728,10 @@ func retireConsentError(retire []configcompose.Retirement) error {
 
 // RenameSensor renames a sensor via the sensor_name_history SCD2 table
 // (FR4). Resolves sensor_id -> board_id (GetBoardIDForSensor) then
-// authorizeBoardWrite: only the sensor's board's current owner may rename
-// it, and an unowned board is codes.PermissionDenied identically to a
-// non-owner (FR5/FR6 -- no admin exception here, same as every other write
-// this milestone gates through authorizeBoardWrite).
+// authorizeSensorChange: the board's current owner, or a current household
+// member the board is shared with (M17-07), may rename it. An unowned board
+// is codes.PermissionDenied identically to a non-owner (FR5/FR6 -- no admin
+// exception here).
 //
 // Non-empty validation only (FR4) -- no length limit, no uniqueness check
 // beyond the one narrow same-board-same-name collision
@@ -1756,6 +1764,7 @@ func (s *LeafLabAPIServer) RenameSensor(ctx context.Context, req *pb.RenameSenso
 	if err := s.authorizeSensorChange(ctx, boardID); err != nil {
 		return nil, err
 	}
+	defer s.lockBoardWrite(boardID)()
 
 	deviceID, err := s.repo.GetBoardDeviceID(ctx, boardID)
 	if err != nil {
@@ -1791,11 +1800,12 @@ func (s *LeafLabAPIServer) RenameSensor(ctx context.Context, req *pb.RenameSenso
 }
 
 // PlaceSensor places a sensor in a region (FR7). Resolves sensor_id ->
-// board_id (GetBoardIDForSensor) then authorizeBoardWrite (NFR2): only the
-// sensor's board's current owner may place it, and an unowned board is
-// codes.PermissionDenied identically to a non-owner (FR5/FR6 -- no admin
-// exception here, same as every other write this milestone gates through
-// authorizeBoardWrite).
+// board_id (GetBoardIDForSensor) then authorizeBoardWrite: the sensor's
+// board's current owner, or a current household member the board is shared
+// with (M17-07), may place it. A member may place only into the owner's
+// locations shared with the household, and never moves a hidden placement.
+// An unowned board is codes.PermissionDenied identically to a non-owner
+// (FR5/FR6 -- no admin exception here).
 //
 // The region must be one the caller owns (FR 5b4bd98a); otherwise NotFound.
 // Writes directly to Postgres and never waits on, or is gated by, a device
@@ -1821,15 +1831,21 @@ func (s *LeafLabAPIServer) PlaceSensor(ctx context.Context, req *pb.PlaceSensorR
 		return nil, status.Errorf(codes.NotFound, "sensor %d not found", req.SensorId)
 	}
 
-	if _, err := s.authorizeBoardWrite(ctx, boardID); err != nil {
+	callerUserID, err := s.authorizeBoardWrite(ctx, boardID)
+	if err != nil {
 		return nil, err
 	}
-	if _, err := s.visibleRegion(ctx, req.RegionId); err != nil {
+	if err := s.authorizeBoardPlacementRegion(ctx, callerUserID, boardID, req.RegionId); err != nil {
 		return nil, err
 	}
+	defer s.lockBoardWrite(boardID)()
 
 	sensorName, currentRegionID, err := s.sensorPlacement(ctx, boardID, req.SensorId)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.refuseHiddenMemberPlacement(ctx, callerUserID, boardID, currentRegionID,
+		"move a sensor placed in a location not shared with the household"); err != nil {
 		return nil, err
 	}
 
@@ -1988,7 +2004,7 @@ func (s *LeafLabAPIServer) ReleaseBoard(ctx context.Context, req *pb.ReleaseBoar
 	if err := s.requireExistingBoard(ctx, req.BoardId); err != nil {
 		return nil, err
 	}
-	callerUserID, err := s.authorizeBoardWrite(ctx, req.BoardId)
+	callerUserID, err := s.authorizeBoardOwner(ctx, req.BoardId, "release the board")
 	if err != nil {
 		return nil, err
 	}
@@ -2066,7 +2082,7 @@ func (s *LeafLabAPIServer) CreateRegion(ctx context.Context, req *pb.CreateRegio
 
 	var parentRegionID *int64
 	if req.ParentRegionId != 0 {
-		if _, err := s.visibleRegion(ctx, req.ParentRegionId); err != nil {
+		if err := s.authorizeRegionParent(ctx, req.ParentRegionId); err != nil {
 			return nil, err
 		}
 		parentRegionID = &req.ParentRegionId
@@ -2104,7 +2120,7 @@ func (s *LeafLabAPIServer) RenameRegion(ctx context.Context, req *pb.RenameRegio
 		return nil, status.Errorf(codes.Internal, "get region identity: %v", err)
 	}
 
-	if err := s.authorizeRegionWrite(ctx, region); err != nil {
+	if err := s.authorizeRegionOwner(ctx, region, "rename a location"); err != nil {
 		return nil, err
 	}
 
@@ -2147,7 +2163,7 @@ func (s *LeafLabAPIServer) ReparentRegion(ctx context.Context, req *pb.ReparentR
 		return nil, status.Errorf(codes.Internal, "get region identity: %v", err)
 	}
 
-	if err := s.authorizeRegionWrite(ctx, region); err != nil {
+	if err := s.authorizeRegionOwner(ctx, region, "move a location"); err != nil {
 		return nil, err
 	}
 
@@ -2199,9 +2215,11 @@ func (s *LeafLabAPIServer) ReparentRegion(ctx context.Context, req *pb.ReparentR
 // placement (sensor.region_id / sensor_region_history) or reading
 // attribution (FR10; readings snapshot sensor.region_id, never the board's).
 //
-// Owner only, via authorizeBoardWrite: an admin gets no bypass (FR
-// 3920b43f). A recorded region must be one the caller owns (FR 5b4bd98a).
-// Clearing has no region to check.
+// Owner or current household member (M17-07), via authorizeBoardWrite: an
+// admin gets no bypass (FR
+// 3920b43f). A recorded region must be one the caller owns (FR 5b4bd98a), or
+// for a member one of the owner's locations shared with the household; a
+// member never changes a hidden placement. Clearing has no region to check.
 //
 // Existence is checked first (GetBoardIdentity, NotFound on pgx.ErrNoRows),
 // so an unknown board is distinguishable from an unowned one.
@@ -2236,14 +2254,19 @@ func (s *LeafLabAPIServer) SetBoardRegion(ctx context.Context, req *pb.SetBoardR
 	}
 
 	if req.RegionId != nil {
-		if _, err := s.visibleRegion(ctx, *req.RegionId); err != nil {
+		if err := s.authorizeBoardPlacementRegion(ctx, callerUserID, req.BoardId, *req.RegionId); err != nil {
 			return nil, err
 		}
 	}
+	defer s.lockBoardWrite(req.BoardId)()
 
 	currentRegionID, _, err := s.repo.GetCurrentBoardRegion(ctx, req.BoardId)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "get current recorded region: %v", err)
+	}
+	if err := s.refuseHiddenMemberPlacement(ctx, callerUserID, req.BoardId, currentRegionID,
+		"change the board's location while it is in a location not shared with the household"); err != nil {
+		return nil, err
 	}
 	if req.RegionId == nil && currentRegionID == nil {
 		return nil, status.Errorf(codes.FailedPrecondition, "board %d has no recorded region", req.BoardId)

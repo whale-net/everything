@@ -43,6 +43,14 @@ const (
 	apiSharedRoleOnly apiSharedRule = "access depends on the caller's own role only; shared grants add nothing"
 	// apiSharedMinimal: ownership check only, with a name shown only to the owner.
 	apiSharedMinimal apiSharedRule = "ownership check only: owner sees its name, non-owner sees the board exists without its name"
+	// apiSharedMemberWrite: the M17-07 change set on a named shared board. A
+	// current household member may change it (rename, sensors, config push,
+	// placement in the owner's shared locations) and is logged as the member;
+	// friend, location-only viewer, former grantee and unrelated are refused.
+	apiSharedMemberWrite apiSharedRule = "named shared board: current household member may change it (rename board and sensors, retire/undo retire, config push, placement in the owner's shared locations) and is logged as the member; friend, location-only viewer, former and unrelated refused"
+	// apiSharedOwnerOnlyRefusal: the household grant covers the board but this
+	// action belongs to the owner, so a member is told so and nothing is written.
+	apiSharedOwnerOnlyRefusal apiSharedRule = "action belongs to the owner: current household member refused with the belongs-to-the-owner message and nothing written; friend, location-only viewer, former and unrelated refused"
 
 	apiSupportServed     = "served"
 	apiSupportRefused    = "refused"
@@ -82,12 +90,12 @@ var apiAccessRules = map[string]apiAccessRule{
 
 	// Board sharing (M15-04)
 	"ShareBoard":    {apiRuleOwnershipWrite, "board owner, web sign-in only, exact verified email; no CRED", apiSharedOwnerOnly, apiSupportRefused},
-	"EndBoardShare": {apiRuleOwnershipWrite, "board owner or recipient, web sign-in only; no CRED", apiSharedOwnerOnly, apiSupportRefused},
+	"EndBoardShare": {apiRuleOwnershipWrite, "board owner or recipient, web sign-in only; no CRED; a household member gets the belongs-to-the-owner refusal", apiSharedOwnerOnly, apiSupportRefused},
 	"ListShares":    {apiRuleCurrent, "both directions of caller's friend and household board and location shares; CRED allowed", apiSharedShares, apiSupportRefused},
 
 	// Household shares (M17-04)
 	"ShareWithHousehold": {apiRuleOwnershipWrite, "board or location owner, caller's own household, web sign-in only; no CRED", apiSharedOwnerOnly, apiSupportRefused},
-	"EndHouseholdShare":  {apiRuleOwnershipWrite, "owner withdraws a household share of their board or location, web sign-in only; no CRED", apiSharedOwnerOnly, apiSupportRefused},
+	"EndHouseholdShare":  {apiRuleOwnershipWrite, "owner withdraws a household share of their board or location, web sign-in only; no CRED; a household member gets the belongs-to-the-owner refusal", apiSharedOwnerOnly, apiSupportRefused},
 
 	// Households (M17-02)
 	"GetHousehold":        {apiRuleCurrent, "caller's own household, members and manager, or invitee's own invitation; web sign-in only, no CRED", apiSharedOwnerOnly, apiSupportRefused},
@@ -110,35 +118,35 @@ var apiAccessRules = map[string]apiAccessRule{
 	"GetBoardFirmwareStatus":  {apiRuleHistory, "report and dev commit from current ownership only, else not reported", apiSharedOwnerOnly, apiSupportServed},
 	"GetBoardFirmwareHistory": {apiRuleHistory, "unchanged (owner, within history window; CRED refused)", apiSharedOwnerOnly, apiSupportServed},
 	"GetEnrolmentCodeStatus":  {apiRuleHistory, "board only while owned", apiSharedOwnerOnly, apiSupportRefused},
-	"CheckBrowserFlashBoard":  {apiRuleHistory, "ANY: ownership, name if unowned or own; CRED: name only if own", apiSharedMinimal, apiSupportUnaffected},
+	"CheckBrowserFlashBoard":  {apiRuleHistory, "ANY: ownership, name if unowned or own; CRED: name only if own; household member refused before any flash", apiSharedOwnerOnlyRefusal, apiSupportUnaffected},
 	"GetBrowserFlashCheckIn":  {apiRuleHistory, "ANY: build and time for unowned or own; CRED: own only", apiSharedOwnerOnly, apiSupportUnaffected},
 
-	// board-write
-	"PushDeviceConfig": {apiRuleBoardWrite, "unchanged (board owner, incl. CRED)", apiSharedOwnerOnly, apiSupportRefused},
-	"AddSensorChip":    {apiRuleBoardWrite, "unchanged (board owner, incl. CRED)", apiSharedOwnerOnly, apiSupportRefused},
-	"RewireChip":       {apiRuleBoardWrite, "unchanged (board owner, incl. CRED)", apiSharedOwnerOnly, apiSupportRefused},
-	"RenameSensor":     {apiRuleBoardWrite, "unchanged (board owner, incl. CRED)", apiSharedOwnerOnly, apiSupportRefused},
-	"RetireSensor":     {apiRuleBoardWrite, "unchanged (board owner, incl. CRED)", apiSharedOwnerOnly, apiSupportRefused},
-	"RenameBoard":      {apiRuleBoardWrite, "unchanged (board owner, incl. CRED)", apiSharedOwnerOnly, apiSupportRefused},
-	"PlaceSensor":      {apiRuleBoardWrite, "own location only", apiSharedOwnerOnly, apiSupportRefused},
-	"SetBoardRegion":   {apiRuleBoardWrite, "owner only, own location", apiSharedOwnerOnly, apiSupportRefused},
-	"CreateRegion":     {apiRuleBoardWrite, "under own location only", apiSharedOwnerOnly, apiSupportRefused},
-	"RenameRegion":     {apiRuleBoardWrite, "owner only, own parent", apiSharedOwnerOnly, apiSupportRefused},
-	"ReparentRegion":   {apiRuleBoardWrite, "owner only, own parent", apiSharedOwnerOnly, apiSupportRefused},
+	// board-write: the M17-07 change set a household member may also take
+	"PushDeviceConfig": {apiRuleBoardWrite, "board owner or current household member (incl. CRED); log under the caller", apiSharedMemberWrite, apiSupportRefused},
+	"AddSensorChip":    {apiRuleBoardWrite, "board owner or current household member (incl. CRED)", apiSharedMemberWrite, apiSupportRefused},
+	"RewireChip":       {apiRuleBoardWrite, "board owner or current household member (incl. CRED)", apiSharedMemberWrite, apiSupportRefused},
+	"RenameSensor":     {apiRuleBoardWrite, "board owner or current household member (incl. CRED)", apiSharedMemberWrite, apiSupportRefused},
+	"RetireSensor":     {apiRuleBoardWrite, "board owner or current household member (incl. CRED)", apiSharedMemberWrite, apiSupportRefused},
+	"RenameBoard":      {apiRuleBoardWrite, "board owner or current household member (incl. CRED)", apiSharedMemberWrite, apiSupportRefused},
+	"PlaceSensor":      {apiRuleBoardWrite, "own location, or a household member into the owner's shared locations only", apiSharedMemberWrite, apiSupportRefused},
+	"SetBoardRegion":   {apiRuleBoardWrite, "own location, or a household member into the owner's shared locations only", apiSharedMemberWrite, apiSupportRefused},
+	"CreateRegion":     {apiRuleBoardWrite, "under own location only; household member refused with the belongs-to-the-owner message", apiSharedOwnerOnlyRefusal, apiSupportRefused},
+	"RenameRegion":     {apiRuleBoardWrite, "owner only, own parent; household member refused with the belongs-to-the-owner message", apiSharedOwnerOnlyRefusal, apiSupportRefused},
+	"ReparentRegion":   {apiRuleBoardWrite, "owner only, own parent; household member refused with the belongs-to-the-owner message", apiSharedOwnerOnlyRefusal, apiSupportRefused},
 
 	// ownership-write
 	"CreateEnrolmentCode":     {apiRuleOwnershipWrite, "unchanged (any user, incl. CRED)", apiSharedCallerOwn, apiSupportRefused},
-	"CreateRepairCode":        {apiRuleOwnershipWrite, "unchanged (board owner, incl. CRED)", apiSharedOwnerOnly, apiSupportRefused},
-	"RequestDevUpload":        {apiRuleOwnershipWrite, "unchanged (board owner, incl. CRED)", apiSharedOwnerOnly, apiSupportRefused},
-	"QueueDevOffer":           {apiRuleOwnershipWrite, "unchanged (board owner, incl. CRED)", apiSharedOwnerOnly, apiSupportRefused},
-	"ApproveRelease":          {apiRuleOwnershipWrite, "board owner, no CRED; needs a firmware report from the current ownership", apiSharedOwnerOnly, apiSupportRefused},
-	"ReleaseBoard":            {apiRuleOwnershipWrite, "unchanged (board owner, no CRED)", apiSharedOwnerOnly, apiSupportRefused},
+	"CreateRepairCode":        {apiRuleOwnershipWrite, "board owner, incl. CRED; household member refused with the belongs-to-the-owner message", apiSharedOwnerOnlyRefusal, apiSupportRefused},
+	"RequestDevUpload":        {apiRuleOwnershipWrite, "board owner, incl. CRED; household member refused with the belongs-to-the-owner message", apiSharedOwnerOnlyRefusal, apiSupportRefused},
+	"QueueDevOffer":           {apiRuleOwnershipWrite, "board owner, incl. CRED; household member refused with the belongs-to-the-owner message", apiSharedOwnerOnlyRefusal, apiSupportRefused},
+	"ApproveRelease":          {apiRuleOwnershipWrite, "board owner, no CRED; needs a firmware report from the current ownership; household member refused with the belongs-to-the-owner message", apiSharedOwnerOnlyRefusal, apiSupportRefused},
+	"ReleaseBoard":            {apiRuleOwnershipWrite, "board owner, no CRED; household member refused with the belongs-to-the-owner message", apiSharedOwnerOnlyRefusal, apiSupportRefused},
 	"ReassignBoardOwner":      {apiRuleOwnershipWrite, "admin, no CRED; also clears the board name", apiSharedRoleOnly, apiSupportRefused},
 	"ClearBoardOwner":         {apiRuleOwnershipWrite, "unchanged (admin, no CRED)", apiSharedRoleOnly, apiSupportRefused},
 	"SetUserTimeZone":         {apiRuleOwnershipWrite, "unchanged (self, no CRED)", apiSharedCallerOwn, apiSupportRefused},
 	"SetSetupAgentChanges":    {apiRuleOwnershipWrite, "unchanged (self, no CRED)", apiSharedCallerOwn, apiSupportRefused},
-	"ProposeSetupChange":      {apiRuleBoardWrite, "claim caller proposes own board change; no CRED", apiSharedOwnerOnly, apiSupportRefused},
-	"ApproveSetupChange":      {apiRuleOwnershipWrite, "proposing user's web UI token only; no CRED", apiSharedOwnerOnly, apiSupportRefused},
+	"ProposeSetupChange":      {apiRuleBoardWrite, "caller proposes own or household-shared board change; no CRED", apiSharedMemberWrite, apiSupportRefused},
+	"ApproveSetupChange":      {apiRuleOwnershipWrite, "proposing user's web UI token only, applies as the proposer and is logged as the member for a shared board; no CRED", apiSharedMemberWrite, apiSupportRefused},
 	"DeclineSetupChange":      {apiRuleOwnershipWrite, "proposing user's web UI token only; no CRED", apiSharedOwnerOnly, apiSupportRefused},
 	"ImportFirmwareRelease":   {apiRuleOwnershipWrite, "unchanged (release identity, no CRED)", apiSharedRoleOnly, apiSupportRefused},
 	"WithdrawFirmwareRelease": {apiRuleOwnershipWrite, "unchanged (release identity or admin, no CRED)", apiSharedRoleOnly, apiSupportRefused},
@@ -169,14 +177,16 @@ var apiRuleGroups = map[string]bool{
 
 func TestAccessInventory_EveryMethodDeclared(t *testing.T) {
 	sharedRules := map[apiSharedRule]bool{
-		apiSharedOptInRead: true,
-		apiSharedNamedRead: true,
-		apiSharedPublic:    true,
-		apiSharedShares:    true,
-		apiSharedCallerOwn: true,
-		apiSharedOwnerOnly: true,
-		apiSharedRoleOnly:  true,
-		apiSharedMinimal:   true,
+		apiSharedOptInRead:        true,
+		apiSharedNamedRead:        true,
+		apiSharedPublic:           true,
+		apiSharedShares:           true,
+		apiSharedCallerOwn:        true,
+		apiSharedOwnerOnly:        true,
+		apiSharedRoleOnly:         true,
+		apiSharedMinimal:          true,
+		apiSharedMemberWrite:      true,
+		apiSharedOwnerOnlyRefusal: true,
 	}
 	supportRules := map[string]bool{
 		apiSupportServed:     true,

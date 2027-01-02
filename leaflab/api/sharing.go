@@ -115,6 +115,7 @@ type sharingStore interface {
 	FindShareRecipientByEmail(ctx context.Context, email string) (shareRecipient, error)
 	CreateBoardShare(ctx context.Context, boardID, recipientUserID, ownerUserID int64) (BoardShare, error)
 	EndBoardShare(ctx context.Context, shareID, enderUserID int64) error
+	BoardShareBoardID(ctx context.Context, shareID int64) (int64, error)
 	ListSharesWithRecipient(ctx context.Context, recipientUserID int64) ([]SharedWithMeRow, error)
 	ListSharesByOwner(ctx context.Context, ownerUserID int64) ([]SharedByMeRow, error)
 }
@@ -133,6 +134,7 @@ type HouseholdShareTarget struct {
 type householdShareStore interface {
 	CreateHouseholdShare(ctx context.Context, target HouseholdShareTarget, ownerUserID int64) (HouseholdShare, error)
 	EndHouseholdShare(ctx context.Context, shareID, enderUserID int64) error
+	HouseholdShareTargetOf(ctx context.Context, shareID int64) (HouseholdShareTarget, error)
 }
 
 func (s *LeafLabAPIServer) householdShareStore() (householdShareStore, error) {
@@ -282,6 +284,24 @@ func (r *Repository) EndBoardShare(ctx context.Context, shareID, enderUserID int
 	return nil
 }
 
+// BoardShareBoardID resolves an open board share to its board, so a household
+// member ending another user's share gets the owner-only refusal (M17-07).
+// pgx.ErrNoRows when the share is unknown or already ended.
+func (r *Repository) BoardShareBoardID(ctx context.Context, shareID int64) (int64, error) {
+	var boardID int64
+	err := r.db.QueryRow(ctx, `
+		SELECT board_id FROM board_share
+		WHERE board_share_id = $1 AND valid_to IS NULL
+	`, shareID).Scan(&boardID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, pgx.ErrNoRows
+		}
+		return 0, fmt.Errorf("look up board share %d: %w", shareID, err)
+	}
+	return boardID, nil
+}
+
 // CreateHouseholdShare records an open household share of one board or one
 // location the caller owns, granted to the caller's own household. A board
 // share binds the board's current ownership period, so an ownership change
@@ -420,6 +440,32 @@ func (r *Repository) EndHouseholdShare(ctx context.Context, shareID, enderUserID
 		return ErrHouseholdShareNotFound
 	}
 	return nil
+}
+
+// HouseholdShareTargetOf resolves an open household share to the board or
+// region it grants, so a household member ending another user's share gets
+// the owner-only refusal (M17-07). pgx.ErrNoRows when the share is unknown or
+// already ended.
+func (r *Repository) HouseholdShareTargetOf(ctx context.Context, shareID int64) (HouseholdShareTarget, error) {
+	var boardID, regionID *int64
+	err := r.db.QueryRow(ctx, `
+		SELECT board_id, region_id FROM household_share
+		WHERE household_share_id = $1 AND valid_to IS NULL
+	`, shareID).Scan(&boardID, &regionID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return HouseholdShareTarget{}, pgx.ErrNoRows
+		}
+		return HouseholdShareTarget{}, fmt.Errorf("look up household share %d: %w", shareID, err)
+	}
+	target := HouseholdShareTarget{}
+	if boardID != nil {
+		target.BoardID = *boardID
+	}
+	if regionID != nil {
+		target.RegionID = *regionID
+	}
+	return target, nil
 }
 
 // ListSharesWithRecipient returns the open shares granted to recipientUserID:
@@ -690,6 +736,11 @@ func (s *LeafLabAPIServer) ShareBoard(ctx context.Context, req *pb.ShareBoardReq
 		return nil, status.Errorf(codes.PermissionDenied, "board %d is unowned -- claim it before writing to it", req.GetBoardId())
 	}
 	if ownerID != callerID {
+		if member, merr := s.callerHoldsHouseholdBoard(ctx, callerID, req.GetBoardId()); merr != nil {
+			return nil, merr
+		} else if member {
+			return nil, ownerOnlyRefusal("share the board")
+		}
 		return nil, status.Error(codes.PermissionDenied, "caller does not own this board")
 	}
 
@@ -750,6 +801,9 @@ func (s *LeafLabAPIServer) EndBoardShare(ctx context.Context, req *pb.EndBoardSh
 	}
 	if err := store.EndBoardShare(ctx, req.GetBoardShareId(), callerID); err != nil {
 		if errors.Is(err, ErrBoardShareNotFound) {
+			if refusal := s.memberBoardShareEndRefusal(ctx, callerID, store, req.GetBoardShareId()); refusal != nil {
+				return nil, refusal
+			}
 			return nil, status.Errorf(codes.NotFound, "board share %d not found", req.GetBoardShareId())
 		}
 		return nil, status.Errorf(codes.Internal, "end board share: %v", err)
@@ -797,8 +851,22 @@ func (s *LeafLabAPIServer) ShareWithHousehold(ctx context.Context, req *pb.Share
 		case errors.Is(err, ErrNotInHousehold):
 			return nil, status.Error(codes.FailedPrecondition, "create or join a household before sharing with it")
 		case errors.Is(err, ErrNotBoardOwner):
+			if member, merr := s.callerHoldsHouseholdBoard(ctx, callerID, target.BoardID); merr != nil {
+				return nil, merr
+			} else if member {
+				return nil, ownerOnlyRefusal("share the board")
+			}
 			return nil, status.Error(codes.PermissionDenied, "caller does not own this board")
 		case errors.Is(err, ErrNotRegionOwner):
+			if target.RegionID != 0 {
+				ans, aerr := s.repo.Access(ctx, callerID, Thing{Kind: ThingRegion, ID: target.RegionID})
+				if aerr != nil {
+					return nil, status.Errorf(codes.Internal, "check region access: %v", aerr)
+				}
+				if ans.MaySee && ans.Grant != nil && ans.Grant.Kind == GrantHouseholdLocation {
+					return nil, ownerOnlyRefusal("share the location")
+				}
+			}
 			return nil, status.Error(codes.PermissionDenied, "caller does not own this location")
 		case errors.Is(err, ErrHouseholdShareAlreadyOpen):
 			return nil, status.Error(codes.AlreadyExists, "this item is already shared with your household")
@@ -847,6 +915,9 @@ func (s *LeafLabAPIServer) EndHouseholdShare(ctx context.Context, req *pb.EndHou
 	}
 	if err := store.EndHouseholdShare(ctx, req.GetHouseholdShareId(), callerID); err != nil {
 		if errors.Is(err, ErrHouseholdShareNotFound) {
+			if refusal := s.memberHouseholdShareEndRefusal(ctx, callerID, store, req.GetHouseholdShareId()); refusal != nil {
+				return nil, refusal
+			}
 			return nil, status.Errorf(codes.NotFound, "household share %d not found", req.GetHouseholdShareId())
 		}
 		return nil, status.Errorf(codes.Internal, "end household share: %v", err)
