@@ -146,12 +146,43 @@ templ VoiceStatus(sessionID string) {
 				}
 			}
 
+			var audioContextCtor = window.AudioContext || window.webkitAudioContext;
+			var audioContext = null;
+			// Build or resume the AudioContext synchronously on a gesture so
+			// autoplay policy leaves it running for the analyser.
+			var unlockAudioContext = function() {
+				if (!audioContextCtor) { return null; }
+				if (!audioContext || audioContext.state === "closed") {
+					try {
+						audioContext = new audioContextCtor();
+					} catch (e) {
+						audioContext = null;
+						return null;
+					}
+				}
+				if (
+					audioContext.state === "suspended" &&
+					typeof audioContext.resume === "function"
+				) {
+					try {
+						var pending = audioContext.resume();
+						if (pending && typeof pending.catch === "function") {
+							pending.catch(function() {});
+						}
+					} catch (e) {
+						// level_source retries on later gestures and reports isRunning.
+					}
+				}
+				return audioContext;
+			};
+
 			var recorder = createRecorder({
 				sessionId: region.getAttribute("data-voice-session") || "",
 				audioStore: audioStore,
 				levelSource: function(stream) {
 					return createLevelSource(stream, {
-						AudioContext: window.AudioContext || window.webkitAudioContext,
+						AudioContext: audioContextCtor,
+						context: audioContext,
 					});
 				},
 				MediaRecorder: window.MediaRecorder,
@@ -171,6 +202,7 @@ templ VoiceStatus(sessionID string) {
 				if (!target || typeof target.closest !== "function") { return; }
 				if (target.closest("[data-voice-mic]")) {
 					event.preventDefault();
+					unlockAudioContext();
 					recorder.start();
 				} else if (target.closest("[data-voice-stop]")) {
 					event.preventDefault();
