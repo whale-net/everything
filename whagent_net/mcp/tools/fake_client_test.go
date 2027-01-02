@@ -124,6 +124,11 @@ func (f *fakeSessionServiceClient) TranscribeSpeech(context.Context, *pb.Transcr
 	panic("fakeSessionServiceClient: TranscribeSpeech called -- no whagent-net mcp tool forwards to this RPC")
 }
 
+// SpeakReply has no matching tool.
+func (f *fakeSessionServiceClient) SpeakReply(context.Context, *pb.SpeakReplyRequest, ...grpc.CallOption) (*pb.SpeakReplyResponse, error) {
+	panic("fakeSessionServiceClient: SpeakReply called -- no whagent-net mcp tool forwards to this RPC")
+}
+
 // GetSpeechReport has no matching tool.
 func (f *fakeSessionServiceClient) GetSpeechReport(context.Context, *pb.GetSpeechReportRequest, ...grpc.CallOption) (*pb.GetSpeechReportResponse, error) {
 	panic("fakeSessionServiceClient: GetSpeechReport called -- no whagent-net mcp tool forwards to this RPC")

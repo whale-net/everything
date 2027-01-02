@@ -129,6 +129,10 @@ func (p *transcribeSpeechIntegrationProvider) Transcribe(ctx context.Context, re
 	return llm.TranscriptionResult{Text: "ok", GenerationID: &gen, CostUSD: &cost}, nil
 }
 
+func (p *transcribeSpeechIntegrationProvider) Synthesize(ctx context.Context, req llm.SynthesisRequest) (llm.SynthesisResult, error) {
+	return llm.SynthesisResult{}, fmt.Errorf("synthesis not stubbed")
+}
+
 func (p *transcribeSpeechIntegrationProvider) callCount() int {
 	p.mu.Lock()
 	defer p.mu.Unlock()

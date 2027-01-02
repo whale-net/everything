@@ -181,9 +181,21 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	speechMaxChars, err := parseSpeechMaxChars(os.Getenv("WHAGENT_SPEECH_MAX_CHARS"))
+	if err != nil {
+		return err
+	}
+	// Unset means the default voice; set but empty means send no voice.
+	speechVoice := handlers.DefaultSpeechVoice
+	if v, ok := os.LookupEnv("WHAGENT_SPEECH_VOICE"); ok {
+		speechVoice = strings.TrimSpace(v)
+	}
 	sessionServer.SetSpeechClient(llmClient, handlers.SpeechConfig{
 		TranscriptionModel: getEnv("WHAGENT_SPEECH_TRANSCRIPTION_MODEL", handlers.DefaultSpeechTranscriptionModel),
 		RestrictProviders:  restrictSpeechProviders,
+		SpeechModel:        getEnv("WHAGENT_SPEECH_MODEL", handlers.DefaultSpeechModel),
+		Voice:              speechVoice,
+		MaxChars:           speechMaxChars,
 	})
 	sessionServer.SetContextChainLimits(contextCacheCfg.ChainLimits())
 	defaultIdle, err := parseDefaultIdleTimeout(os.Getenv("WHAGENT_DEFAULT_IDLE_TIMEOUT"))
@@ -411,6 +423,23 @@ func parseSpeechRestrictProviders(raw string) (bool, error) {
 		return false, fmt.Errorf("parse WHAGENT_SPEECH_RESTRICT_PROVIDERS %q: %w", raw, err)
 	}
 	return v, nil
+}
+
+// parseSpeechMaxChars reads WHAGENT_SPEECH_MAX_CHARS; unset means
+// handlers.DefaultSpeechMaxChars, and a value outside the allowed range
+// fails startup.
+func parseSpeechMaxChars(raw string) (int, error) {
+	if raw == "" {
+		return handlers.DefaultSpeechMaxChars, nil
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil {
+		return 0, fmt.Errorf("parse WHAGENT_SPEECH_MAX_CHARS %q: %w", raw, err)
+	}
+	if n < handlers.MinSpeechMaxChars || n > handlers.MaxSpeechMaxChars {
+		return 0, fmt.Errorf("WHAGENT_SPEECH_MAX_CHARS=%d must be between %d and %d", n, handlers.MinSpeechMaxChars, handlers.MaxSpeechMaxChars)
+	}
+	return n, nil
 }
 
 // parseDefaultIdleTimeout reads WHAGENT_DEFAULT_IDLE_TIMEOUT; unset means

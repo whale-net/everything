@@ -186,6 +186,11 @@ service SessionService {
   // are exactly SendTurn's. Empty text means no speech was heard.
   rpc TranscribeSpeech(TranscribeSpeechRequest) returns (TranscribeSpeechResponse);
 
+  // SpeakReply returns one part of the spoken audio for a stored assistant
+  // reply. Access rules are exactly ReadTranscript's. The server derives the
+  // text from the stored reply; the request carries no text to speak.
+  rpc SpeakReply(SpeakReplyRequest) returns (SpeakReplyResponse);
+
   // GetSpeechReport aggregates speech_usage by UTC calendar period and
   // direction; private sessions the caller may not read are left out.
   rpc GetSpeechReport(GetSpeechReportRequest) returns (GetSpeechReportResponse);
@@ -518,6 +523,22 @@ message TranscribeSpeechRequest {
 message TranscribeSpeechResponse {
   // Empty means no speech was heard.
   string text = 1;
+}
+
+message SpeakReplyRequest {
+  string session_id = 1;
+  string event_id = 2;
+  // Code points into the reply's spoken text; 0 is the start. There is no
+  // field for caller-supplied text.
+  int32 offset = 3;
+}
+
+message SpeakReplyResponse {
+  bytes audio = 1;
+  string mime_type = 2;
+  // Offset to pass to the next SpeakReply call; done means none remains.
+  int32 next_offset = 3;
+  bool done = 4;
 }
 
 message GetSpeechReportRequest {

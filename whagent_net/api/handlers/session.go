@@ -401,20 +401,9 @@ func (s *SessionServer) ListSessions(ctx context.Context, req *pb.ListSessionsRe
 // does the absence of any ownership check -- any authenticated caller may
 // read any session's transcript (FR2/C14), see GetSession's doc comment.
 func (s *SessionServer) ReadTranscript(ctx context.Context, req *pb.ReadTranscriptRequest) (*pb.ReadTranscriptResponse, error) {
-	id, err := uuid.Parse(req.GetSessionId())
+	id, _, err := s.authorizeTranscriptRead(ctx, req.GetSessionId())
 	if err != nil {
-		return nil, status.Errorf(codes.InvalidArgument, "invalid session_id: %v", err)
-	}
-
-	sess, err := s.store.Sessions().GetByID(ctx, id)
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, "get session: %v", err)
-	}
-	if sess == nil {
-		return nil, status.Error(codes.NotFound, "session not found")
-	}
-	if !s.canReadContext(ctx, sess) {
-		return nil, status.Error(codes.NotFound, "session not found")
+		return nil, err
 	}
 
 	limit := int(req.GetLimit())
@@ -446,6 +435,28 @@ func (s *SessionServer) ReadTranscript(ctx context.Context, req *pb.ReadTranscri
 		Events:      pbEvents,
 		NextFromSeq: nextFromSeq,
 	}, nil
+}
+
+// authorizeTranscriptRead is the gate shared by ReadTranscript and
+// SpeakReply: the session id parses, the session exists, and the caller may
+// read it. A session that is missing or unreadable is NOT_FOUND either way.
+func (s *SessionServer) authorizeTranscriptRead(ctx context.Context, sessionID string) (uuid.UUID, *session.Session, error) {
+	id, err := uuid.Parse(sessionID)
+	if err != nil {
+		return uuid.Nil, nil, status.Errorf(codes.InvalidArgument, "invalid session_id: %v", err)
+	}
+
+	sess, err := s.store.Sessions().GetByID(ctx, id)
+	if err != nil {
+		return uuid.Nil, nil, status.Errorf(codes.Internal, "get session: %v", err)
+	}
+	if sess == nil {
+		return uuid.Nil, nil, status.Error(codes.NotFound, "session not found")
+	}
+	if !s.canReadContext(ctx, sess) {
+		return uuid.Nil, nil, status.Error(codes.NotFound, "session not found")
+	}
+	return id, sess, nil
 }
 
 // callerSubject reconstructs the authenticated caller's session.Subject
