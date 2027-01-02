@@ -92,6 +92,9 @@ func needsAttentionTabHrefFor(pid uuid.UUID, tab string, f needsAttentionFilter)
 	if f.Reason != nil {
 		q.Set(needsAttentionReasonParam, string(*f.Reason))
 	}
+	if f.Kind != nil {
+		q.Set(needsAttentionKindParam, string(*f.Kind))
+	}
 	if len(q) == 0 {
 		return base
 	}
@@ -109,7 +112,16 @@ type needsAttentionFilter struct {
 // narrows reports whether a filter is in force; the product is the page's
 // scope, not a filter.
 func (f needsAttentionFilter) narrows() bool {
-	return f.MilestoneID != nil || f.Reason != nil
+	return f.MilestoneID != nil || f.Reason != nil || f.Kind != nil
+}
+
+// noteKind is the filter's note kind for ListOpenNotesParams; empty means
+// every kind.
+func (f needsAttentionFilter) noteKind() store.NoteKind {
+	if f.Kind == nil {
+		return ""
+	}
+	return *f.Kind
 }
 
 // console maps the product and milestone onto store.ConsoleFilter; the reason
@@ -144,6 +156,38 @@ func needsAttentionReasonOptions(selected *store.EscalationReason) []pages.Needs
 			Value:    string(reason),
 			Label:    components.EscalationReasonLabel(string(reason)),
 			Selected: selected != nil && *selected == reason,
+		})
+	}
+	return out
+}
+
+// needsAttentionKindValues are the store's note kinds, in the kind select's
+// order.
+var needsAttentionKindValues = []store.NoteKind{
+	store.NoteKindScopeNote,
+	store.NoteKindComment,
+	store.NoteKindDeploy,
+	store.NoteKindCheapExpensiveLater,
+}
+
+func needsAttentionKindOf(raw string) (store.NoteKind, bool) {
+	for _, kind := range needsAttentionKindValues {
+		if string(kind) == raw {
+			return kind, true
+		}
+	}
+	return "", false
+}
+
+// needsAttentionKindOptions is "All kinds" (nil) then one per note kind.
+func needsAttentionKindOptions(selected *store.NoteKind) []pages.NeedsAttentionFilterOption {
+	out := make([]pages.NeedsAttentionFilterOption, 0, len(needsAttentionKindValues)+1)
+	out = append(out, pages.NeedsAttentionFilterOption{Label: "All kinds", Selected: selected == nil})
+	for _, kind := range needsAttentionKindValues {
+		out = append(out, pages.NeedsAttentionFilterOption{
+			Value:    string(kind),
+			Label:    string(kind),
+			Selected: selected != nil && *selected == kind,
 		})
 	}
 	return out
@@ -196,12 +240,15 @@ func needsAttentionFilterSentence(f needsAttentionFilter, containers []taskConta
 	if f.Reason != nil {
 		parts = append(parts, "reason "+components.EscalationReasonLabel(string(*f.Reason)))
 	}
+	if f.Kind != nil {
+		parts = append(parts, "kind "+string(*f.Kind))
+	}
 	return strings.Join(parts, " and ")
 }
 
-// parseNeedsAttentionFilter reads the filter selections. A malformed id or
-// unknown reason is a 400: ignoring it would show rows that contradict the
-// filter the page claims.
+// parseNeedsAttentionFilter reads the filter selections. A malformed id,
+// unknown reason or unknown note kind is a 400: ignoring it would show rows
+// that contradict the filter the page claims.
 func parseNeedsAttentionFilter(r *http.Request) (needsAttentionFilter, error) {
 	var f needsAttentionFilter
 	q := r.URL.Query()
@@ -218,6 +265,13 @@ func parseNeedsAttentionFilter(r *http.Request) (needsAttentionFilter, error) {
 			return f, fmt.Errorf("%s: unknown escalation reason", needsAttentionReasonParam)
 		}
 		f.Reason = &reason
+	}
+	if raw := strings.TrimSpace(q.Get(needsAttentionKindParam)); raw != "" {
+		kind, ok := needsAttentionKindOf(raw)
+		if !ok {
+			return f, fmt.Errorf("%s: unknown note kind", needsAttentionKindParam)
+		}
+		f.Kind = &kind
 	}
 	return f, nil
 }
@@ -324,15 +378,20 @@ func (app *App) needsAttentionPage(r *http.Request, filter needsAttentionFilter,
 }
 
 // needsAttentionFilterBar assembles the filter bar. The reason select shows
-// only on Escalated, but a reason in the URL rides along on other tabs' links.
+// only on Escalated and the kind select only on Open notes, but either in the
+// URL rides along on other tabs' links.
 func (app *App) needsAttentionFilterBar(r *http.Request, filter needsAttentionFilter, containers []taskContainer, tab string) pages.NeedsAttentionFilterBar {
 	bar := pages.NeedsAttentionFilterBar{
 		Path:       r.URL.Path,
 		Milestones: needsAttentionMilestoneOptions(containers, filter.MilestoneID),
 		ShowReason: tab == needsAttentionTabEscalated,
+		ShowKind:   tab == needsAttentionTabNotes,
 	}
 	if bar.ShowReason {
 		bar.Reasons = needsAttentionReasonOptions(filter.Reason)
+	}
+	if bar.ShowKind {
+		bar.Kinds = needsAttentionKindOptions(filter.Kind)
 	}
 	if tab == needsAttentionTabNotes && filter.MilestoneID != nil {
 		bar.Notice = "Notes attached to a spec entity have no milestone, so a milestone filter shows only notes on that milestone's tasks."
@@ -395,7 +454,7 @@ func (app *App) needsAttentionResults(ctx context.Context, productID uuid.UUID, 
 			NextHref: d.NextHref,
 		}, nil
 	case needsAttentionTabNotes:
-		d, err := app.openNotesResults(ctx, console, page, selfPath)
+		d, err := app.openNotesResults(ctx, console, filter.noteKind(), page, selfPath)
 		if err != nil {
 			return needsAttentionTabView{}, err
 		}
@@ -612,7 +671,7 @@ func (app *App) needsAttentionCount(ctx context.Context, scopeID, productID uuid
 	case needsAttentionTabCancelled:
 		return app.tasks.CountCancelledTasks(ctx, store.ListCancelledTasksParams{ScopeID: scopeID, ConsoleFilter: console})
 	case needsAttentionTabNotes:
-		return app.tasks.CountOpenNotes(ctx, store.ListOpenNotesParams{ScopeID: scopeID, ConsoleFilter: console})
+		return app.tasks.CountOpenNotes(ctx, store.ListOpenNotesParams{ScopeID: scopeID, ConsoleFilter: console, Kind: filter.noteKind()})
 	default:
 		return app.tasks.CountEscalatedTasks(ctx, store.ListEscalatedTasksParams{ScopeID: scopeID, ConsoleFilter: console, Reason: filter.Reason})
 	}
