@@ -30,6 +30,7 @@ go_test(
         "code_execution_test.go",
         "config_test.go",
         "private_sessions_test.go",
+        "queue_helper_agent_test.go",
         "web_search_test.go",
     ],
     embed = [":config"],
