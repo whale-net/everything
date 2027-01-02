@@ -131,9 +131,22 @@ service LeafLabAPI {
   // agent/export login client.
   rpc EndBoardShare(EndBoardShareRequest) returns (EndBoardShareResponse);
 
-  // Both directions of the caller's board shares: shared with me and shared by
-  // me. API tokens and agent credentials may call this read.
+  // Both directions of the caller's board and household shares: shared with
+  // me and shared by me. API tokens and agent credentials may call this read.
   rpc ListShares(ListSharesRequest) returns (ListSharesResponse);
+
+  // Owner-only: share one owned board or location with the caller's own
+  // household (M17-04). A board share binds to the board's current ownership
+  // period; a location share names a region the caller owns. Refused when the
+  // caller is in no household. Web sign-in only: refused to API tokens, agent,
+  // notebook and export credentials and the agent/export login client.
+  rpc ShareWithHousehold(ShareWithHouseholdRequest) returns (ShareWithHouseholdResponse);
+
+  // Owner-only: withdraw one open household share of their board or location.
+  // Records the end time and ender; the row is kept and never revives. Web
+  // sign-in only, refused to the same credential classes as
+  // ShareWithHousehold.
+  rpc EndHouseholdShare(EndHouseholdShareRequest) returns (EndHouseholdShareResponse);
 
   // M17 households: the caller creates a household and is its manager.
   // Web sign-in only (no API token or agent/export credential).
@@ -435,6 +448,11 @@ message BoardWithState {
   // Owner of the board and the caller's access level to it.
   string owner_display_name = 12;
   string access_level = 13;
+  // True when the board has a recorded region the caller may not be shown
+  // because it is not shared with the caller's household: recorded_region_id
+  // and recorded_region_name stay unset, distinct from having no recorded
+  // region at all.
+  bool placed_somewhere_not_shared = 14;
 }
 
 message GetBoardDetailRequest {
@@ -465,6 +483,8 @@ message GetBoardDetailResponse {
   // the owner's contact details.
   string owner_display_name = 10;
   string access_level = 11;
+  // As BoardWithState.placed_somewhere_not_shared.
+  bool placed_somewhere_not_shared = 12;
 }
 
 // SensorState tells whether a sensor is one the board has now. Listings include
@@ -509,6 +529,10 @@ message SensorDetail {
   google.protobuf.Timestamp last_heard = 13;
   // The board's last accepted config tells it to leave this sensor alone.
   bool disabled = 14;
+  // True when the sensor is placed in a location the caller may not be shown
+  // because it is not shared with the caller's household: region_id and
+  // region_name stay unset, distinct from being unplaced.
+  bool placed_somewhere_not_shared = 15;
 }
 
 // LatestReading is a sensor's most recent reading. `valid` is carried through
@@ -756,6 +780,9 @@ message SensorSummary {
   // Owner of the sensor's board and the caller's access level to it.
   string owner_display_name = 11;
   string access_level = 12;
+  // As SensorDetail.placed_somewhere_not_shared: region_id and
+  // current_location_path stay empty, distinct from being unplaced.
+  bool placed_somewhere_not_shared = 13;
 }
 
 message GetUserSettingsRequest {}
@@ -1612,7 +1639,33 @@ message GetBrowserFlashCheckInResponse {
   google.protobuf.Timestamp reported_at = 3;
 }
 
-// SharedWithMeShare is one open board share granted to the calling user.
+// ShareKind says which grant a ListShares row is.
+enum ShareKind {
+  SHARE_KIND_UNSPECIFIED = 0;
+  // A view-only board share to one user (M15).
+  SHARE_KIND_FRIEND = 1;
+  // A share of a board or location with the owner's household (M17).
+  SHARE_KIND_HOUSEHOLD = 2;
+}
+
+// ShareTargetKind says what a share grants.
+enum ShareTargetKind {
+  SHARE_TARGET_KIND_UNSPECIFIED = 0;
+  SHARE_TARGET_KIND_BOARD = 1;
+  SHARE_TARGET_KIND_LOCATION = 2;
+}
+
+// SharedAccess says how far a share lets its recipient go.
+enum SharedAccess {
+  SHARED_ACCESS_UNSPECIFIED = 0;
+  // View only.
+  SHARED_ACCESS_VIEW = 1;
+  // A household member may help run the board (M17-07).
+  SHARED_ACCESS_HELP_RUN = 2;
+}
+
+// SharedWithMeShare is one open board or location share granted to the
+// calling user.
 message SharedWithMeShare {
   int64 board_share_id = 1;
   int64 board_id = 2;
@@ -1621,9 +1674,22 @@ message SharedWithMeShare {
   // True while the share grants view access only.
   bool view_only = 5;
   google.protobuf.Timestamp since = 6;
+  // What kind of grant this row is; unset means a friend board share.
+  ShareKind share_kind = 7;
+  // What the share grants: a board or a location.
+  ShareTargetKind target_kind = 8;
+  // The shared item's id and name, matching target_kind. For a friend board
+  // share these equal board_id and board_name.
+  int64 target_id = 9;
+  string target_name = 10;
+  // Set for household shares; end with EndHouseholdShare.
+  int64 household_share_id = 11;
+  // How far the share lets the caller go.
+  SharedAccess access = 12;
 }
 
-// SharedByMeShare is one open board share the calling user granted.
+// SharedByMeShare is one open board or location share the calling user
+// granted.
 message SharedByMeShare {
   int64 board_share_id = 1;
   int64 board_id = 2;
@@ -1632,7 +1698,40 @@ message SharedByMeShare {
   // True while the share grants view access only.
   bool view_only = 5;
   google.protobuf.Timestamp since = 6;
+  // As SharedWithMeShare.share_kind.
+  ShareKind share_kind = 7;
+  // As SharedWithMeShare.target_kind.
+  ShareTargetKind target_kind = 8;
+  // As SharedWithMeShare.target_id/target_name.
+  int64 target_id = 9;
+  string target_name = 10;
+  // Set for household shares; end with EndHouseholdShare.
+  int64 household_share_id = 11;
+  // As SharedWithMeShare.access.
+  SharedAccess access = 12;
+  // Who the share is with: the household manager's display name for a
+  // household share, or the recipient's display name for a friend share.
+  string shared_with_display_name = 13;
 }
+
+message ShareWithHouseholdRequest {
+  // One chosen item to share with the caller's household.
+  oneof target {
+    int64 board_id = 1;
+    int64 region_id = 2;
+  }
+}
+
+message ShareWithHouseholdResponse {
+  int64 household_share_id = 1;
+  google.protobuf.Timestamp since = 2;
+}
+
+message EndHouseholdShareRequest {
+  int64 household_share_id = 1;
+}
+
+message EndHouseholdShareResponse {}
 
 message ShareBoardRequest {
   int64 board_id = 1;

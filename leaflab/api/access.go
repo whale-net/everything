@@ -18,15 +18,20 @@ import (
 type GrantKind string
 
 const (
-	GrantOwner   GrantKind = "owner"
-	GrantFriend  GrantKind = "friend"
-	GrantSupport GrantKind = "support"
+	GrantOwner  GrantKind = "owner"
+	GrantFriend GrantKind = "friend"
+	// GrantHouseholdBoard is a board shared with the recipient's household
+	// (M17-04); GrantHouseholdLocation is a shared location (M17-05).
+	GrantHouseholdBoard    GrantKind = "household-board"
+	GrantHouseholdLocation GrantKind = "household-location"
+	GrantSupport           GrantKind = "support"
 )
 
 // GrantRef identifies the grant that allowed an access answer. ID is the
 // grant row's id: board_owner_history_id for an owner grant, board_share_id
-// for a share, support_access_id for a support access. It is zero where
-// ownership has no grant row.
+// for a friend share, household_share_id for a household share,
+// support_access_id for a support access. It is zero where ownership has no
+// grant row.
 type GrantRef struct {
 	Kind GrantKind
 	ID   int64

@@ -218,6 +218,40 @@ var apiSharedMatrixProbes = map[string]apiMatrixProbe{
 		return matrixUnary(m, err)
 	}},
 
+	// household shares (M17-04)
+	"ShareWithHousehold": {
+		setup: func(t *testing.T, f *twoOwnerFixture) {
+			twoOwnerHouseholdWebEnv(t, f)
+			twoOwnerHouseholdSeedHousehold(t, f, f.ownerAID)
+		},
+		call: func(t *testing.T, f *twoOwnerFixture, c twoOwnerCaller, shared bool) matrixObservation {
+			m, err := f.client.ShareWithHousehold(f.as(c), &pb.ShareWithHouseholdRequest{
+				Target: &pb.ShareWithHouseholdRequest_BoardId{BoardId: f.boardA},
+			})
+			return matrixUnary(m, err)
+		},
+	},
+	"EndHouseholdShare": func() apiMatrixProbe {
+		var shareID int64
+		return apiMatrixProbe{
+			setup: func(t *testing.T, f *twoOwnerFixture) {
+				twoOwnerHouseholdWebEnv(t, f)
+				householdID := twoOwnerHouseholdSeedHousehold(t, f, f.ownerAID)
+				require.NoError(t, f.pool.QueryRow(f.ctx, `
+					INSERT INTO household_share
+						(household_id, board_id, board_owner_history_id, created_by_leaflab_user_id)
+					SELECT $1, boh.board_id, boh.board_owner_history_id, $2
+					FROM board_owner_history boh
+					WHERE boh.board_id = $3 AND boh.valid_to IS NULL AND boh.leaflab_user_id = $2
+					RETURNING household_share_id`, householdID, f.ownerAID, f.boardA).Scan(&shareID))
+			},
+			call: func(t *testing.T, f *twoOwnerFixture, c twoOwnerCaller, shared bool) matrixObservation {
+				m, err := f.client.EndHouseholdShare(f.as(c), &pb.EndHouseholdShareRequest{HouseholdShareId: shareID})
+				return matrixUnary(m, err)
+			},
+		}
+	}(),
+
 	// households (M17-02)
 	"GetHousehold": {call: func(t *testing.T, f *twoOwnerFixture, c twoOwnerCaller, shared bool) matrixObservation {
 		m, err := f.client.GetHousehold(f.as(c), &pb.GetHouseholdRequest{})
@@ -933,6 +967,8 @@ var supportVolatileMethods = map[string]bool{
 	"ReassignBoardOwner":      true,
 	"ClearBoardOwner":         true,
 	"EndBoardShare":           true,
+	"ShareWithHousehold":      true,
+	"EndHouseholdShare":       true,
 	"WithdrawFirmwareRelease": true,
 	"ImportFirmwareRelease":   true,
 	"CreateHousehold":         true,

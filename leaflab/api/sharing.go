@@ -34,6 +34,18 @@ var ErrBoardShareNotFound = errors.New("board share not found")
 // the recipient; ending and re-sharing creates a new row instead.
 var ErrBoardShareAlreadyOpen = errors.New("board is already shared with that account")
 
+// ErrHouseholdShareNotFound is returned when an open household share id does
+// not exist or is not on the caller's own item.
+var ErrHouseholdShareNotFound = errors.New("household share not found")
+
+// ErrHouseholdShareAlreadyOpen is returned when the item is already shared
+// with the household; withdrawal and re-sharing creates a new row instead.
+var ErrHouseholdShareAlreadyOpen = errors.New("item is already shared with that household")
+
+// errHouseholdSharesNotImplemented marks the scaffold stubs until the
+// Implementation lane fills them in.
+var errHouseholdSharesNotImplemented = status.Error(codes.Unimplemented, "household shares are not implemented yet")
+
 // shareRecipient is the account a share email resolves to.
 type shareRecipient struct {
 	UserID      int64
@@ -42,24 +54,39 @@ type shareRecipient struct {
 	Matches     int
 }
 
-// SharedWithMeRow is one open share granted to a user.
+// SharedWithMeRow is one open board or location share granted to a user,
+// either by one friend or by the owner's household.
 type SharedWithMeRow struct {
 	BoardShareID     int64
+	HouseholdShareID int64
+	ShareKind        string // "friend" or "household"
+	TargetKind       string // "board" or "location"
+	TargetID         int64
+	TargetName       string
 	BoardID          int64
 	BoardName        string
 	OwnerDisplayName string
 	ViewOnly         bool
+	Access           string // "view" or "help-run"
 	Since            time.Time
 }
 
-// SharedByMeRow is one open share a user granted.
+// SharedByMeRow is one open board or location share a user granted, either to
+// one friend or to the caller's household.
 type SharedByMeRow struct {
-	BoardShareID         int64
-	BoardID              int64
-	BoardName            string
-	RecipientDisplayName string
-	ViewOnly             bool
-	Since                time.Time
+	BoardShareID          int64
+	HouseholdShareID      int64
+	ShareKind             string // "friend" or "household"
+	TargetKind            string // "board" or "location"
+	TargetID              int64
+	TargetName            string
+	BoardID               int64
+	BoardName             string
+	RecipientDisplayName  string
+	SharedWithDisplayName string
+	ViewOnly              bool
+	Access                string // "view" or "help-run"
+	Since                 time.Time
 }
 
 // sharingStore backs the share management RPCs (M15-04).
@@ -69,6 +96,30 @@ type sharingStore interface {
 	EndBoardShare(ctx context.Context, shareID, enderUserID int64) error
 	ListSharesWithRecipient(ctx context.Context, recipientUserID int64) ([]SharedWithMeRow, error)
 	ListSharesByOwner(ctx context.Context, ownerUserID int64) ([]SharedByMeRow, error)
+}
+
+// HouseholdShareTarget names the one item a household share grants: a board
+// (BoardID) or a location (RegionID, a region the sharer owns). Exactly one is
+// non-zero.
+type HouseholdShareTarget struct {
+	BoardID  int64
+	RegionID int64
+}
+
+// householdShareStore backs the household share RPCs (M17-04). Removing or
+// leaving a household member closes that member's household shares through
+// household.go's endHouseholdMembership path.
+type householdShareStore interface {
+	CreateHouseholdShare(ctx context.Context, target HouseholdShareTarget, ownerUserID int64) (HouseholdShare, error)
+	EndHouseholdShare(ctx context.Context, shareID, enderUserID int64) error
+}
+
+func (s *LeafLabAPIServer) householdShareStore() (householdShareStore, error) {
+	store, ok := s.repo.(householdShareStore)
+	if !ok {
+		return nil, status.Error(codes.FailedPrecondition, "household sharing is not available")
+	}
+	return store, nil
 }
 
 // WithGrantClientID records the agent/export login client so share writes
@@ -376,6 +427,17 @@ func (s *LeafLabAPIServer) EndBoardShare(ctx context.Context, req *pb.EndBoardSh
 			"board_share_id", req.GetBoardShareId(), "ender_leaflab_user_id", callerID)
 	}
 	return &pb.EndBoardShareResponse{}, nil
+}
+
+// ShareWithHousehold shares one owned board or location with the caller's own
+// household.
+func (s *LeafLabAPIServer) ShareWithHousehold(ctx context.Context, _ *pb.ShareWithHouseholdRequest) (*pb.ShareWithHouseholdResponse, error) {
+	return nil, errHouseholdSharesNotImplemented
+}
+
+// EndHouseholdShare withdraws one open household share of the caller's item.
+func (s *LeafLabAPIServer) EndHouseholdShare(ctx context.Context, _ *pb.EndHouseholdShareRequest) (*pb.EndHouseholdShareResponse, error) {
+	return nil, errHouseholdSharesNotImplemented
 }
 
 // ListShares lists shares granted to and by the caller.

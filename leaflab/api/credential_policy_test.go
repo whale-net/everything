@@ -35,7 +35,7 @@ func TestCredentialPolicy_EveryWriteRPCIsPlaced(t *testing.T) {
 	denied := []string{
 		"ApproveRelease", "ClearBoardOwner", "ImportFirmwareRelease",
 		"ReassignBoardOwner", "ReleaseBoard", "WithdrawFirmwareRelease",
-		"ShareBoard", "EndBoardShare",
+		"ShareBoard", "EndBoardShare", "ShareWithHousehold", "EndHouseholdShare",
 		"StartSupportAccess", "EndSupportAccess", "MarkSupportTrailOpened",
 		"CreateHousehold", "InviteToHousehold", "RespondToInvitation", "RemoveMember",
 		"CancelInvitation", "LeaveHousehold",

@@ -100,6 +100,9 @@ var methodAccess = map[string]accessKind{
 	"/leaflab.api.v1.LeafLabAPI/ApproveRelease":          accessWrite,
 	"/leaflab.api.v1.LeafLabAPI/ShareBoard":              accessWrite,
 	"/leaflab.api.v1.LeafLabAPI/EndBoardShare":           accessWrite,
+	// Household shares (M17-04): web sign-in only writes.
+	"/leaflab.api.v1.LeafLabAPI/ShareWithHousehold": accessWrite,
+	"/leaflab.api.v1.LeafLabAPI/EndHouseholdShare":  accessWrite,
 	// Households (M17-02)
 	"/leaflab.api.v1.LeafLabAPI/CreateHousehold":     accessWrite,
 	"/leaflab.api.v1.LeafLabAPI/InviteToHousehold":   accessWrite,
@@ -344,6 +347,10 @@ var authenticatedMethods = map[string]bool{
 	"/leaflab.api.v1.LeafLabAPI/ShareBoard":    true,
 	"/leaflab.api.v1.LeafLabAPI/EndBoardShare": true,
 	"/leaflab.api.v1.LeafLabAPI/ListShares":    true,
+	// Household shares (M17-04): web sign-in only; no API token or agent
+	// credential reaches these (apiTokenMethods omits them).
+	"/leaflab.api.v1.LeafLabAPI/ShareWithHousehold": true,
+	"/leaflab.api.v1.LeafLabAPI/EndHouseholdShare":  true,
 	// Support access
 	"/leaflab.api.v1.LeafLabAPI/StartSupportAccess":     true,
 	"/leaflab.api.v1.LeafLabAPI/EndSupportAccess":       true,

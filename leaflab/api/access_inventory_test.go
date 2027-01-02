@@ -84,6 +84,10 @@ var apiAccessRules = map[string]apiAccessRule{
 	"EndBoardShare": {apiRuleOwnershipWrite, "board owner or recipient, web sign-in only; no CRED", apiSharedOwnerOnly, apiSupportRefused},
 	"ListShares":    {apiRuleCurrent, "both directions of caller's board shares; CRED allowed", apiSharedShares, apiSupportRefused},
 
+	// Household shares (M17-04)
+	"ShareWithHousehold": {apiRuleOwnershipWrite, "board or location owner, caller's own household, web sign-in only; no CRED", apiSharedOwnerOnly, apiSupportRefused},
+	"EndHouseholdShare":  {apiRuleOwnershipWrite, "owner withdraws a household share of their board or location, web sign-in only; no CRED", apiSharedOwnerOnly, apiSupportRefused},
+
 	// Households (M17-02)
 	"GetHousehold":        {apiRuleCurrent, "caller's own household, members and manager, or invitee's own invitation; web sign-in only, no CRED", apiSharedOwnerOnly, apiSupportRefused},
 	"CreateHousehold":     {apiRuleOwnershipWrite, "signed-in web user, one household each; no CRED", apiSharedCallerOwn, apiSupportRefused},
