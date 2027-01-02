@@ -15,7 +15,8 @@ workflow engine.
 
 | Path | Role |
 |------|------|
-| `server/` | HTTP service: `/health`, OpenTelemetry wrapping, graceful shutdown |
+| `server/` | HTTP service: `/health`, the operator page routes, OpenTelemetry wrapping, graceful shutdown |
+| `ui/` | Operator page: testers, start a call, stop all, call list. Every route requires the operator role |
 | `migrate/` | Migration CLI over `libs/go/migrate` |
 | `migrate/schema/` | Embedded golang-migrate SQL. Migration 001 holds `ui_sessions`, the operator's sign-in sessions (`libs/go/htmxauth/db_session.go`) |
 

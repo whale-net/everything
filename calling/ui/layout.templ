@@ -1,0 +1,41 @@
+package ui
+
+import (
+	"github.com/whale-net/everything/libs/go/htmxauth"
+	"github.com/whale-net/everything/libs/go/htmxui"
+)
+
+// LayoutData is the shared chrome data for the operator page.
+type LayoutData struct {
+	Title string
+	User  *htmxauth.UserInfo
+}
+
+// identityLabel picks the signed-in operator's display name, or "" when the
+// user has none.
+func identityLabel(user *htmxauth.UserInfo) string {
+	if user == nil {
+		return ""
+	}
+	if user.PreferredUsername != "" {
+		return user.PreferredUsername
+	}
+	return user.Name
+}
+
+// Layout wraps the page in htmxui's shared Shell and UserMenu.
+templ Layout(data LayoutData) {
+	@htmxui.Shell(htmxui.ShellData{
+		Title:      data.Title,
+		BrandLabel: "Calling",
+		BrandHref:  "/",
+		HeaderRight: htmxui.UserMenu(htmxui.UserMenuData{
+			IdentityLabel: identityLabel(data.User),
+			LogoutHref:    "/auth/logout",
+		}),
+		Themes:         htmxui.Themes,
+		ContainerClass: htmxui.ContainerWide,
+	}) {
+		{ children... }
+	}
+}

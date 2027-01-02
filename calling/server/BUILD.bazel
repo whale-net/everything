@@ -10,6 +10,7 @@ go_library(
     importpath = "github.com/whale-net/everything/calling/server",
     visibility = ["//visibility:private"],
     deps = [
+        "//calling/ui",
         "//libs/go/logging",
         "@io_opentelemetry_go_contrib_instrumentation_net_http_otelhttp//:otelhttp",
     ],

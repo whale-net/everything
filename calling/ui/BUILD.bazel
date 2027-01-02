@@ -1,0 +1,19 @@
+load("//tools:templ.bzl", "templ_library")
+
+templ_library(
+    name = "ui",
+    srcs = glob(["*.templ"]),
+    go_srcs = glob(
+        ["*.go"],
+        exclude = ["*_test.go"],
+    ),
+    visibility = ["//calling:__subpackages__"],
+    deps = [
+        "//calling/callend",
+        "//calling/dial",
+        "//calling/store",
+        "//libs/go/htmxauth",
+        "//libs/go/htmxbase",
+        "//libs/go/htmxui",
+    ],
+)

@@ -32,8 +32,10 @@ func run() error {
 	addr := getEnv("CALLING_SERVER_ADDR", ":8080")
 
 	httpServer := &http.Server{
-		Addr:         addr,
-		Handler:      otelhttp.NewHandler(newMux(), "calling-server"),
+		Addr: addr,
+		// newMux mounts the operator page only when given its app; nil
+		// serves health on its own.
+		Handler:      otelhttp.NewHandler(newMux(nil), "calling-server"),
 		ReadTimeout:  15 * time.Second,
 		WriteTimeout: 15 * time.Second,
 		IdleTimeout:  60 * time.Second,
