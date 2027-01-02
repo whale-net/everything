@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 
+import { AUDIO_TTL_MS } from "./audio_store.js";
 import {
   AUDIO_BITS_PER_SECOND,
   MIME_PREFERENCES,
@@ -87,6 +88,109 @@ function makeClockScheduler(start = 1_000_000) {
     },
     pendingCount() {
       return timers.size;
+    },
+  };
+}
+
+function makeFakeAudioStore(clock, options = {}) {
+  const entries = new Map();
+  const state = {
+    unavailable: !!options.unavailable,
+    putCalls: 0,
+    listCalls: 0,
+    removeCalls: 0,
+  };
+
+  function keyOf(kind, key) {
+    return `${kind}\u0000${key}`;
+  }
+
+  function cloneEntry(entry) {
+    const blob =
+      entry.blob instanceof FakeBlob
+        ? new FakeBlob([...entry.blob.parts], { type: entry.blob.type })
+        : entry.blob;
+    return {
+      kind: entry.kind,
+      key: entry.key,
+      sessionId: entry.sessionId,
+      blob,
+      mimeType: entry.mimeType,
+      createdAt: entry.createdAt,
+    };
+  }
+
+  function fail() {
+    return Promise.reject(new Error("audio store unavailable"));
+  }
+
+  return {
+    state,
+    put(entry) {
+      state.putCalls += 1;
+      if (state.unavailable) return fail();
+      const id = keyOf(entry.kind, entry.key);
+      const existing = entries.get(id);
+      entries.set(id, {
+        kind: entry.kind,
+        key: entry.key,
+        sessionId: entry.sessionId,
+        blob: entry.blob,
+        mimeType: entry.mimeType,
+        createdAt: existing ? existing.createdAt : clock.now(),
+      });
+      return Promise.resolve();
+    },
+    list(kind, sessionId) {
+      state.listCalls += 1;
+      if (state.unavailable) return fail();
+      const now = clock.now();
+      const out = [];
+      for (const [id, entry] of entries) {
+        if (now - entry.createdAt >= AUDIO_TTL_MS) {
+          entries.delete(id);
+          continue;
+        }
+        if (entry.kind === kind && entry.sessionId === sessionId) {
+          out.push(cloneEntry(entry));
+        }
+      }
+      out.sort((a, b) => a.createdAt - b.createdAt);
+      return Promise.resolve(out);
+    },
+    remove(kind, key) {
+      state.removeCalls += 1;
+      if (state.unavailable) return fail();
+      entries.delete(keyOf(kind, key));
+      return Promise.resolve();
+    },
+    entries() {
+      return [...entries.values()].map(cloneEntry);
+    },
+    count() {
+      return entries.size;
+    },
+  };
+}
+
+function makeFakeDocument(domEvents) {
+  const listeners = new Map();
+  return {
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      const set = listeners.get(type);
+      if (set) set.delete(fn);
+    },
+    dispatchEvent(event) {
+      domEvents.push(event);
+      const set = listeners.get(event && event.type);
+      if (set) {
+        for (const fn of [...set]) fn(event);
+      }
+      return true;
     },
   };
 }
@@ -261,17 +365,15 @@ function buildHarness(overrides = {}) {
     }
   }
 
+  const documentObj = overrides.document || makeFakeDocument(domEvents);
   const recorder = createRecorder({
     sessionId: overrides.sessionId || "sess-1",
     MediaRecorder: overrides.noMediaRecorder
       ? undefined
       : overrides.MediaRecorder || recorderClass.FakeMediaRecorder,
     navigator: navigatorObj,
-    document: overrides.document || {
-      dispatchEvent(event) {
-        domEvents.push(event);
-      },
-    },
+    document: documentObj,
+    audioStore: overrides.audioStore || null,
     fetch: overrides.noFetch ? undefined : fetchFn,
     AbortController: HarnessAbortController,
     Blob: FakeBlob,
@@ -286,6 +388,7 @@ function buildHarness(overrides = {}) {
 
   return {
     recorder,
+    documentObj,
     scheduler,
     instances: recorderClass.instances,
     setSupported: recorderClass.setSupported,
@@ -739,6 +842,403 @@ test("recorder exposes the documented constants and starts idle", () => {
   const recorder = createRecorder({ sessionId: "sess-1" });
   assert.equal(recorder.getState().status, RECORDER_STATES.IDLE);
   assert.equal(recorder.getState().sessionId, "sess-1");
+});
+
+test("failed, empty, whitespace-only and timeout keep the recording and retry resends the same bytes", async () => {
+  const scenarios = [
+    {
+      name: "server failure",
+      fail: async (h) => {
+        await resolvePending(
+          h,
+          jsonResponse({ error: "upstream busy" }, { ok: false, status: 502 }),
+        );
+      },
+      error: "failed",
+      message: /Transcription failed: upstream busy/,
+    },
+    {
+      name: "empty text",
+      fail: async (h) => resolvePending(h, jsonResponse({ text: "" })),
+      error: "no-speech",
+      message: /No speech was heard/,
+    },
+    {
+      name: "whitespace-only text",
+      fail: async (h) => resolvePending(h, jsonResponse({ text: " \n\t " })),
+      error: "no-speech",
+      message: /No speech was heard/,
+    },
+    {
+      name: "timeout",
+      fail: async (h) => {
+        h.scheduler.advance(TRANSCRIPTION_TIMEOUT_MS);
+        await flushMicrotasks();
+      },
+      error: "timeout",
+      message: /60 seconds/,
+    },
+  ];
+
+  for (const scenario of scenarios) {
+    const scheduler = makeClockScheduler();
+    const audioStore = makeFakeAudioStore(scheduler);
+    const h = buildHarness({
+      scheduler,
+      audioStore,
+      initialValue: "unchanged",
+    });
+    const rec = await startRecording(h);
+    rec.emitChunk("chunk-a");
+    rec.emitChunk("chunk-b");
+    const stopping = h.recorder.stop();
+    assert.equal(h.recorder.getState().status, RECORDER_STATES.TRANSCRIBING, scenario.name);
+    await flushMicrotasks();
+    assert.equal(h.fetchCalls.length, 1, `${scenario.name} uploads once`);
+
+    await scenario.fail(h);
+    await stopping;
+
+    let state = h.recorder.getState();
+    assert.equal(state.status, RECORDER_STATES.MESSAGE_SHOWN, scenario.name);
+    assert.equal(state.error, scenario.error, scenario.name);
+    assert.match(state.message, scenario.message, scenario.name);
+    assert.equal(state.canRetry, true, `${scenario.name} keeps the recording`);
+    assert.equal(h.textareaRef.current.value, "unchanged", scenario.name);
+    assert.equal(
+      h.fetchCalls.some((c) => c.url.includes("/turns")),
+      false,
+      `${scenario.name} sends nothing`,
+    );
+
+    const stored = audioStore.entries();
+    assert.equal(stored.length, 1, `${scenario.name} stores one recording`);
+    assert.equal(stored[0].kind, "recording", scenario.name);
+    assert.equal(stored[0].sessionId, "sess-1", scenario.name);
+    assert.equal(stored[0].mimeType, MIME_PREFERENCES[0], scenario.name);
+    assert.deepEqual(stored[0].blob.parts, ["chunk-a", "chunk-b"], scenario.name);
+
+    const firstCall = h.fetchCalls[0];
+    const retrying = h.recorder.retry();
+    assert.equal(h.fetchCalls.length, 2, `${scenario.name} retry makes a new request`);
+    const retryCall = h.fetchCalls[1];
+    assert.equal(retryCall.url, "/sessions/sess-1/transcriptions", scenario.name);
+    assert.equal(retryCall.options.method, "POST", scenario.name);
+    assert.equal(
+      retryCall.options.headers["Content-Type"],
+      firstCall.options.headers["Content-Type"],
+      scenario.name,
+    );
+    assert.deepEqual(
+      retryCall.options.body.parts,
+      firstCall.options.body.parts,
+      `${scenario.name} retry sends the identical bytes`,
+    );
+    assert.equal(
+      retryCall.options.body.type,
+      firstCall.options.body.type,
+      `${scenario.name} retry sends the identical type`,
+    );
+    assert.equal(h.recorder.getState().status, RECORDER_STATES.TRANSCRIBING, scenario.name);
+
+    await resolvePending(h, jsonResponse({ text: "recovered words" }));
+    await retrying;
+
+    state = h.recorder.getState();
+    assert.equal(state.status, RECORDER_STATES.MESSAGE_SHOWN, scenario.name);
+    assert.equal(state.error, "", scenario.name);
+    assert.equal(state.canRetry, false, scenario.name);
+    assert.equal(h.textareaRef.current.value, "unchanged recovered words", scenario.name);
+    assert.equal(audioStore.count(), 0, `${scenario.name} empties the store on success`);
+    assert.equal(
+      h.fetchCalls.some((c) => c.url.includes("/turns")),
+      false,
+      `${scenario.name} sends no turn`,
+    );
+  }
+});
+
+test("reloading after a failure offers Retry and retry success inserts the text and empties the store", async () => {
+  const scheduler = makeClockScheduler();
+  const audioStore = makeFakeAudioStore(scheduler);
+  const first = buildHarness({ scheduler, audioStore, initialValue: "kept" });
+  const rec = await startRecording(first);
+  rec.emitChunk("reload-audio");
+  const stopping = first.recorder.stop();
+  await flushMicrotasks();
+  await resolvePending(first, jsonResponse({ error: "busy" }, { ok: false, status: 503 }));
+  await stopping;
+  assert.equal(first.recorder.getState().canRetry, true);
+  assert.equal(audioStore.count(), 1);
+  first.recorder.dispose();
+
+  const reloaded = buildHarness({ scheduler, audioStore, initialValue: "" });
+  await flushMicrotasks();
+  const loaded = reloaded.recorder.getState();
+  assert.equal(loaded.status, RECORDER_STATES.MESSAGE_SHOWN);
+  assert.equal(loaded.canRetry, true);
+  assert.equal(reloaded.textareaRef.current.value, "");
+  assert.equal(reloaded.fetchCalls.length, 0, "reload must not resend on its own");
+
+  const retrying = reloaded.recorder.retry();
+  assert.equal(reloaded.fetchCalls.length, 1);
+  assert.equal(reloaded.fetchCalls[0].url, "/sessions/sess-1/transcriptions");
+  assert.equal(reloaded.fetchCalls[0].options.headers["Content-Type"], MIME_PREFERENCES[0]);
+  assert.deepEqual(reloaded.fetchCalls[0].options.body.parts, ["reload-audio"]);
+  await resolvePending(reloaded, jsonResponse({ text: "after reload" }));
+  await retrying;
+
+  assert.equal(reloaded.textareaRef.current.value, "after reload");
+  assert.equal(reloaded.recorder.getState().canRetry, false);
+  assert.equal(audioStore.count(), 0);
+});
+
+test("reloading during an upload offers Retry with the same recording", async () => {
+  const scheduler = makeClockScheduler();
+  const audioStore = makeFakeAudioStore(scheduler);
+  const first = buildHarness({ scheduler, audioStore });
+  const rec = await startRecording(first);
+  rec.emitChunk("mid-upload");
+  first.recorder.stop();
+  await flushMicrotasks();
+  assert.equal(first.fetchCalls.length, 1, "upload started");
+  assert.equal(first.recorder.getState().status, RECORDER_STATES.TRANSCRIBING);
+  first.recorder.dispose();
+
+  const reloaded = buildHarness({ scheduler, audioStore });
+  await flushMicrotasks();
+  assert.equal(reloaded.recorder.getState().canRetry, true);
+  assert.equal(audioStore.count(), 1);
+
+  const retrying = reloaded.recorder.retry();
+  assert.equal(reloaded.fetchCalls.length, 1);
+  assert.deepEqual(reloaded.fetchCalls[0].options.body.parts, ["mid-upload"]);
+  await resolvePending(reloaded, jsonResponse({ text: "finished" }));
+  await retrying;
+  assert.equal(reloaded.textareaRef.current.value, "finished");
+  assert.equal(audioStore.count(), 0);
+});
+
+test("Discard empties the store and sends nothing; cancel during recording stores nothing", async () => {
+  const scheduler = makeClockScheduler();
+  const audioStore = makeFakeAudioStore(scheduler);
+  const h = buildHarness({ scheduler, audioStore, initialValue: "keep" });
+  const rec = await startRecording(h);
+  rec.emitChunk("to-discard");
+  const stopping = h.recorder.stop();
+  await flushMicrotasks();
+  await resolvePending(h, jsonResponse({ error: "busy" }, { ok: false, status: 502 }));
+  await stopping;
+  assert.equal(audioStore.count(), 1);
+
+  const state = await h.recorder.discard();
+  assert.equal(state.status, RECORDER_STATES.IDLE);
+  assert.equal(state.canRetry, false);
+  assert.equal(h.textareaRef.current.value, "keep");
+  assert.equal(audioStore.count(), 0);
+  assert.equal(h.fetchCalls.length, 1, "discard sends nothing new");
+  assert.equal(h.fetchCalls.some((c) => c.url.includes("/turns")), false);
+
+  const cancelStore = makeFakeAudioStore(scheduler);
+  const cancelling = buildHarness({ scheduler, audioStore: cancelStore, initialValue: "keep too" });
+  const cancelRec = await startRecording(cancelling);
+  cancelRec.emitChunk("cancelled-audio");
+  const cancelState = await cancelling.recorder.cancel();
+  await flushMicrotasks();
+  assert.equal(cancelState.status, RECORDER_STATES.IDLE);
+  assert.equal(cancelStore.state.putCalls, 0);
+  assert.equal(cancelStore.count(), 0);
+  assert.equal(cancelling.fetchCalls.length, 0);
+  assert.equal(cancelling.textareaRef.current.value, "keep too");
+});
+
+test("an answer arriving after the timeout inserts nothing and the recording stays kept", async () => {
+  const scheduler = makeClockScheduler();
+  const audioStore = makeFakeAudioStore(scheduler);
+  const h = buildHarness({ scheduler, audioStore, initialValue: "keep" });
+  const rec = await startRecording(h);
+  rec.emitChunk("slow-audio");
+  const stopping = h.recorder.stop();
+  await flushMicrotasks();
+  assert.equal(h.fetchCalls.length, 1);
+
+  scheduler.advance(TRANSCRIPTION_TIMEOUT_MS);
+  await stopping;
+  assert.equal(h.recorder.getState().error, "timeout");
+  assert.equal(h.recorder.getState().canRetry, true);
+  const aborter = h.aborterInstances[h.aborterInstances.length - 1];
+  assert.equal(aborter.aborted, true);
+
+  await resolvePending(h, jsonResponse({ text: "too late" }));
+  assert.equal(h.textareaRef.current.value, "keep");
+  assert.equal(h.recorder.getState().error, "timeout");
+  assert.equal(audioStore.count(), 1);
+});
+
+test("a kept recording disappears at 24 hours, after sign-out in another tab, and on reload after expiry", async () => {
+  const scheduler = makeClockScheduler();
+  const audioStore = makeFakeAudioStore(scheduler);
+  const h = buildHarness({ scheduler, audioStore });
+  const rec = await startRecording(h);
+  rec.emitChunk("expiring-audio");
+  const stopping = h.recorder.stop();
+  await flushMicrotasks();
+  await resolvePending(h, jsonResponse({ error: "busy" }, { ok: false, status: 502 }));
+  await stopping;
+  assert.equal(h.recorder.getState().canRetry, true);
+
+  scheduler.advance(AUDIO_TTL_MS - 1);
+  assert.equal(h.recorder.getState().canRetry, true, "still kept one ms before 24 hours");
+  scheduler.advance(1);
+  await flushMicrotasks();
+  const expired = h.recorder.getState();
+  assert.equal(expired.canRetry, false);
+  assert.equal(expired.status, RECORDER_STATES.IDLE);
+  assert.equal(audioStore.count(), 0);
+
+  const signoutScheduler = makeClockScheduler();
+  const signoutStore = makeFakeAudioStore(signoutScheduler);
+  const other = buildHarness({ scheduler: signoutScheduler, audioStore: signoutStore });
+  const otherRec = await startRecording(other);
+  otherRec.emitChunk("signout-audio");
+  const otherStopping = other.recorder.stop();
+  await flushMicrotasks();
+  await resolvePending(other, jsonResponse({ error: "busy" }, { ok: false, status: 502 }));
+  await otherStopping;
+  assert.equal(other.recorder.getState().canRetry, true);
+  assert.equal(signoutStore.count(), 1);
+
+  other.documentObj.dispatchEvent({
+    type: "voice:audio-clear",
+    detail: { userKey: "issuer|subject" },
+  });
+  await flushMicrotasks();
+  assert.equal(other.recorder.getState().canRetry, false);
+  assert.equal(other.recorder.getState().status, RECORDER_STATES.IDLE);
+  assert.equal(signoutStore.count(), 0);
+
+  const reloadScheduler = makeClockScheduler();
+  const reloadStore = makeFakeAudioStore(reloadScheduler);
+  const stale = buildHarness({ scheduler: reloadScheduler, audioStore: reloadStore });
+  const staleRec = await startRecording(stale);
+  staleRec.emitChunk("stale-audio");
+  const staleStopping = stale.recorder.stop();
+  await flushMicrotasks();
+  await resolvePending(stale, jsonResponse({ error: "busy" }, { ok: false, status: 502 }));
+  await staleStopping;
+  stale.recorder.dispose();
+  reloadScheduler.advance(AUDIO_TTL_MS);
+
+  const afterExpiry = buildHarness({ scheduler: reloadScheduler, audioStore: reloadStore });
+  await flushMicrotasks();
+  assert.equal(afterExpiry.recorder.getState().canRetry, false);
+  assert.equal(afterExpiry.recorder.getState().status, RECORDER_STATES.IDLE);
+  assert.equal(reloadStore.count(), 0);
+});
+
+test("retrying a kept recording does not extend its 24-hour life", async () => {
+  const scheduler = makeClockScheduler();
+  const audioStore = makeFakeAudioStore(scheduler);
+  const h = buildHarness({ scheduler, audioStore });
+  const rec = await startRecording(h);
+  rec.emitChunk("short-life");
+  const stopping = h.recorder.stop();
+  await flushMicrotasks();
+  await resolvePending(h, jsonResponse({ error: "busy" }, { ok: false, status: 502 }));
+  await stopping;
+
+  scheduler.advance(12 * 60 * 60 * 1000);
+  const retrying = h.recorder.retry();
+  assert.equal(h.recorder.getState().status, RECORDER_STATES.TRANSCRIBING);
+  await resolvePending(h, jsonResponse({ error: "busy" }, { ok: false, status: 502 }));
+  await retrying;
+  assert.equal(h.recorder.getState().canRetry, true);
+
+  scheduler.advance(12 * 60 * 60 * 1000 - 1);
+  assert.equal(h.recorder.getState().canRetry, true);
+  scheduler.advance(1);
+  await flushMicrotasks();
+  assert.equal(h.recorder.getState().canRetry, false);
+  assert.equal(audioStore.count(), 0);
+});
+
+test("a kept recording appears only on its own session's page", async () => {
+  const scheduler = makeClockScheduler();
+  const audioStore = makeFakeAudioStore(scheduler);
+  const owner = buildHarness({ scheduler, audioStore, sessionId: "sess-owned" });
+  const rec = await startRecording(owner);
+  rec.emitChunk("owned-audio");
+  const stopping = owner.recorder.stop();
+  await flushMicrotasks();
+  assert.equal(owner.fetchCalls[0].url, "/sessions/sess-owned/transcriptions");
+  await resolvePending(owner, jsonResponse({ text: "" }));
+  await stopping;
+  assert.equal(owner.recorder.getState().canRetry, true);
+  owner.recorder.dispose();
+
+  const other = buildHarness({ scheduler, audioStore, sessionId: "sess-other" });
+  await flushMicrotasks();
+  assert.equal(other.recorder.getState().canRetry, false);
+  assert.equal(other.recorder.getState().status, RECORDER_STATES.IDLE);
+
+  const same = buildHarness({ scheduler, audioStore, sessionId: "sess-owned" });
+  await flushMicrotasks();
+  assert.equal(same.recorder.getState().canRetry, true);
+  assert.equal(same.recorder.getState().status, RECORDER_STATES.MESSAGE_SHOWN);
+});
+
+test("starting a recording while one is kept asks the operator to retry or discard it first", async () => {
+  const scheduler = makeClockScheduler();
+  const audioStore = makeFakeAudioStore(scheduler);
+  const h = buildHarness({ scheduler, audioStore, initialValue: "box" });
+  const rec = await startRecording(h);
+  rec.emitChunk("waiting-audio");
+  const stopping = h.recorder.stop();
+  await flushMicrotasks();
+  await resolvePending(h, jsonResponse({ error: "busy" }, { ok: false, status: 502 }));
+  await stopping;
+  const before = h.fetchCalls.length;
+
+  const blocked = await h.recorder.start();
+  assert.equal(blocked.status, RECORDER_STATES.MESSAGE_SHOWN);
+  assert.equal(blocked.error, "kept-recording");
+  assert.match(blocked.message, /Retry or discard/);
+  assert.equal(blocked.canRetry, true);
+  assert.equal(h.instances.length, 1, "no new MediaRecorder is started");
+  assert.equal(h.fetchCalls.length, before);
+  assert.equal(audioStore.count(), 1);
+  assert.equal(h.textareaRef.current.value, "box");
+});
+
+test("when the audio store is unavailable, retry still works until the page is left", async () => {
+  const scheduler = makeClockScheduler();
+  const audioStore = makeFakeAudioStore(scheduler, { unavailable: true });
+  const h = buildHarness({ scheduler, audioStore, initialValue: "box" });
+  const rec = await startRecording(h);
+  rec.emitChunk("memory-audio");
+  const stopping = h.recorder.stop();
+  await flushMicrotasks();
+  assert.equal(h.fetchCalls.length, 1, "upload still starts without the store");
+  await resolvePending(h, jsonResponse({ error: "busy" }, { ok: false, status: 502 }));
+  await stopping;
+  assert.equal(h.recorder.getState().canRetry, true);
+  assert.equal(audioStore.count(), 0);
+
+  const retrying = h.recorder.retry();
+  assert.equal(h.fetchCalls.length, 2);
+  assert.equal(h.fetchCalls[1].options.headers["Content-Type"], MIME_PREFERENCES[0]);
+  assert.deepEqual(h.fetchCalls[1].options.body.parts, ["memory-audio"]);
+  await resolvePending(h, jsonResponse({ text: "memory retry" }));
+  await retrying;
+  assert.equal(h.textareaRef.current.value, "box memory retry");
+  assert.equal(h.recorder.getState().canRetry, false);
+
+  const reloaded = buildHarness({
+    scheduler,
+    audioStore: makeFakeAudioStore(scheduler, { unavailable: true }),
+  });
+  await flushMicrotasks();
+  assert.equal(reloaded.recorder.getState().canRetry, false);
 });
 
 let failed = 0;
