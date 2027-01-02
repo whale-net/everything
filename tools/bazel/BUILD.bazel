@@ -1,6 +1,7 @@
 # Bazel rules and macros for the monorepo
 
 load("@rules_python//python:defs.bzl", "py_binary")
+load(":container_image_test.bzl", "container_image_test_suite")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -63,3 +64,5 @@ py_binary(
     main = "grpc_python_protoc.py",
     deps = ["@pypi//:grpcio-tools"],
 )
+
+container_image_test_suite(name = "container_image_test")
