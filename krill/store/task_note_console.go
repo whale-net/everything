@@ -68,12 +68,23 @@ type OpenNoteRow struct {
 type ListOpenNotesParams struct {
 	ScopeID uuid.UUID
 	ConsoleFilter
+	// Kind narrows to one NoteKind; zero means every kind.
+	Kind NoteKind
 	Page PageParams
 }
 
-// Filters is the FilterSet ListOpenNotes' continuation token binds.
+// filterKeyNoteKind binds the kind narrowing into a list's continuation
+// token, so a token issued under one kind is refused under another.
+const filterKeyNoteKind = "kind"
+
+// Filters is the FilterSet ListOpenNotes' continuation token binds: the
+// ConsoleFilter's, plus the kind when one is set.
 func (p ListOpenNotesParams) Filters() FilterSet {
-	return p.ConsoleFilter.Filters()
+	filters := p.ConsoleFilter.Filters()
+	if p.Kind != "" {
+		filters = filters.With(filterKeyNoteKind, string(p.Kind))
+	}
+	return filters
 }
 
 // ListOpenNotes returns every note in params.ScopeID whose current_status
@@ -92,6 +103,11 @@ func (s taskStore) ListOpenNotes(ctx context.Context, params ListOpenNotesParams
 
 	if err := s.guardConsoleFilter(ctx, params.ScopeID, params.ConsoleFilter); err != nil {
 		return Page[OpenNoteRow]{}, err
+	}
+	if params.Kind != "" {
+		if err := validateNoteKind(params.Kind); err != nil {
+			return Page[OpenNoteRow]{}, err
+		}
 	}
 
 	var sortVal time.Time
@@ -232,6 +248,11 @@ func openNotesQuery(params ListOpenNotesParams) (string, []any) {
 				(tn.task_id IS NULL AND $%[2]d::uuid IS NULL
 					AND ($%[1]d::uuid IS NULL OR COALESCE(p.id, fs.product_id, f_fs.product_id, r_fs.product_id, lbd_fs.product_id) = $%[1]d))
 			)`, productArg, milestoneArg)
+	kindSQL := ""
+	if params.Kind != "" {
+		args = append(args, string(params.Kind))
+		kindSQL = fmt.Sprintf("\n\t\t\tAND tn.kind = $%d", len(args))
+	}
 	return `
 		FROM task_note tn
 		LEFT JOIN task t ON tn.task_id = t.id
@@ -246,7 +267,7 @@ func openNotesQuery(params ListOpenNotesParams) (string, []any) {
 		LEFT JOIN feature_set r_fs ON r_f.feature_set_id = r_fs.id AND r_fs.valid_to IS NULL
 		LEFT JOIN feature_set lbd_fs ON lbd.feature_set_id = lbd_fs.id AND lbd_fs.valid_to IS NULL
 		WHERE tn.scope_id = $1 AND tn.current_status = $2
-	` + filterSQL, args
+	` + filterSQL + kindSQL, args
 }
 
 // openNotesQueryOfKind is openNotesQuery narrowed to one NoteKind -- the
@@ -273,6 +294,11 @@ func openNotesQueryOfKind(params ListOpenNotesParams, kind NoteKind) (string, []
 func (s taskStore) CountOpenNotes(ctx context.Context, params ListOpenNotesParams) (int, error) {
 	if err := s.guardConsoleFilter(ctx, params.ScopeID, params.ConsoleFilter); err != nil {
 		return 0, err
+	}
+	if params.Kind != "" {
+		if err := validateNoteKind(params.Kind); err != nil {
+			return 0, err
+		}
 	}
 	fromWhere, args := openNotesQuery(params)
 	return countConsoleRows(ctx, s.pool, fromWhere, args)

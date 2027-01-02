@@ -510,6 +510,26 @@ touching `main`. On a `gh` rate-limit error (403 with
 `x-ratelimit-remaining: 0`, or the secondary-limit message), back off and
 retry once before reporting failure.
 
+## Deploy notes
+
+A deploy note is `record_note {task_id, kind: "deploy", body}`. It records
+a need an operator must act on: a new deployable app, a new or renamed
+environment variable, or a new secret. The body names what is needed, which
+environment needs it, and whether it is required before or after rollout,
+writing "unknown" for an environment or timing its author cannot tell. Name
+a secret; never include its value. Variables and secrets used only by tests
+or local development need no note.
+
+Who records one: `planner` for a planned task that will introduce such a
+need; `worker` for its own change not covered by a deploy note on its task
+(any status); `system-validator` at milestone validation, for changes that no
+deploy note on the milestone's tasks names, on the introducing task or on
+another task of the milestone if that cannot be told.
+
+Deploy notes never hold up delivery. An open, missing or newly added deploy
+note is not a finding and does not change any verdict. `planner` creates no
+task from one and does not change its status.
+
 ## Working a task outside the swimlane loop
 
 A krill `Task`'s lane moves only through `complete_task`, which requires a

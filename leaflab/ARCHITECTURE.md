@@ -351,7 +351,19 @@ A location the household has not also been shared (`household_share.region_id`,
 read in M17-05) is not named: the board and its sensors report
 `placed_somewhere_not_shared` with the region id, name and location path left
 empty, which is distinct from being unplaced (all unset, flag false). A friend
-grant is never told the placement at all. Every write by a household member
+grant is never told the placement at all. A household location grant grants
+view-only access to the shared location and the owner's locations beneath it
+over recorded `region_parent_history` (inferred history never matches a
+reading), and to the owner's sensors currently placed there; it discloses
+friend field classes plus the shared-subtree location names, and carries the
+location window in its `ReadingLimit`: the subtree's region ids and the
+`[From, To)` window from the board's current ownership start and the share's
+start. Only readings and placement periods recorded in a location while it was
+within the shared subtree are visible; a reading whose only match is inferred
+tree history is withheld, other owners' locations and sensors are not covered,
+and moving a sensor out ends access to it. Combined with a household board
+share the caller gets the wider household board view, and locations shared
+this way are named on that board. Every write by a household member
 is still refused in M17-04 (`MayChange` false; member writes are M17-07), and
 ownership and trust actions stay with the owner. Every caller (`visibility.go`,
 `server.go`, `query.go`, `export.go`, `membership.go`, `sensor_timeline.go`,
@@ -366,7 +378,14 @@ RPCs cover owned boards unless `include_shared` is set or a shared board/sensor
 id is named, and set `shared_left_out` when shared content was left out.
 `ListBoards`, `ListBoardsWithState`, `GetBoardDetail`, `ListSensors`,
 `ListSensorTypes`, `QueryReadings`, `ExportReadings` and the history/timeline
-responses name each owner covered and the caller's access level. A board or
+responses name each owner covered and the caller's access level.
+`GetRegionTree` is own-only by default with `shared_left_out`, and
+`include_shared` or a named shared root adds the household's shared locations
+with `access_level` `view` and their sensor counts; `ListSensors`,
+`ListSensorTypes`, `QueryReadings`, `ExportReadings` and
+`GetSensorReadingHistory` also serve location-shared sensors (opt-in by
+`include_shared` or a named sensor or shared location), narrowed by the same
+location window. A board or
 sensor the caller cannot see gets the same `NotFound` as an unknown id, and an
 account with no `leaflab_user` row sees no boards. `GetBoardDetail` and the
 friend view withhold readings, regions and sensors from before the owner's
@@ -443,8 +462,14 @@ figure: boards, sensors, regions and sensor types the caller cannot see are
 `NotFound` when named, the same as ids that do not exist; with no `board_ids`
 the board filter is every board the caller owns, and a caller who owns none
 gets an empty answer. Each sensor's readings start no earlier than its board's
-ownership window (`VisibleBoard.Clamp`). Region walks descend only into regions
-the caller owns, and location paths name only the caller's own regions.
+ownership window (`VisibleBoard.Clamp`). A sensor reached through a household
+location share is narrowed to the location window: only readings whose recorded
+region was within the shared subtree while it was shared and inside the board's
+current ownership and the share's start are counted or returned, with inferred
+tree-history matches withheld; chart buckets, latest values, extremes and
+averages are computed only from those rows. Region walks descend only into
+regions the caller may see, and location paths name only visible regions
+(owned plus shared locations).
 
 **Two carve-outs that are not covered by this fence, by design:**
 

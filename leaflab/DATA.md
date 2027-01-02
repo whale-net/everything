@@ -440,7 +440,15 @@ ends all of its open household shares, and a member leaving or being removed
 ends the shares that member created, in the same transaction as the
 membership close, so a share never revives on rejoin. Rows ended by the system
 leave `ended_by_leaflab_user_id` NULL. Sharing writes nothing to readings,
-placement or configuration: ingestion is unaffected.
+placement or configuration: ingestion is unaffected. A household location share
+is read through the recorded tables only: the subtree below the shared region
+is walked over `region_parent_history` and readings/placement periods match a
+region only while its recorded parent chain placed it inside that subtree,
+never through `inferred` parent-history rows; a sensor is covered while its open
+`sensor_region_history` row places it in the subtree and its board's open
+`board_owner_history` row belongs to the location's owner, within that
+ownership's start and the share's `valid_from`. No new columns or migration are
+needed beyond 047.
 
 Audited support access (migration 045) is an append-only record of an admin
 viewing another user's content. `support_access` holds the admin, target,

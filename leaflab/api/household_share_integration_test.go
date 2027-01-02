@@ -436,10 +436,12 @@ func TestHouseholdShare_RealDB_ShareListWithdrawKeepsHistory(t *testing.T) {
 	_, err = s.srv.GetBoardDetail(s.memberCtx, &pb.GetBoardDetailRequest{BoardId: s.boardID})
 	assert.Equal(t, codes.NotFound, status.Code(err))
 	now := time.Now()
-	_, err = s.srv.GetSensorReadingHistory(s.memberCtx, &pb.GetSensorReadingHistoryRequest{
+	hist, err := s.srv.GetSensorReadingHistory(s.memberCtx, &pb.GetSensorReadingHistoryRequest{
 		SensorId: s.sensorID, From: timestamppb.New(now.Add(-time.Hour)), To: timestamppb.New(now.Add(time.Hour)),
 	})
-	assert.Equal(t, codes.NotFound, status.Code(err))
+	require.NoError(t, err, "the still-open location share gives view access to the sensor")
+	assert.Equal(t, string(AccessView), hist.GetAccessLevel())
+	assert.Equal(t, householdShareOwnerName, hist.GetOwnerDisplayName())
 
 	// Sharing again opens a new row; the withdrawn one never reopens.
 	reshared := s.shareBoard(s.boardID)

@@ -38,6 +38,18 @@ type consoleCountInput struct {
 	PageToken   string `json:"page_token,omitempty" jsonschema:"Accepted for parity with the matching list tool and ignored: a count is of the whole filtered set, never of one page."`
 }
 
+// countOpenNotesInput is consoleCountInput plus the kind narrowing
+// list_open_notes takes, so count_open_notes is asked the question its
+// list is. Kept apart from consoleCountInput so no other count gains it.
+type countOpenNotesInput struct {
+	ScopeID     string `json:"scope_id" jsonschema:"The scope to count, as a UUID string (NFR1)."`
+	ProductID   string `json:"product_id,omitempty" jsonschema:"Optional product to narrow to, exactly as list_open_notes takes it."`
+	MilestoneID string `json:"milestone_id,omitempty" jsonschema:"Optional milestone or milepebble to narrow to, exactly as list_open_notes takes it."`
+	Kind        string `json:"kind,omitempty" jsonschema:"Optional note kind to narrow to, exactly as list_open_notes takes it; absent returns every kind."`
+	PageSize    int    `json:"page_size,omitempty" jsonschema:"Accepted for parity with the matching list tool and ignored: a count is of the whole filtered set, never of one page."`
+	PageToken   string `json:"page_token,omitempty" jsonschema:"Accepted for parity with the matching list tool and ignored: a count is of the whole filtered set, never of one page."`
+}
+
 // consoleEscalatedCountInput is consoleCountInput plus the reason
 // narrowing list_escalated_tasks also takes, so count_escalated_tasks is
 // asked exactly the question its list is.
@@ -152,15 +164,20 @@ func RegisterCountEscalatedTasks(reg *server.Registry, tasks store.TaskStore) {
 func RegisterCountOpenNotes(reg *server.Registry, tasks store.TaskStore) {
 	server.RegisterOpsRead(reg, &mcp.Tool{
 		Name:        "count_open_notes",
-		Description: "Return how many notes are still open in a scope -- the full size of the open-notes queue, never a page's length. Takes the same scope_id, product_id and milestone_id as list_open_notes (FR c4ab6c68). Per-product figures do not sum to the scope-wide one.",
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in consoleCountInput) (*mcp.CallToolResult, handlers.ConsoleCountWire, error) {
-		scopeID, filter, err := parseConsoleCountScopeAndFilter(in)
+		Description: "Return how many notes are still open in a scope -- the full size of the open-notes queue, never a page's length. Takes the same scope_id, product_id, milestone_id and kind as list_open_notes (FR c4ab6c68). Per-product figures do not sum to the scope-wide one.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in countOpenNotesInput) (*mcp.CallToolResult, handlers.ConsoleCountWire, error) {
+		scopeID, filter, err := parseConsoleCountScopeAndFilter(consoleCountInput{
+			ScopeID:     in.ScopeID,
+			ProductID:   in.ProductID,
+			MilestoneID: in.MilestoneID,
+		})
 		if err != nil {
 			return nil, handlers.ConsoleCountWire{}, err
 		}
 		count, err := tasks.CountOpenNotes(ctx, store.ListOpenNotesParams{
 			ScopeID:       scopeID,
 			ConsoleFilter: filter,
+			Kind:          store.NoteKind(in.Kind),
 		})
 		if err != nil {
 			return nil, handlers.ConsoleCountWire{}, err

@@ -871,6 +871,10 @@ func (f *fakeRepository) ListVisibleRegions(_ context.Context, userID int64) (ma
 }
 
 // HiddenSensorIDs returns the f.hiddenSensors fixture for any non-zero caller.
+func (f *fakeRepository) ListVisibleSensors(_ context.Context, _ int64) (map[int64]VisibleSensor, error) {
+	return map[int64]VisibleSensor{}, nil
+}
+
 func (f *fakeRepository) HiddenSensorIDs(_ context.Context, userID int64) (map[int64]bool, error) {
 	out := map[int64]bool{}
 	if userID == 0 {

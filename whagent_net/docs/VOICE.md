@@ -238,14 +238,25 @@ format or voice picker.
 
 A recording also stops by itself once the speaker has finished talking, so
 speaking a prompt needs no second tap on the microphone. The browser reads
-the microphone's loudness about every 50 ms (`AUTO_STOP_SAMPLE_MS`); speech
-counts as heard once it stays above `AUTO_STOP_SPEECH_LEVEL` for about 300
-ms (`AUTO_STOP_SPEECH_MS`), and after that 2 seconds of continuous silence
-(`AUTO_STOP_SILENCE_MS`) ends the recording exactly as the Stop button does,
-with the status message "Recording stopped because you stopped speaking."
-Silence before any speech has been heard never stops a recording, so the
-5-minute limit and Stop and Cancel still apply. There is no setting:
-auto-stop is always on for recordings. The detector is
+the microphone's loudness about every 50 ms (`AUTO_STOP_SAMPLE_MS`) from an
+AudioContext created or resumed synchronously in the microphone click
+gesture, and retried on later gestures (`level_source.js` reports
+`isRunning()`; the recorder does not treat a suspended context's zeros as
+silence). The detector calibrates the room's noise floor from the first
+400 ms of the recording (`AUTO_STOP_CALIBRATION_MS`), then counts speech as
+RMS at or above `max(AUTO_STOP_SPEECH_LEVEL, floor * AUTO_STOP_NOISE_FACTOR)`
+(absolute floor about 0.006 RMS, ~-44 dBFS, and three times the calibrated
+noise floor). Speech counts as heard once 300 ms of it
+(`AUTO_STOP_SPEECH_MS`) falls within an 800 ms window
+(`AUTO_STOP_SPEECH_WINDOW_MS`), tolerating brief dropouts between syllables,
+and after that 2 seconds of continuous quiet (`AUTO_STOP_SILENCE_MS`) ends
+the recording exactly as the Stop button does, with the status message
+"Recording stopped because you stopped speaking." Silence before any speech
+has been heard never stops a recording, so the 5-minute limit and Stop and
+Cancel still apply. There is no setting: auto-stop is always on for
+recordings. `window.__whagentRecorder.getDiagnostics()` reports whether the
+level source is running, the calibrated floor, threshold and peak level for
+diagnosing a browser where auto-stop does not fire. The detector is
 `whagent_net/ui/voiceassets/auto_stop.js` and the browser loudness source is
 `whagent_net/ui/voiceassets/level_source.js`.
 
@@ -355,3 +366,87 @@ speech, and the status region says "Your browser blocked sound" with one
 reads the waiting replies in order; later replies then play without a tap.
 Turning the toggle on or pressing any play control also unlocks the element
 and clears that message.
+
+## Native route
+
+Measurements of one speech-to-speech route, taken before anything is built on
+it. The route is selected on these results plus two decisions by the product
+owner on 2027-01-02, marked in checks 1 and 6.
+
+Route: `elevenlabs/realtime-v1-mini`, pinned to ElevenLabs with no fallback,
+over OpenRouter Realtime (Alpha, `wss://openrouter.ai/api/alpha/realtime`).
+Measured 2027-01-02 (UTC) with synthetic speech: 17 runs, USD 0.438. Runs are
+made by `whagent_net/nativeprobe`; message shapes with audio and ids removed
+are in `whagent_net/llm/testdata/native/`, for the latest run of each scenario
+that connected. Run 17 was pinned to `openai` on purpose, to see a wrong pin refused; it
+never connected and cost nothing. Run 4 stopped when a reply did not finish
+within 30 s; its messages were not kept, so the cause is not recorded.
+
+| # | Check | Result | Runs |
+|---|---|---|---|
+| 1 | Model and provider confirmed before audio, no alternate | Accepted by decision. `session.created` names the model (`eleven_realtime_v1_mini`) before any audio. Nothing names the provider until the charge record, which said ElevenLabs in all 10 runs where it was kept (7-16). Pinning a provider that does not serve the model was refused (HTTP 404), so a pin is not bypassed. The owner accepts the pin as confirmation. | 3-17 |
+| 2 | Audio accepted while a reply plays | Met. Speech sent during a reply was transcribed and answered correctly in the 4 runs that recorded both. Runs 7 and 11 did not get a right answer; see "Asking again". | 7, 11-15 |
+| 3 | A reply can be interrupted | Met. `response.cancel` ended the reply in 64-93 ms with no audio after it, 6 of 6. | 7, 11-15 |
+| 4 | Both transcripts | Met. The speaker's words arrived 1-40 ms after the commit was acknowledged, in the runs whose messages were kept. The model's words came with its replies. | speaker: 6, 9, 10, 12-15; model: 5, 6, 9, 10, 12-15 |
+| 5 | Only offered tools, complete arguments | Met in one run. The offered tool was called with complete arguments in `response.function_call_arguments.done`. Asked for a tool that was not offered, the model declined. | 9 |
+| 6 | Required privacy in force | **Waived by decision, not proven.** Zero retention is not required for this route. It was off for the test key (`data_policy.zdr_required.other` was false in `GET /api/v1/key`), so the provider may keep audio and words. An agent that requires zero retention cannot use this route. | none |
+| 7 | Account guardrails apply | Met for the one limit on this key: with a USD 1 budget it was refused a connection (HTTP 403). Other guardrails are not tested. | 1, 2 |
+| 8 | Nothing generated until asked; refused speech kept out | Met, by clearing before commit or by using a new connection. Each was tried once. See "Refusing speech". | 6, 10 |
+| 9 | One traceable charge per connection | Met for normal, interrupted and idle connections. See "Charges". | 3-16 |
+| 10 | Closing stops billing | Met, with a tail after some interruptions. See "Charges". | 7-16 |
+
+### Refusing speech
+
+With `turn_detection` null the model generated nothing for three seconds
+after a commit, until `response.create`.
+
+Each of these was tried once:
+
+- `input_audio_buffer.clear` before the commit works: the words did not reach
+  a later reply.
+- After a commit, speech cannot be taken back. `conversation.item.delete`
+  returns `not_implemented`, and the words reached the next reply. Decide
+  before committing, or close the connection before the next reply.
+- A new connection accepts earlier messages as text, from both sides, and
+  uses them.
+
+### Asking again
+
+After a cancelled reply, the first `response.create` was dropped without an
+error in all 4 runs that recorded it (12-15), and a second request worked each
+time. Run 11 sent one request, got no reply and timed out. In run 7 the one
+request was answered, but not with the right answer. The cause is unknown;
+leaving out `conversation.item.truncate` (runs 13 and 15) made no difference. A
+client must wait for `response.created` and ask again when it does not come.
+
+### Charges
+
+- `openrouter.session.started` carries a `session_id`. `GET
+  /api/v1/generation?id=<session_id>` returns one record for the connection
+  with its total cost and billed milliseconds. How fast it appears was not
+  measured: the first successful lookups were between 11 s and 2 min 31 s after
+  a run began, which only bounds the delay.
+- The charges of all 17 runs add up to the key's own usage total: both read USD
+  0.438237 at 05:20:20 UTC, over seven minutes after the last connection
+  closed. The key's total can lag: before runs 6-11 and 13-15 it still
+  missed one or more earlier charges.
+- Price: USD 0.08 per minute, billed by the millisecond, plus a small token
+  charge. Idle time costs the same as speech: 75.8 s of silence was USD 0.101.
+- Billing ran about 0.1 s past the close in 5 of the 10 runs measured (7-10 and
+  16), and about 3.1 s past it in the other 5 (11-15). Those 5 had cancelled a
+  reply. So had run 7, which had no such tail; the difference is not explained.
+  The live
+  `openrouter.session.cost` estimate does not include this.
+
+### Limits and timing
+
+- First audio came 259-287 ms after the commit was acknowledged, in the 4 kept
+  replies to speech that were asked for at once (3 in run 6, 1 in run 10). Left
+  out: a reply held back 3 s on purpose (run 6, 3464 ms), two whose first
+  request was dropped (runs 14 and 15, about 4270 ms), and run 9, whose reply
+  began with a tool call (507 ms). None of this includes the
+  time to notice that the speaker has stopped.
+- Opening a connection took 1.2-4.0 s.
+- Audio in and out was 24 kHz 16-bit mono PCM.
+- The session reports a maximum of 600 seconds. OpenRouter's documents say 30
+  minutes, and 5 minutes for an idle connection. None of these was reached.

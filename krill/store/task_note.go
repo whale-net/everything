@@ -59,6 +59,11 @@ const (
 	// expensive later" statement; the rendered capability map shows it under
 	// that capability. Only meaningful against a feature entity.
 	NoteKindCheapExpensiveLater NoteKind = "cheap-expensive-later"
+
+	// NoteKindDeploy records a deployment need (a new deployable app, env
+	// variable or secret) against a task for the operator; it never gates
+	// claim, advance or milestone status.
+	NoteKindDeploy NoteKind = "deploy"
 )
 
 // validNoteKinds is the set validateNoteKind checks against -- the Go-layer
@@ -69,6 +74,7 @@ var validNoteKinds = map[NoteKind]bool{
 	NoteKindComment:   true,
 
 	NoteKindCheapExpensiveLater: true,
+	NoteKindDeploy:              true,
 }
 
 // ErrUnknownNoteKind is RecordNote's named, loud rejection of a Kind outside

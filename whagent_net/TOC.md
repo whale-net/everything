@@ -18,7 +18,8 @@ Temporal session workflows, MCP surface, and an embeddable session UI.
 - [`ENV.md`](ENV.md) — Environment variables for all four M1 binaries
   (`migrate`, `api`, `worker`, `mcp`).
 - [`docs/VOICE.md`](docs/VOICE.md) — Speech cost records (`speech_usage`),
-  transcription, and the cost page's unknown-cost handling.
+  transcription, the cost page's unknown-cost handling, and measurements of
+  the candidate native speech route (`nativeprobe/`).
 - [`docs/INTEGRATING.md`](docs/INTEGRATING.md) — The two-layer
   authorization model (`required_role` on the caller vs. per-user checks
   in the domain MCP) and checklists for adding a domain MCP server or a

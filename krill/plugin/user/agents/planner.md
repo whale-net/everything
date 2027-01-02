@@ -98,7 +98,8 @@ event with `signoff_status: approved`, plus the Milestone id:
 
 ## System-validator findings
 
-For each finding that is new work, `create_task` as in step 3 (cite the finding
+Deploy notes are not findings: create no task from one and leave its status
+alone. For each finding that is new work, `create_task` as in step 3 (cite the finding
 in the body; never a `depends_on` edge to it), then
 `transition_note_lifecycle {note_id, status: "closed"}` on the finding's note
 once the follow-up exists.
@@ -109,9 +110,13 @@ once the follow-up exists.
 `kind: "scope-note", status: "noted"`. To action one now: `create_task` for the
 follow-up plus `transition_note_lifecycle {status: "closed"}`. To defer:
 `transition_note_lifecycle {status: "carried-over"}` or `{status: "deferred"}`.
+Deploy notes (`kind: "deploy"`) are not scope notes: leave them open.
 
 ## Rules
 
+- When a planned task will introduce a deployment need, `record_note {task_id,
+  kind: "deploy", body}` on it (`krill/plugin/user/CONVENTIONS.md`, "Deploy
+  notes").
 - Declare a dependency only on a task that already exists, and add an edge for
   whatever a breaking change needs to land first.
 - Keep each task self-contained: a worker executes its phase from `task.body`

@@ -16,6 +16,8 @@ const (
 	NeedsAttentionMilestoneQueryParam = "milestone_id"
 	// NeedsAttentionReasonQueryParam filters by escalation reason (Escalated tab only).
 	NeedsAttentionReasonQueryParam = "reason"
+	// NeedsAttentionKindQueryParam filters by note kind (Open notes tab only).
+	NeedsAttentionKindQueryParam = "kind"
 )
 
 // Needs attention page: the tab strip and the one results region every tab
@@ -79,6 +81,12 @@ type NeedsAttentionFilterBar struct {
 
 	// ShowReason reveals the reason select; only escalated rows carry a reason.
 	ShowReason bool
+
+	// Kinds are the kind select's options, "All kinds" first.
+	Kinds []NeedsAttentionFilterOption
+
+	// ShowKind reveals the kind select; only Open notes rows carry a kind.
+	ShowKind bool
 
 	// Notice explains, on Open notes, that a milestone filter excludes notes on
 	// spec-axis entities, which have no delivery container.
@@ -155,6 +163,19 @@ templ needsAttentionFilterBar(d NeedsAttentionData) {
 					aria-label="Reason" data-krill="needs-attention-reason-select">
 					for _, o := range d.Filter.Reasons {
 						<option value={ o.Value } selected?={ o.Selected } data-krill-reason-option={ o.Value }>
+							{ o.Label }
+						</option>
+					}
+				</select>
+			</label>
+		}
+		if d.Filter.ShowKind {
+			<label class="fieldset">
+				<span class="fieldset-legend">Kind</span>
+				<select name={ NeedsAttentionKindQueryParam } class="select select-sm"
+					aria-label="Kind" data-krill="needs-attention-kind-select">
+					for _, o := range d.Filter.Kinds {
+						<option value={ o.Value } selected?={ o.Selected } data-krill-kind-option={ o.Value }>
 							{ o.Label }
 						</option>
 					}

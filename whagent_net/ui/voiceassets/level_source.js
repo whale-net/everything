@@ -6,6 +6,15 @@
 // 2048 samples is ~43-46 ms at the 44.1-48 kHz rates browsers use.
 const WINDOW_SAMPLES = 2048;
 const SILENT_GAIN = 0;
+// Retry resume() on later gestures when autoplay policy kept the context
+// suspended when the recorder was created outside a click gesture.
+const UNLOCK_EVENTS = [
+  "pointerdown",
+  "mousedown",
+  "touchstart",
+  "keydown",
+  "click",
+];
 
 function resolveAudioContext(options) {
   if (options && typeof options.AudioContext === "function") {
@@ -16,29 +25,94 @@ function resolveAudioContext(options) {
   return typeof ctor === "function" ? ctor : null;
 }
 
+function resolveDocument(options) {
+  if (options && options.document) return options.document;
+  if (typeof globalThis === "undefined") return null;
+  return globalThis.document || null;
+}
+
 /**
- * Returns { sample(), close() } for a recording stream, or null when the
- * browser cannot build the analyser (recording then runs without auto-stop).
+ * Returns { sample(), isRunning(), close() } for a recording stream, or null
+ * when the browser cannot build the analyser (recording then runs without
+ * auto-stop). `options.context` reuses an AudioContext already unlocked on
+ * the click gesture; otherwise one is built from `options.AudioContext`.
  */
 export function createLevelSource(stream, options = {}) {
+  if (!stream) return null;
   const AudioContextCtor = resolveAudioContext(options);
-  if (!AudioContextCtor || !stream) return null;
+  const providedContext = options.context || null;
+  if (!providedContext && !AudioContextCtor) return null;
   let context = null;
   let source = null;
   let analyser = null;
   let gain = null;
   let buffer = null;
   let closed = false;
-  try {
-    context = new AudioContextCtor();
-    if (context.state === "suspended" && typeof context.resume === "function") {
+  let gestureDocument = null;
+  let onGesture = null;
+
+  function resumeContext() {
+    if (closed || !context) return;
+    if (context.state === "running" || context.state === "closed") return;
+    if (typeof context.resume !== "function") return;
+    try {
+      const pending = context.resume();
+      if (pending && typeof pending.catch === "function") {
+        pending.catch(() => {});
+      }
+    } catch {
+      // A suspended context reports zero levels until a later gesture resumes.
+    }
+  }
+
+  function detachGestureListeners() {
+    if (!gestureDocument || !onGesture) return;
+    for (const name of UNLOCK_EVENTS) {
       try {
-        const resumed = context.resume();
-        if (resumed && typeof resumed.catch === "function") resumed.catch(() => {});
+        gestureDocument.removeEventListener(name, onGesture, true);
       } catch {
-        // A suspended context still reports zero levels until it resumes.
+        // ignore
       }
     }
+    gestureDocument = null;
+    onGesture = null;
+  }
+
+  function isRunning() {
+    return !closed && context !== null && context.state === "running";
+  }
+
+  function closeContext() {
+    if (context && typeof context.close === "function") {
+      try {
+        context.close();
+      } catch {
+        // Closing the context is best-effort.
+      }
+    }
+  }
+
+  try {
+    context = providedContext || new AudioContextCtor();
+    onGesture = () => {
+      resumeContext();
+    };
+    gestureDocument = resolveDocument(options);
+    if (
+      gestureDocument &&
+      typeof gestureDocument.addEventListener === "function"
+    ) {
+      for (const name of UNLOCK_EVENTS) {
+        try {
+          gestureDocument.addEventListener(name, onGesture, true);
+        } catch {
+          // ignore
+        }
+      }
+    } else {
+      gestureDocument = null;
+    }
+    resumeContext();
     source = context.createMediaStreamSource(stream);
     analyser = context.createAnalyser();
     analyser.fftSize = WINDOW_SAMPLES;
@@ -51,19 +125,16 @@ export function createLevelSource(stream, options = {}) {
     gain.connect(context.destination);
     buffer = new Float32Array(analyser.fftSize);
   } catch {
-    if (context && typeof context.close === "function") {
-      try {
-        context.close();
-      } catch {
-        // ignore
-      }
-    }
+    detachGestureListeners();
+    closeContext();
+    context = null;
     return null;
   }
 
   return {
     sample() {
       if (closed || !analyser || !buffer) return 0;
+      if (!isRunning()) return 0;
       try {
         analyser.getFloatTimeDomainData(buffer);
       } catch {
@@ -75,9 +146,11 @@ export function createLevelSource(stream, options = {}) {
       }
       return Math.sqrt(sum / buffer.length);
     },
+    isRunning,
     close() {
       if (closed) return;
       closed = true;
+      detachGestureListeners();
       for (const [node, method] of [
         [source, "disconnect"],
         [analyser, "disconnect"],

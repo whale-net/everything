@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -18,9 +20,20 @@ type TokenConfig struct {
 	LoginVhost       string // vhost boards connect to; "" means the broker default
 }
 
+// A board ID is spliced into broker permission patterns, so it may only hold
+// characters with no meaning there. The length is the firmware's device_id limit.
+var deviceIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,31}$`)
+
+var errInvalidDeviceID = errors.New("invalid device ID")
+
+func validDeviceID(id string) bool { return deviceIDPattern.MatchString(id) }
+
 // mintToken builds a minimal JWT for the device: scopes confine it to its
 // own topics and subscription queues.
 func mintToken(ctx context.Context, sg Signer, cfg TokenConfig, deviceID string, now time.Time) (string, time.Time, error) {
+	if !validDeviceID(deviceID) {
+		return "", time.Time{}, errInvalidDeviceID
+	}
 	exp := now.Add(TokenTTL)
 	rs := cfg.ResourceServerID
 	topic := cfg.Vhost + "/amq.topic/leaflab." + deviceID + ".*"

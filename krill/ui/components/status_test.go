@@ -385,3 +385,23 @@ func TestDesignSessionBlockingCountStyle_IsTheErrorVariant(t *testing.T) {
 	assert.False(t, style.Soft,
 		"the blocking count is a stated fact about the session, not a tinted warning about it")
 }
+
+func TestNoteKindStyle_DeployKindHasItsOwnBadge(t *testing.T) {
+	// A deploy note must render distinctly from every other known kind and
+	// must not fall through to the unknown-kind fallback.
+	deploy := NoteKindStyle("deploy")
+	assert.NotEqual(t, StatusStyle{htmxui.BadgeNeutral, htmxui.BadgeSizeSM, false}, deploy,
+		"deploy must not fall through to the unknown-kind fallback")
+	for _, kind := range []string{"scope-note", "comment", "cheap-expensive-later"} {
+		assert.NotEqual(t, NoteKindStyle(kind), deploy, "deploy must render distinctly from %q", kind)
+	}
+}
+
+func TestNoteKindStyle_DeployCarriesNoSeverity(t *testing.T) {
+	// Note kinds are categories, so the deploy badge must not read as a
+	// success, warning or error.
+	variant := NoteKindStyle("deploy").Variant
+	assert.NotEqual(t, htmxui.BadgeSuccess, variant)
+	assert.NotEqual(t, htmxui.BadgeWarning, variant)
+	assert.NotEqual(t, htmxui.BadgeError, variant)
+}

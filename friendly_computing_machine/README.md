@@ -78,6 +78,19 @@ Manual end-to-end check against a dev Keycloak: open
 `slackkeycloakidentity` row now holds your `(iss, sub)`. See
 [ARCHITECTURE.md](ARCHITECTURE.md) for the full flow.
 
+## Postgres tests
+Most FCM tests use in-memory SQLite. Tests that need a real server (row locks, triggers, migrations) are tagged `fcm-postgres` and read `FCM_TEST_POSTGRES_URL`, a superuser URL of a throwaway Postgres server. Each test creates and drops its own database there. Without the variable they skip; with `FCM_TEST_POSTGRES_REQUIRED=1` they fail instead.
+
+Run them against a local container:
+```bash
+docker run -d --rm --name fcm-pg -e POSTGRES_USER=dbtest -e POSTGRES_PASSWORD=dbtest \
+  -e POSTGRES_DB=dbtest -p 5434:5432 postgres:16-alpine
+export FCM_TEST_POSTGRES_URL='postgresql://dbtest:dbtest@localhost:5434/dbtest?sslmode=disable'
+bazel test --test_env=FCM_TEST_POSTGRES_URL --test_env=FCM_TEST_POSTGRES_REQUIRED=1 \
+  --test_tag_filters=fcm-postgres //friendly_computing_machine/tests/...
+docker rm -f fcm-pg
+```
+
 ## Slash commands
 - `/wai <prompt>` — AI answer grounded in the channel's recent `/wai` exchanges (genaitext), not in Slack channel messages.
 - `/wpoll` — opens a form to build a Simple Poll-style poll with vote buttons; `/wpoll "Question?" "Option 1" "Option 2" [anonymous] [limit N]` creates one inline. See [docs/poll.md](docs/poll.md).

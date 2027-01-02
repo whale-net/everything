@@ -22,7 +22,7 @@ import (
 type listEntityNotesInput struct {
 	EntityKind string `json:"entity_kind" jsonschema:"The spec-axis entity kind: one of product, feature_set, feature, requirement, load_bearing_decision."`
 	EntityID   string `json:"entity_id" jsonschema:"The entity's surrogate id, as a UUID string."`
-	Kind       string `json:"kind,omitempty" jsonschema:"Optional note kind filter (scope-note or comment)."`
+	Kind       string `json:"kind,omitempty" jsonschema:"Optional note kind filter (scope-note, comment, cheap-expensive-later or deploy)."`
 	Status     string `json:"status,omitempty" jsonschema:"Optional lifecycle status filter (noted, carried-over, deferred, closed)."`
 	BodyPrefix string `json:"body_prefix,omitempty" jsonschema:"Optional case-sensitive prefix the note body must start with."`
 	Limit      int    `json:"limit,omitempty" jsonschema:"Optional maximum number of notes to return."`

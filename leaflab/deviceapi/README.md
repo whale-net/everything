@@ -7,6 +7,8 @@ Device-facing HTTPS JSON service. Boards call it directly; it never serves opera
 - `POST /v1/token` `{device_id, credential}` — exchange the current credential (or the pending replacement, which this promotes, refusing the old one from then on) for a 24h broker login. When a dev firmware offer is queued or a release is approved the response carries `offer {build, sha256, size, url, url_expires_at}`; the `url` is a 15 minute presigned download URL (never logged); with neither the field is absent. When `MQTT_BROKER_HOST` is configured the response also carries the broker endpoint `mqtt_host`, `mqtt_port`, `mqtt_tls`, so a board needs no provisioned broker settings; otherwise all three are absent. See "Which offer" below.
 - `GET /.well-known/jwks.json`, `GET /healthz`
 
+`device_id` is 1-31 characters of `A-Z a-z 0-9 _ -`; any other value is `400 invalid request` on all three `POST` routes.
+
 ## Which offer
 
 Publishing a release offers nothing. An approved release is offered while its approval is pending, it is not withdrawn, the approver still owns the board, and the release is promoted to this environment or the board's latest report has dev updates on (`leaflab/ARCHITECTURE.md`, "Promotion gate"); `sha256` and `size` describe the payload, `url` serves the whole signed image.

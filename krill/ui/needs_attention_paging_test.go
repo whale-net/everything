@@ -165,6 +165,9 @@ func (s *pagingNeedsAttentionTasks) ListCancelledTasks(_ context.Context, p stor
 func (s *pagingNeedsAttentionTasks) ListOpenNotes(_ context.Context, p store.ListOpenNotesParams) (store.Page[store.OpenNoteRow], error) {
 	s.record(&s.lists, needsAttentionTabNotes, p.Filters(), p.ProductID)
 	rows := pagingByContainer(s.notes, p.MilestoneID, pagingNoteContainer)
+	if p.Kind != "" {
+		rows = pagingNotesByKind(rows, p.Kind)
+	}
 	page, err := pagingSlice(p.ScopeID, p.Filters(), p.Page, rows,
 		func(r store.OpenNoteRow) uuid.UUID { return r.NoteID },
 		func(r store.OpenNoteRow) string { return r.CreatedAt.UTC().Format(time.RFC3339Nano) })
@@ -209,7 +212,23 @@ func (s *pagingNeedsAttentionTasks) CountCancelledTasks(_ context.Context, p sto
 
 func (s *pagingNeedsAttentionTasks) CountOpenNotes(_ context.Context, p store.ListOpenNotesParams) (int, error) {
 	s.record(&s.counts, needsAttentionTabNotes, p.Filters(), p.ProductID)
-	return len(pagingByContainer(s.notes, p.MilestoneID, pagingNoteContainer)), nil
+	rows := pagingByContainer(s.notes, p.MilestoneID, pagingNoteContainer)
+	if p.Kind != "" {
+		rows = pagingNotesByKind(rows, p.Kind)
+	}
+	return len(rows), nil
+}
+
+// pagingNotesByKind keeps only notes of the one kind the filter names -- the
+// store's `tn.kind = $n` narrowing, miniatured.
+func pagingNotesByKind(rows []store.OpenNoteRow, kind store.NoteKind) []store.OpenNoteRow {
+	out := make([]store.OpenNoteRow, 0, len(rows))
+	for _, row := range rows {
+		if row.Kind == kind {
+			out = append(out, row)
+		}
+	}
+	return out
 }
 
 // seed fills every queue: three rows under the filter milestone, one under
@@ -240,8 +259,17 @@ func (s *pagingNeedsAttentionTasks) seed() {
 	}
 	s.cancelled = append(s.cancelled, pagingCancelledRow("cancelled other", out))
 
-	for _, body := range []string{"note one", "note two", "note three"} {
-		s.notes = append(s.notes, pagingNoteRow(body, in))
+	for _, n := range []struct {
+		body string
+		kind store.NoteKind
+	}{
+		{"note one", store.NoteKindDeploy},
+		{"note two", store.NoteKindDeploy},
+		{"note three", store.NoteKindScopeNote},
+	} {
+		row := pagingNoteRow(n.body, in)
+		row.Kind = n.kind
+		s.notes = append(s.notes, row)
 	}
 	s.notes = append(s.notes, pagingNoteRow("note other", out))
 	s.notes = append(s.notes, pagingEntityNoteRow("a spec-entity note"))
