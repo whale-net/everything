@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 
@@ -52,6 +53,10 @@ type exportQueryParams struct {
 	VisibleBoards []VisibleBoard
 	// HiddenSensorIDs are the caller's sensors retired before their ownership began.
 	HiddenSensorIDs []int64
+	// VisibleSensors are the sensors the caller reaches only through a
+	// household location share (M17-05); each contributes only readings inside
+	// its location window and their placement must be recorded there too.
+	VisibleSensors []VisibleSensor
 	// OwnedRegions supply location paths and owner names. Regions absent from
 	// this set are reported as empty location columns.
 	OwnedRegions []VisibleRegion
@@ -342,13 +347,18 @@ func (s *LeafLabAPIServer) ExportReadings(req *pb.ExportReadingsRequest, stream 
 	if err != nil {
 		return fail("error", status.Errorf(codes.Internal, "list visible regions: %v", err))
 	}
+	allLocationSensors, err := s.repo.ListVisibleSensors(ctx, readerID)
+	if err != nil {
+		return fail("error", status.Errorf(codes.Internal, "list visible sensors: %v", err))
+	}
 	hidden, err := s.repo.HiddenSensorIDs(ctx, readerID)
 	if err != nil {
 		return fail("error", status.Errorf(codes.Internal, "list hidden sensors: %v", err))
 	}
 	canSeeSensor := func(sensorID, boardID int64) bool {
-		_, ok := visibleBoards[boardID]
-		return ok && !hidden[sensorID]
+		_, onBoard := visibleBoards[boardID]
+		_, onLocation := allLocationSensors[sensorID]
+		return (onBoard && !hidden[sensorID]) || onLocation
 	}
 
 	var explicitSensors []querySensor
@@ -408,6 +418,29 @@ func (s *LeafLabAPIServer) ExportReadings(req *pb.ExportReadingsRequest, stream 
 		}
 	}
 	scopedBoards := scopedVisibleBoards(visibleBoards, includeShared, namedSharedBoards, namedSharedSensorBoards)
+	namedSharedRegions := map[int64]bool{}
+	for _, id := range regionIDs {
+		if r, ok := ownedRegions[id]; ok && r.Shared {
+			namedSharedRegions[id] = true
+		}
+	}
+	scopedLocationSensors := map[int64]VisibleSensor{}
+	for id, vs := range allLocationSensors {
+		if includeShared {
+			scopedLocationSensors[id] = vs
+			continue
+		}
+		if len(sensorIDs) > 0 && slices.Contains(sensorIDs, id) {
+			scopedLocationSensors[id] = vs
+			continue
+		}
+		for rid := range namedSharedRegions {
+			if vs.Limit != nil && slices.Contains(vs.Limit.RegionIDs, rid) {
+				scopedLocationSensors[id] = vs
+				break
+			}
+		}
+	}
 	selectedBoards := scopedBoards
 	switch {
 	case len(boardIDs) > 0:
@@ -418,9 +451,26 @@ func (s *LeafLabAPIServer) ExportReadings(req *pb.ExportReadingsRequest, stream 
 	case len(sensorIDs) > 0:
 		selectedBoards = map[int64]VisibleBoard{}
 		for _, sensor := range explicitSensors {
-			if canSeeSensor(sensor.SensorID, sensor.BoardID) {
-				selectedBoards[sensor.BoardID] = visibleBoards[sensor.BoardID]
+			if !canSeeSensor(sensor.SensorID, sensor.BoardID) {
+				continue
 			}
+			// A sensor reached only through a location share has no visible board.
+			if board, ok := visibleBoards[sensor.BoardID]; ok {
+				selectedBoards[sensor.BoardID] = board
+			}
+		}
+	}
+	selectedLocationSensors := map[int64]VisibleSensor{}
+	for id, vs := range scopedLocationSensors {
+		switch {
+		case len(boardIDs) > 0:
+			// A board filter does not select location-only sensors.
+		case len(sensorIDs) > 0:
+			if slices.Contains(sensorIDs, id) {
+				selectedLocationSensors[id] = vs
+			}
+		default:
+			selectedLocationSensors[id] = vs
 		}
 	}
 	selectedIDs := make([]int64, 0, len(selectedBoards))
@@ -441,8 +491,8 @@ func (s *LeafLabAPIServer) ExportReadings(req *pb.ExportReadingsRequest, stream 
 		}
 	}
 	sharedLeftOut := false
-	if !includeShared && len(boardIDs) == 0 && len(sensorIDs) == 0 {
-		sharedLeftOut, err = s.hasExcludedSharedQueryContent(ctx, visibleBoards, hidden, sensorTypes, regions, from, effectiveEnd)
+	if !includeShared && len(boardIDs) == 0 && len(sensorIDs) == 0 && len(namedSharedRegions) == 0 {
+		sharedLeftOut, err = s.hasExcludedSharedQueryContent(ctx, visibleBoards, allLocationSensors, hidden, sensorTypes, regions, from, effectiveEnd)
 		if err != nil {
 			return fail("error", status.Errorf(codes.Internal, "check shared content: %v", err))
 		}
@@ -457,6 +507,11 @@ func (s *LeafLabAPIServer) ExportReadings(req *pb.ExportReadingsRequest, stream 
 		return fail("resource_exhausted", status.Errorf(codes.ResourceExhausted, "maximum concurrent exports (%d) reached on this replica; please retry shortly", maxConcurrentExports))
 	}
 
+	selectedLocationIDs := make([]int64, 0, len(selectedLocationSensors))
+	for id := range selectedLocationSensors {
+		selectedLocationIDs = append(selectedLocationIDs, id)
+	}
+	sort.Slice(selectedLocationIDs, func(i, j int) bool { return selectedLocationIDs[i] < selectedLocationIDs[j] })
 	checkAccess := func() error {
 		current, err := s.repo.ListVisibleBoards(ctx, readerID)
 		if err != nil {
@@ -467,9 +522,23 @@ func (s *LeafLabAPIServer) ExportReadings(req *pb.ExportReadingsRequest, stream 
 				return status.Error(codes.PermissionDenied, "access to exported content ended")
 			}
 		}
+		currentLoc, err := s.repo.ListVisibleSensors(ctx, readerID)
+		if err != nil {
+			return status.Errorf(codes.Internal, "check export access: %v", err)
+		}
+		for _, id := range selectedLocationIDs {
+			if _, ok := currentLoc[id]; !ok {
+				return status.Error(codes.PermissionDenied, "access to exported content ended")
+			}
+		}
 		return nil
 	}
-	sw := newExportStreamWriter(stream, from, effectiveEnd, tzName, contentOwnersForBoards(selectedBoards), sharedLeftOut, checkAccess)
+	locationOwners := map[string]bool{}
+	for _, vs := range selectedLocationSensors {
+		locationOwners[vs.OwnerDisplayName] = true
+	}
+	owners := appendLocationOwners(contentOwnersForBoards(selectedBoards), locationOwners)
+	sw := newExportStreamWriter(stream, from, effectiveEnd, tzName, owners, sharedLeftOut, checkAccess)
 	var writer exportRowWriter
 	switch req.Format {
 	case pb.ExportFormat_EXPORT_FORMAT_CSV:
@@ -498,6 +567,9 @@ func (s *LeafLabAPIServer) ExportReadings(req *pb.ExportReadingsRequest, stream 
 	for _, id := range selectedIDs {
 		params.VisibleBoards = append(params.VisibleBoards, selectedBoards[id])
 	}
+	for _, id := range selectedLocationIDs {
+		params.VisibleSensors = append(params.VisibleSensors, selectedLocationSensors[id])
+	}
 	for id := range hidden {
 		params.HiddenSensorIDs = append(params.HiddenSensorIDs, id)
 	}
@@ -511,6 +583,9 @@ func (s *LeafLabAPIServer) ExportReadings(req *pb.ExportReadingsRequest, stream 
 			if board.Shared {
 				row.OwnerDisplayName = board.OwnerDisplayName
 			}
+		} else if vs, ok := selectedLocationSensors[row.SensorID]; ok {
+			row.AccessLevel = string(AccessView)
+			row.OwnerDisplayName = vs.OwnerDisplayName
 		}
 		if err := writer.WriteRow(row); err != nil {
 			return err
@@ -561,6 +636,27 @@ func (r *Repository) StreamExportReadings(ctx context.Context, params exportQuer
 	}
 	hiddenIDs := make([]int64, 0, len(params.HiddenSensorIDs))
 	hiddenIDs = append(hiddenIDs, params.HiddenSensorIDs...)
+	var locSensorIDs, locRegionIDs []int64
+	var locFroms, locTos []time.Time
+	for _, vs := range params.VisibleSensors {
+		if vs.Limit == nil {
+			continue
+		}
+		intervals, err := r.QueryRegionIntervals(ctx, vs.RootRegionIDs, vs.Limit.RegionIDs, params.From, params.To)
+		if err != nil {
+			return fmt.Errorf("query export location intervals: %w", err)
+		}
+		intervals = limitRegionIntervals(intervals, vs.Limit)
+		if len(params.Regions) > 0 {
+			intervals = intersectRegionIntervals(intervals, params.Regions)
+		}
+		for _, iv := range intervals {
+			locSensorIDs = append(locSensorIDs, vs.SensorID)
+			locRegionIDs = append(locRegionIDs, iv.RegionID)
+			locFroms = append(locFroms, iv.ValidFrom)
+			locTos = append(locTos, iv.ValidTo)
+		}
+	}
 	regionIDs := make([]int64, 0, len(params.OwnedRegions))
 	regionPaths := make([]string, 0, len(params.OwnedRegions))
 	regionOwners := make([]string, 0, len(params.OwnedRegions))
@@ -576,6 +672,21 @@ func (r *Repository) StreamExportReadings(ctx context.Context, params exportQuer
 	argIdx := 9
 
 	where := `sr.recorded_at >= $1 AND sr.recorded_at < $2 AND sr.sensor_id <> ALL($5::bigint[])`
+	if len(locSensorIDs) > 0 {
+		where += fmt.Sprintf(` AND (vb.board_id IS NOT NULL OR EXISTS (
+			SELECT 1
+			FROM unnest($%d::bigint[], $%d::bigint[], $%d::timestamptz[], $%d::timestamptz[])
+			  AS li(sensor_id, region_id, valid_from, valid_to)
+			WHERE sr.sensor_id = li.sensor_id
+			  AND sr.region_id = li.region_id
+			  AND sr.recorded_at >= li.valid_from
+			  AND sr.recorded_at < li.valid_to
+		))`, argIdx, argIdx+1, argIdx+2, argIdx+3)
+		args = append(args, locSensorIDs, locRegionIDs, locFroms, locTos)
+		argIdx += 4
+	} else {
+		where += ` AND vb.board_id IS NOT NULL`
+	}
 	if len(params.SensorIDs) > 0 {
 		where += fmt.Sprintf(" AND sr.sensor_id = ANY($%d::bigint[])", argIdx)
 		args = append(args, params.SensorIDs)
@@ -657,7 +768,7 @@ func (r *Repository) StreamExportReadings(ctx context.Context, params exportQuer
 			(NOT sr.valid)                            AS is_invalid
 		FROM sensor_reading sr
 		JOIN sensor s ON s.sensor_id = sr.sensor_id
-		JOIN unnest($3::bigint[], $4::timestamptz[]) AS vb(board_id, history_from)
+		LEFT JOIN unnest($3::bigint[], $4::timestamptz[]) AS vb(board_id, history_from)
 		  ON vb.board_id = s.board_id AND sr.recorded_at >= vb.history_from
 		JOIN board b ON b.board_id = s.board_id
 		JOIN sensor_type st ON st.sensor_type_id = s.sensor_type_id

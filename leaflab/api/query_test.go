@@ -71,6 +71,9 @@ func (f *fakeRepository) CountValidReadingsInRegions(context.Context, int64, tim
 func (f *fakeRepository) CountInvalidReadingsInRegions(context.Context, int64, time.Time, time.Time, []regionInterval) (uint32, error) {
 	return 0, nil
 }
+func (f *fakeRepository) LatestReadingAtInRegions(context.Context, int64, time.Time, time.Time, []regionInterval) (*time.Time, error) {
+	return nil, nil
+}
 func (f *fakeRepository) RawReadingsInRegions(context.Context, int64, time.Time, time.Time, []regionInterval) ([]ReadingPoint, error) {
 	return nil, nil
 }
@@ -530,6 +533,20 @@ func (q *queryFakeRepo) CountInvalidReadingsInRegions(_ context.Context, sensorI
 		return c, nil
 	}
 	return q.CountInvalidReadings(context.Background(), sensorID, from, to)
+}
+
+func (q *queryFakeRepo) LatestReadingAtInRegions(_ context.Context, sensorID int64, from, to time.Time, regions []regionInterval) (*time.Time, error) {
+	var latest *time.Time
+	for _, r := range q.readings[sensorID] {
+		if r.RecordedAt.Before(from) || !r.RecordedAt.Before(to) || !fakeMatchesRegion(r.RegionID, r.RecordedAt, regions) {
+			continue
+		}
+		if latest == nil || r.RecordedAt.After(*latest) {
+			at := r.RecordedAt
+			latest = &at
+		}
+	}
+	return latest, nil
 }
 
 func (q *queryFakeRepo) RawReadingsInRegions(_ context.Context, sensorID int64, from, to time.Time, regions []regionInterval) ([]ReadingPoint, error) {

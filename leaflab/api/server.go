@@ -114,6 +114,7 @@ type repositoryStore interface {
 	// shared visibility helpers in visibility.go (M12a: owner-only reads).
 	ListVisibleBoards(ctx context.Context, userID int64) (map[int64]VisibleBoard, error)
 	ListVisibleRegions(ctx context.Context, userID int64) (map[int64]VisibleRegion, error)
+	ListVisibleSensors(ctx context.Context, userID int64) (map[int64]VisibleSensor, error)
 	HiddenSensorIDs(ctx context.Context, userID int64) (map[int64]bool, error)
 	// RenameSensor is RenameSensor's own write path (FR4) -- SCD2
 	// close-and-open plus the NFR4 counter reset, one transaction; see
@@ -936,6 +937,13 @@ func (s *LeafLabAPIServer) GetSensorReadingHistory(ctx context.Context, req *pb.
 
 	v, err := s.visibleSensor(ctx, req.SensorId)
 	if err != nil {
+		loc, ok, locErr := s.visibleLocationSensor(ctx, req.SensorId)
+		if locErr != nil {
+			return nil, locErr
+		}
+		if ok {
+			return s.locationSensorReadingHistory(ctx, req, loc, from, to)
+		}
 		return nil, err
 	}
 	supportReq, supportActive, err := s.resolveSupportForRequest(ctx)
@@ -994,6 +1002,57 @@ func (s *LeafLabAPIServer) GetSensorReadingHistory(ctx context.Context, req *pb.
 		"excluded_invalid", history.ExcludedInvalidCount,
 		"capped", history.Capped,
 	)
+	return resp, nil
+}
+
+// locationSensorReadingHistory serves GetSensorReadingHistory for a sensor the
+// caller reaches only through a household location share (M17-05): only
+// readings recorded inside the shared location subtree within the ownership
+// and share window, never inferred-history matches.
+func (s *LeafLabAPIServer) locationSensorReadingHistory(ctx context.Context, req *pb.GetSensorReadingHistoryRequest, vs VisibleSensor, from, to time.Time) (*pb.GetSensorReadingHistoryResponse, error) {
+	from, to, ok := windowBounds(from, to, vs.Limit)
+	resp := &pb.GetSensorReadingHistoryResponse{
+		Points:           []*pb.ReadingPoint{},
+		PointCap:         historyPointCap,
+		OwnerDisplayName: vs.OwnerDisplayName,
+		AccessLevel:      string(AccessView),
+	}
+	if !ok {
+		return resp, nil
+	}
+	intervals, err := s.repo.QueryRegionIntervals(ctx, vs.RootRegionIDs, vs.Limit.RegionIDs, from, to)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "query location region intervals: %v", err)
+	}
+	intervals = limitRegionIntervals(intervals, vs.Limit)
+	if len(intervals) == 0 {
+		return resp, nil
+	}
+	points, err := s.repo.RawReadingsInRegions(ctx, req.SensorId, from, to, intervals)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "get sensor reading history: %v", err)
+	}
+	invalid, err := s.repo.CountInvalidReadingsInRegions(ctx, req.SensorId, from, to, intervals)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "get sensor reading history: %v", err)
+	}
+	capped := len(points) > historyPointCap
+	if capped {
+		points = points[len(points)-historyPointCap:]
+	}
+	resp.Capped = capped
+	resp.ExcludedInvalidCount = invalid
+	resp.Points = make([]*pb.ReadingPoint, 0, len(points))
+	for _, p := range points {
+		resp.Points = append(resp.Points, &pb.ReadingPoint{
+			RecordedAt: timestamppb.New(p.RecordedAt),
+			Value:      p.Value,
+		})
+	}
+	if capped && len(points) > 0 {
+		resp.CoveredFrom = timestamppb.New(points[0].RecordedAt)
+		resp.CoveredTo = timestamppb.New(points[len(points)-1].RecordedAt)
+	}
 	return resp, nil
 }
 
@@ -2234,6 +2293,14 @@ func (s *LeafLabAPIServer) GetRegionTree(ctx context.Context, req *pb.GetRegionT
 			return nil, status.Errorf(codes.NotFound, "region %d not found", req.RootRegionId)
 		}
 	}
+	// Locations shared with the caller's household are listed only with
+	// include_shared or a named shared location (M17-05).
+	includeShared := req.GetIncludeShared()
+	rootShared := req.RootRegionId != 0 && scope.regions[req.RootRegionId].Shared
+	sharedLeftOut, err := s.regionShareLeftOut(ctx, scope, req)
+	if err != nil {
+		return nil, err
+	}
 
 	sensorRows, err := s.visibleSensorRows(ctx, scope, nil)
 	if err != nil {
@@ -2252,6 +2319,9 @@ func (s *LeafLabAPIServer) GetRegionTree(ctx context.Context, req *pb.GetRegionT
 	nodes := make(map[int64]*pb.RegionTreeNode, len(scope.regions))
 	var roots []*pb.RegionTreeNode
 	for id, r := range scope.regions {
+		if r.Shared && !includeShared && !rootShared {
+			continue
+		}
 		if req.RootRegionId != 0 && !slices.Contains(r.PathIDs, req.RootRegionId) {
 			continue
 		}
@@ -2262,6 +2332,7 @@ func (s *LeafLabAPIServer) GetRegionTree(ctx context.Context, req *pb.GetRegionT
 			InclusiveSensorCount: directCounts[id], // seed; descendant counts folded in below
 			OwnerDisplayName:     r.OwnerDisplayName,
 			FullPath:             r.Path,
+			AccessLevel:          string(r.AccessLevel),
 		}
 	}
 	for id, node := range nodes {
@@ -2301,7 +2372,7 @@ func (s *LeafLabAPIServer) GetRegionTree(ctx context.Context, req *pb.GetRegionT
 		}
 		s.logger.Info("region tree filtered by name",
 			"root_region_id", req.RootRegionId, "regions", len(nodes), "matches", len(matches))
-		return &pb.GetRegionTreeResponse{Regions: matches}, nil
+		return &pb.GetRegionTreeResponse{Regions: matches, SharedLeftOut: sharedLeftOut}, nil
 	}
 
 	if supportActive {
@@ -2315,7 +2386,7 @@ func (s *LeafLabAPIServer) GetRegionTree(ctx context.Context, req *pb.GetRegionT
 	}
 	s.logger.Info("region tree fetched",
 		"root_region_id", req.RootRegionId, "regions", len(nodes), "roots", len(roots))
-	return &pb.GetRegionTreeResponse{Regions: roots}, nil
+	return &pb.GetRegionTreeResponse{Regions: roots, SharedLeftOut: sharedLeftOut}, nil
 }
 
 // safeDeref returns *p, or 0 when p is nil -- a nil parent_region_id

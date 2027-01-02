@@ -1199,6 +1199,10 @@ message GetRegionTreeRequest {
   // all matching regions are returned flat (none preferred), with an empty
   // list when nothing matches.
   string name_query = 2;
+  // Also return the locations shared with the caller's household (M17-05).
+  // False covers owned locations only unless root_region_id names a shared
+  // location or one of its descendants.
+  bool include_shared = 3;
 }
 
 // RegionTreeNode is one region in the tree view. Nesting depth is unbounded
@@ -1219,6 +1223,9 @@ message RegionTreeNode {
   string owner_display_name = 6;
   // Full slash-separated location path from the tree root (v_region_path semantics).
   string full_path = 7;
+  // The caller's access level to this location: "change" for an owned one,
+  // "view" for one shared with the caller's household (M17-05).
+  string access_level = 8;
 }
 
 message GetRegionTreeResponse {
@@ -1226,6 +1233,9 @@ message GetRegionTreeResponse {
   // (alphabetically ordered) when the request drilled into nothing, or the
   // single drilled-into region when root_region_id was non-zero.
   repeated RegionTreeNode regions = 1;
+  // True when locations shared with the caller's household exist but were
+  // left out because include_shared was not set (M17-05).
+  bool shared_left_out = 2;
 }
 
 // -- M7a: firmware releases ---------------------------------------------------

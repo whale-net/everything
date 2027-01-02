@@ -44,6 +44,13 @@ var (
 	ErrCallEnded        = errors.New("calling/store: call has already ended")
 )
 
+// Refusals and input errors from setting the whagent-net session id.
+var (
+	ErrSessionIDEmpty      = errors.New("calling/store: session id is empty")
+	ErrSessionIDAlreadySet = errors.New("calling/store: session id already set")
+	ErrSessionIDAfterDial  = errors.New("calling/store: session id set after dial claim")
+)
+
 // admissionLockKey serialises admission and the stop switch, so starts made
 // at the same moment cannot together pass a limit, and a stop cannot land
 // between an admission's check and its insert.

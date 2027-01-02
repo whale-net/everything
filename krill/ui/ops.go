@@ -87,8 +87,9 @@ func (app *App) writeConsoleQueryError(w http.ResponseWriter, r *http.Request, t
 }
 
 // consoleQueryError maps a store error to a status and operator message. Any
-// rejected token is a 400 with one wording; other failures are 500. Shared by
-// every response shape so the mapping cannot diverge.
+// rejected token or unknown note kind is a 400 with one wording; other
+// failures are 500. Shared by every response shape so the mapping cannot
+// diverge.
 func consoleQueryError(err error) (int, string) {
 	switch {
 	case errors.Is(err, store.ErrTokenScopeMismatch),
@@ -97,6 +98,9 @@ func consoleQueryError(err error) (int, string) {
 		// Name the bad input, not the store's package path.
 		return http.StatusBadRequest,
 			"This page's page_token is not valid for this view. Reload the view to start from the first page."
+	case errors.Is(err, store.ErrUnknownNoteKind):
+		return http.StatusBadRequest,
+			"kind: unknown note kind. Reload the view to start from the first page."
 	default:
 		logger.Error("failed to load an ops console view", "error", err)
 		return http.StatusInternalServerError, "Failed to load console data. Try again."
@@ -364,13 +368,14 @@ func (app *App) handleCancelledTasks(w http.ResponseWriter, r *http.Request) {
 
 // open-notes view
 
-// openNotesResults reads one page of task notes still in an open status.
-func (app *App) openNotesResults(ctx context.Context, filter store.ConsoleFilter, page store.PageParams, selfPath string) (pages.NotesData, error) {
+// openNotesResults reads one page of task notes still in an open status;
+// kind narrows to one note kind, and empty keeps every kind.
+func (app *App) openNotesResults(ctx context.Context, filter store.ConsoleFilter, kind store.NoteKind, page store.PageParams, selfPath string) (pages.NotesData, error) {
 	scopeID, err := app.soleScopeID(ctx)
 	if err != nil {
 		return pages.NotesData{}, err
 	}
-	result, err := app.tasks.ListOpenNotes(ctx, store.ListOpenNotesParams{ScopeID: scopeID, ConsoleFilter: filter, Page: page})
+	result, err := app.tasks.ListOpenNotes(ctx, store.ListOpenNotesParams{ScopeID: scopeID, ConsoleFilter: filter, Kind: kind, Page: page})
 	if err != nil {
 		return pages.NotesData{}, err
 	}
@@ -396,7 +401,7 @@ func (app *App) handleOpenNotes(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	d, err := app.openNotesResults(r.Context(), store.ConsoleFilter{}, page, opsSelfPath(r))
+	d, err := app.openNotesResults(r.Context(), store.ConsoleFilter{}, "", page, opsSelfPath(r))
 	if err != nil {
 		app.writeOpsQueryError(w, r, err)
 		return
