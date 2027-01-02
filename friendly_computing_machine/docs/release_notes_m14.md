@@ -129,3 +129,53 @@ answered by its owner until it ends.
 Retiring the agent (`retire_agent`) stops new sessions permanently — the `agent_id` cannot be
 reused — while existing sessions keep running. If rolling back past part 1, part 1's warning
 about unlinking channels linked to agents with tools applies.
+
+## Part 3: the queue agent joins and declines for the person
+
+### What changes
+
+- The queue agent can join a queue for the person, now or with an arrival time of 1 to 180
+  minutes and an optional note, and can decline one. Its allowed tools are `list_queues`,
+  `join_queue` and `decline_queue`. Its system prompt asks which queue when more than one could
+  be meant, repeats each recorded answer, and does not act on a note written by someone else.
+- FCM's `mcp` gains the `join_queue` and `decline_queue` tools. `web` serves the answers at
+  `POST /internal/queue/v1/queues/join` and `/queues/decline` behind the same service credential.
+  A repeated call with the same key has one effect.
+- The queue message updates as the matching button press would. An agent's note shows in Slack as
+  plain text: mention codes notify nobody and link codes are not links.
+- **The database.** The Alembic migration `e2f4a6b8c0d1` (after part 1's `d9e1f3a5c7b2`) is
+  additive. It adds `eta_note_plain` to `fcm.ping_queue_signup` (boolean, default false) and
+  creates `fcm.queue_tool_call`, which keeps each repeat-safe key's first result. Nothing is
+  removed or rewritten. Check whether this release applies it: if
+  `SELECT version_num FROM public.alembic_version;` still shows `d9e1f3a5c7b2`, the migration job
+  applies it with this release; if it shows `e2f4a6b8c0d1`, the previous release already ran it.
+- No new environment variable and no new Slack scope.
+
+### Release order
+
+1. Part 1 must already be live: the queue message redraw and its 20-second schedule are part 1's.
+2. Deploy FCM with the migration (if it is not yet applied), `mcp` and `web`. Check with the
+   first step of [queue_agent.md](queue_agent.md) "Updating the agent to answer".
+3. Make sure whagent-net runs a release that sends the repeat-safe key with each join and
+   decline. Without it, those calls are refused.
+4. Update `fcm-queue-helper` with `UpdateAgent`: the three tools, the new system prompt from
+   `whagent_net/config/agents.yaml`, and this environment's `server_url`. Do this last, so the
+   agent is not offered tools its tool server does not yet serve. See
+   [queue_agent.md](queue_agent.md) "Updating the agent to answer".
+5. Run the answer proof in [queue_agent.md](queue_agent.md), "Prove answering".
+
+### Rollback
+
+- Change the agent first: send back the list-only definition (see "Stop only joining and
+  declining" in [queue_agent.md](queue_agent.md)). Then roll back FCM. If FCM goes back first, the
+  agent is still offered `join_queue` and `decline_queue`, which the tool server no longer serves.
+- A session already running keeps the definition it started with. Once `mcp` no longer serves
+  the two tools, its join and decline calls fail and nothing is written.
+- No database step is needed. Leave the migration in place: the earlier release does not use the
+  new table. Do not downgrade the migration to roll back the application. A downgrade
+  drops `fcm.queue_tool_call`, with every recorded repeat-safe key, and drops `eta_note_plain`.
+- Rows this release writes carry `eta_note_plain`. A release from before the plain-text change
+  ignores that flag and shows an agent's note with Slack formatting, so mention and link codes in
+  the note take effect in the channel.
+- If rolling back past part 1, part 1's warning about channels linked to agents with tools
+  applies.

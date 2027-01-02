@@ -45,8 +45,8 @@ The Go tool server at `friendly_computing_machine/mcp`, released as `mcp`
 in dev it is `friendly-computing-machine-mcp-dev-service`; `FCM_MCP_AUDIENCE`
 must be that Service's address, trailing slash included (dev:
 `http://friendly-computing-machine-mcp-dev-service.<namespace>.svc.cluster.local:8000/`).
-It verifies whagent-net tokens and reads queue data only through FCM's Python
-queue API (`FCM_QUEUE_API_URL`), for the verified person. It has no database or
+It verifies whagent-net tokens and reads queue data, and records join and decline answers, only
+through FCM's Python queue API (`FCM_QUEUE_API_URL`), for the verified person. It has no database or
 Slack access. It refuses to start and names any missing required setting.
 
 | Variable | Required | Purpose | Must match |
@@ -182,14 +182,14 @@ never posted.
 
 ## Queue API for the Go tool server (`web run`)
 
-The tool server reads queue data only through this API, under `/internal/queue/v1/`. Keep `/internal/` off the public ingress.
+The tool server reads queue data, and records join and decline answers, only through this API, under `/internal/queue/v1/`. Keep `/internal/` off the public ingress.
 
 | Variable | Required | Read by | Purpose |
 |---|---|---|---|
 | `FCM_QUEUE_API_ENABLED` | no (default off) | `web` | Set to `true` to mount the queue API. |
 | `FCM_QUEUE_API_TOKEN` | yes when `FCM_QUEUE_API_ENABLED` is true | `web` | Service credential the tool server presents as `Authorization: Bearer <token>`. Must equal the tool server's `FCM_QUEUE_API_TOKEN`. Empty or missing: `web run` refuses to start and names it. |
 
-Every call must carry the acting person in the `sub_iss` and `sub` headers, taken from the verified whagent-net token. `agent_id` and `whagent_session_id` headers are optional and used for logs only. Person values in a body or query string are ignored.
+Every call must carry the acting person in the `X-Acting-Sub-Iss` and `X-Acting-Sub` headers, taken from the verified whagent-net token. `X-Acting-Agent-Id` and `X-Whagent-Session-Id` are optional and used for logs only. Person values are never read from a body or query string, and the join and decline routes refuse a body with any field other than `queue`, `idempotency_key`, `arrival_minutes` and `note` (decline takes no arrival or note).
 
 ## RabbitMQ connection
 
