@@ -511,6 +511,18 @@ py_test(
     deps = ["//friendly_computing_machine/src:fcm_lib"],
 )
 
+# Queue references and queue visibility/resolution: row answers, Slack membership fallback (SQLite-backed, fake Slack client).
+py_test(
+    name = "test_queue_access",
+    size = "small",
+    srcs = [
+        "conftest.py",
+        "ping/test_queue_access.py",
+        "ping/test_queue_reference.py",
+    ],
+    deps = ["//friendly_computing_machine/src:fcm_lib"],
+)
+
 # Slack reaction migration: chains after the control-plane head, round-trips.
 py_test(
     name = "test_slack_reaction_migration",

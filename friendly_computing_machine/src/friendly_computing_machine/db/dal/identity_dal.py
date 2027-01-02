@@ -46,6 +46,25 @@ def get_keycloak_identity(
         ).first()
 
 
+def list_slack_identities_for_person(
+    keycloak_iss: str,
+    keycloak_sub: str,
+    session: Optional[Session] = None,
+) -> list[SlackKeycloakIdentity]:
+    """List every Slack user linked to one Keycloak person, in any workspace."""
+    with SessionManager(session) as session:
+        return list(
+            session.exec(
+                select(SlackKeycloakIdentity)
+                .where(
+                    SlackKeycloakIdentity.keycloak_iss == keycloak_iss,
+                    SlackKeycloakIdentity.keycloak_sub == keycloak_sub,
+                )
+                .order_by(SlackKeycloakIdentity.id)
+            ).all()
+        )
+
+
 def mint_link_token(
     slack_team_id: str,
     slack_user_id: str,
