@@ -366,6 +366,7 @@ function buildHarness(overrides = {}) {
   }
 
   const documentObj = overrides.document || makeFakeDocument(domEvents);
+  const composerForm = overrides.composerForm || null;
   const recorder = createRecorder({
     sessionId: overrides.sessionId || "sess-1",
     MediaRecorder: overrides.noMediaRecorder
@@ -384,6 +385,8 @@ function buildHarness(overrides = {}) {
     now: scheduler.now,
     getTextarea: overrides.getTextarea || (() => textareaRef.current),
     onChange: (state) => onChangeStates.push(state),
+    ...(overrides.getPref ? { getPref: overrides.getPref } : {}),
+    ...(composerForm ? { getComposerForm: () => composerForm } : {}),
   });
 
   return {
@@ -399,6 +402,7 @@ function buildHarness(overrides = {}) {
       getUserMediaState.impl = impl;
     },
     textareaRef,
+    composerForm,
     domEvents,
     fetchCalls,
     pendingFetches,
@@ -1239,6 +1243,288 @@ test("when the audio store is unavailable, retry still works until the page is l
   });
   await flushMicrotasks();
   assert.equal(reloaded.recorder.getState().canRetry, false);
+});
+
+function makeFakeComposerForm(onSubmit) {
+  return {
+    submitCalls: 0,
+    requestSubmit() {
+      this.submitCalls += 1;
+      if (typeof onSubmit === "function") onSubmit();
+    },
+  };
+}
+
+function makePrefHandle(initial) {
+  const state = { "auto-send": !!initial };
+  return {
+    state,
+    getPref(name) {
+      return !!state[name];
+    },
+    set(name, value) {
+      state[name] = !!value;
+    },
+  };
+}
+
+function makeFakeLocalStorage(initial = {}) {
+  const entries = new Map(Object.entries(initial));
+  return {
+    getItem(key) {
+      return entries.has(key) ? entries.get(key) : null;
+    },
+    setItem(key, value) {
+      entries.set(key, String(value));
+    },
+    removeItem(key) {
+      entries.delete(key);
+    },
+  };
+}
+
+test("auto-send is off on first visit and a transcription sends nothing", async () => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  delete globalThis.localStorage;
+  try {
+    const submitted = [];
+    const h = buildHarness({
+      initialValue: "abc",
+      composerForm: {
+        submitCalls: 0,
+        requestSubmit() {
+          this.submitCalls += 1;
+          submitted.push(true);
+        },
+      },
+    });
+    const rec = await startRecording(h);
+    rec.emitChunk("audio");
+    const stopping = h.recorder.stop();
+    await resolvePending(h, jsonResponse({ text: "def" }));
+    await stopping;
+    assert.equal(h.textareaRef.current.value, "abc def");
+    assert.equal(submitted.length, 0, "a first visit must not send");
+    assert.equal(h.composerForm.submitCalls, 0);
+  } finally {
+    if (previous) Object.defineProperty(globalThis, "localStorage", previous);
+    else delete globalThis.localStorage;
+  }
+});
+
+test("auto-send on submits the whole box exactly once", async () => {
+  const pref = makePrefHandle(true);
+  const submittedValues = [];
+  let textareaRef = null;
+  const composerForm = {
+    submitCalls: 0,
+    requestSubmit() {
+      this.submitCalls += 1;
+      submittedValues.push(textareaRef.current.value);
+    },
+  };
+  const h = buildHarness({
+    initialValue: "abc",
+    composerForm,
+    getPref: pref.getPref,
+  });
+  textareaRef = h.textareaRef;
+  const rec = await startRecording(h);
+  rec.emitChunk("audio");
+  const stopping = h.recorder.stop();
+  await resolvePending(h, jsonResponse({ text: "def" }));
+  await stopping;
+  assert.equal(h.textareaRef.current.value, "abc def");
+  assert.equal(composerForm.submitCalls, 1, "exactly one submit");
+  assert.deepEqual(submittedValues, ["abc def"]);
+  assert.equal(h.fetchCalls.some((c) => c.url.includes("/turns")), false);
+});
+
+test("the auto-send value when the text arrives decides whether to submit", async () => {
+  const turnedOff = makePrefHandle(false);
+  const offComposer = makeFakeComposerForm();
+  const off = buildHarness({
+    initialValue: "box",
+    composerForm: offComposer,
+    getPref: turnedOff.getPref,
+  });
+  const offRec = await startRecording(off);
+  offRec.emitChunk("audio");
+  const offStopping = off.recorder.stop();
+  turnedOff.set("auto-send", true);
+  await resolvePending(off, jsonResponse({ text: "words" }));
+  await offStopping;
+  assert.equal(offComposer.submitCalls, 1, "on at arrival submits");
+
+  const turnedOn = makePrefHandle(true);
+  const onComposer = makeFakeComposerForm();
+  const on = buildHarness({
+    initialValue: "box",
+    composerForm: onComposer,
+    getPref: turnedOn.getPref,
+  });
+  const onRec = await startRecording(on);
+  onRec.emitChunk("audio");
+  const onStopping = on.recorder.stop();
+  turnedOn.set("auto-send", false);
+  await resolvePending(on, jsonResponse({ text: "words" }));
+  await onStopping;
+  assert.equal(onComposer.submitCalls, 0, "off at arrival sends nothing");
+  assert.equal(on.textareaRef.current.value, "box words");
+});
+
+test("with auto-send on, failure, no speech, timeout, late answer and cancel send nothing", async () => {
+  {
+    const pref = makePrefHandle(true);
+    const composerForm = makeFakeComposerForm();
+    const h = buildHarness({ composerForm, getPref: pref.getPref });
+    const rec = await startRecording(h);
+    rec.emitChunk("audio");
+    const stopping = h.recorder.stop();
+    await flushMicrotasks();
+    await resolvePending(h, jsonResponse({ error: "busy" }, { ok: false, status: 502 }));
+    await stopping;
+    assert.equal(composerForm.submitCalls, 0, "failure must not submit");
+  }
+  {
+    const pref = makePrefHandle(true);
+    const composerForm = makeFakeComposerForm();
+    const h = buildHarness({ composerForm, getPref: pref.getPref });
+    const rec = await startRecording(h);
+    rec.emitChunk("audio");
+    const stopping = h.recorder.stop();
+    await flushMicrotasks();
+    await resolvePending(h, jsonResponse({ text: "  " }));
+    await stopping;
+    assert.equal(composerForm.submitCalls, 0, "no speech must not submit");
+  }
+  {
+    const scheduler = makeClockScheduler();
+    const pref = makePrefHandle(true);
+    const composerForm = makeFakeComposerForm();
+    const h = buildHarness({ scheduler, composerForm, getPref: pref.getPref });
+    const rec = await startRecording(h);
+    rec.emitChunk("audio");
+    const stopping = h.recorder.stop();
+    await flushMicrotasks();
+    scheduler.advance(TRANSCRIPTION_TIMEOUT_MS);
+    await flushMicrotasks();
+    await resolvePending(h, jsonResponse({ text: "late" }));
+    await stopping;
+    assert.equal(composerForm.submitCalls, 0, "timeout and late answer must not submit");
+    assert.equal(h.textareaRef.current.value, "");
+  }
+  {
+    const pref = makePrefHandle(true);
+    const composerForm = makeFakeComposerForm();
+    const h = buildHarness({ composerForm, getPref: pref.getPref });
+    await startRecording(h);
+    await h.recorder.cancel();
+    assert.equal(composerForm.submitCalls, 0, "cancel must not submit");
+  }
+  {
+    const scheduler = makeClockScheduler();
+    const audioStore = makeFakeAudioStore(scheduler);
+    const pref = makePrefHandle(true);
+    const composerForm = makeFakeComposerForm();
+    const h = buildHarness({
+      scheduler,
+      audioStore,
+      composerForm,
+      getPref: pref.getPref,
+    });
+    const rec = await startRecording(h);
+    rec.emitChunk("audio");
+    const stopping = h.recorder.stop();
+    await flushMicrotasks();
+    await resolvePending(h, jsonResponse({ error: "busy" }, { ok: false, status: 502 }));
+    await stopping;
+    assert.equal(h.recorder.getState().canRetry, true);
+    await h.recorder.discard();
+    assert.equal(composerForm.submitCalls, 0, "discard must not submit");
+  }
+});
+
+test("auto-send on retry of a kept recording submits once", async () => {
+  const scheduler = makeClockScheduler();
+  const audioStore = makeFakeAudioStore(scheduler);
+  const pref = makePrefHandle(true);
+  const submitted = [];
+  const h = buildHarness({
+    scheduler,
+    audioStore,
+    initialValue: "box",
+    getPref: pref.getPref,
+    composerForm: makeFakeComposerForm(),
+  });
+  h.composerForm.requestSubmit = function requestSubmit() {
+    this.submitCalls += 1;
+    submitted.push(h.textareaRef.current.value);
+  };
+  const rec = await startRecording(h);
+  rec.emitChunk("audio");
+  const stopping = h.recorder.stop();
+  await flushMicrotasks();
+  await resolvePending(h, jsonResponse({ error: "busy" }, { ok: false, status: 502 }));
+  await stopping;
+  assert.equal(h.composerForm.submitCalls, 0);
+
+  const retrying = h.recorder.retry();
+  await flushMicrotasks();
+  await resolvePending(h, jsonResponse({ text: "again" }));
+  await retrying;
+  assert.equal(h.composerForm.submitCalls, 1);
+  assert.deepEqual(submitted, ["box again"]);
+});
+
+test("the auto-send preference persists across reload, other sessions and blocked storage", async () => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  try {
+    const store = makeFakeLocalStorage();
+    globalThis.localStorage = store;
+    const first = await import("./voice_prefs.js?page=first");
+    assert.equal(first.getPref("auto-send"), false);
+    assert.equal(first.getPref("read replies aloud"), false, "missing pref is off");
+    first.setPref("auto-send", true);
+    assert.equal(store.getItem("auto-send"), "true");
+
+    const reloaded = await import("./voice_prefs.js?page=reload");
+    assert.equal(reloaded.getPref("auto-send"), true);
+    const otherSession = await import("./voice_prefs.js?page=other");
+    assert.equal(otherSession.getPref("auto-send"), true);
+    reloaded.setPref("auto-send", false);
+    const afterOff = await import("./voice_prefs.js?page=after-off");
+    assert.equal(afterOff.getPref("auto-send"), false);
+
+    globalThis.localStorage = {
+      getItem() {
+        throw new Error("blocked");
+      },
+      setItem() {
+        throw new Error("blocked");
+      },
+    };
+    const blockedPage = await import("./voice_prefs.js?page=blocked");
+    assert.equal(blockedPage.getPref("auto-send"), false);
+    blockedPage.setPref("auto-send", true);
+    assert.equal(blockedPage.getPref("auto-send"), true, "works for the page's life");
+    const blockedReload = await import("./voice_prefs.js?page=blocked-reload");
+    assert.equal(blockedReload.getPref("auto-send"), false, "starts off again");
+
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      get() {
+        throw new Error("blocked");
+      },
+    });
+    const denied = await import("./voice_prefs.js?page=denied");
+    assert.equal(denied.getPref("auto-send"), false);
+    denied.setPref("auto-send", true);
+    assert.equal(denied.getPref("auto-send"), true);
+  } finally {
+    if (previous) Object.defineProperty(globalThis, "localStorage", previous);
+    else delete globalThis.localStorage;
+  }
 });
 
 let failed = 0;

@@ -238,7 +238,13 @@ format or voice picker.
 
 The finished recording is uploaded to `POST /sessions/{id}/transcriptions`
 as the raw body with its audio content type. Success appends the text
-after whatever is already in the message box and sends nothing. A denied
+after whatever is already in the message box and sends nothing, unless the
+"Auto-send" toggle beside the recording controls is on. Auto-send is off by
+default and is remembered per browser across sends, reloads and sessions;
+when it is on and a transcription returns text, the whole message box is
+sent as one turn through the normal composer, and a failed send keeps the
+text in the box. The toggle is outside the composer form so sending does not
+reset it. A denied
 permission, missing microphone or unsupported browser each get their own
 message, and pressing the button again retries. Failures, empty results
 and uploads not finished within 60 seconds leave the message box
