@@ -487,6 +487,255 @@ func TestHousehold_RealDB_OneHouseholdRuleAndConcurrentAccepts(t *testing.T) {
 	assert.Equal(t, daveHousehold, daveHouseholdID)
 }
 
+// TestHousehold_RealDB_CancelInvitationAndCrossHouseholdIsolation checks a
+// cancelled invitation keeps its history and can no longer be accepted, and
+// that another household's manager cannot tell its invitation or member from
+// one that does not exist.
+func TestHousehold_RealDB_CancelInvitationAndCrossHouseholdIsolation(t *testing.T) {
+	ctx := context.Background()
+	repo, pool := newTestRepository(t)
+	srv := NewLeafLabAPIServer(repo, nil, slog.Default())
+
+	aliceID := householdIntegSeedUser(t, pool, "household-cancel-alice", "Alice Manager", "alice-cancel@example.com", true)
+	bobID := householdIntegSeedUser(t, pool, "household-cancel-bob", "Bob Invitee", "bob-cancel@example.com", true)
+	householdIntegSeedUser(t, pool, "household-cancel-carol", "Carol Manager", "carol-cancel@example.com", true)
+	householdIntegSeedUser(t, pool, "household-cancel-dave", "Dave Member", "dave-cancel@example.com", true)
+
+	alice := householdIntegCtx("household-cancel-alice")
+	bob := householdIntegCtx("household-cancel-bob")
+	carol := householdIntegCtx("household-cancel-carol")
+	dave := householdIntegCtx("household-cancel-dave")
+
+	aliceHousehold, err := srv.CreateHousehold(alice, &pb.CreateHouseholdRequest{})
+	require.NoError(t, err)
+	invited, err := srv.InviteToHousehold(alice, &pb.InviteToHouseholdRequest{RecipientEmail: "bob-cancel@example.com"})
+	require.NoError(t, err)
+
+	// Carol manages her own household, with Dave as a member.
+	_, err = srv.CreateHousehold(carol, &pb.CreateHouseholdRequest{})
+	require.NoError(t, err)
+	carolInvite, err := srv.InviteToHousehold(carol, &pb.InviteToHouseholdRequest{RecipientEmail: "dave-cancel@example.com"})
+	require.NoError(t, err)
+	_, err = srv.RespondToInvitation(dave, &pb.RespondToInvitationRequest{
+		HouseholdInvitationId: carolInvite.GetHouseholdInvitationId(), Accept: true,
+	})
+	require.NoError(t, err)
+
+	// Carol cannot cancel Alice's invitation, and it looks like an unknown id.
+	_, err = srv.CancelInvitation(carol, &pb.CancelInvitationRequest{HouseholdInvitationId: invited.GetHouseholdInvitationId()})
+	require.Error(t, err)
+	assert.Equal(t, codes.NotFound, status.Code(err))
+	otherManagerCancelMsg := status.Convert(err).Message()
+	_, err = srv.CancelInvitation(carol, &pb.CancelInvitationRequest{HouseholdInvitationId: invited.GetHouseholdInvitationId() + 1000})
+	require.Error(t, err)
+	assert.Equal(t, codes.NotFound, status.Code(err))
+	assert.Equal(t, status.Convert(err).Message(), otherManagerCancelMsg)
+	assert.Equal(t, 1, householdIntegCount(t, pool, `
+		SELECT count(*) FROM household_invitation
+		WHERE household_invitation_id = $1 AND valid_to IS NULL AND outcome IS NULL
+	`, invited.GetHouseholdInvitationId()), "the other manager's attempt leaves the invitation open")
+
+	// Carol cannot remove Alice or Bob, and no target looks different from a
+	// user who does not exist.
+	var removeMsg string
+	for _, target := range []int64{aliceID, bobID, 999999} {
+		_, err = srv.RemoveMember(carol, &pb.RemoveMemberRequest{LeaflabUserId: target})
+		require.Error(t, err)
+		assert.Equal(t, codes.NotFound, status.Code(err))
+		msg := status.Convert(err).Message()
+		if removeMsg == "" {
+			removeMsg = msg
+		}
+		assert.Equal(t, removeMsg, msg, "every non-member looks the same to another household's manager")
+	}
+	assert.Equal(t, 1, householdIntegCount(t, pool, `
+		SELECT count(*) FROM household_membership
+		WHERE household_id = $1 AND leaflab_user_id = $2 AND valid_to IS NULL
+	`, aliceHousehold.GetHouseholdId(), aliceID), "the other manager's attempt leaves Alice in her household")
+
+	// Alice cancels her own pending invitation; the ended row is kept.
+	_, err = srv.CancelInvitation(alice, &pb.CancelInvitationRequest{HouseholdInvitationId: invited.GetHouseholdInvitationId()})
+	require.NoError(t, err)
+	var (
+		outcome string
+		endedBy int64
+		ended   bool
+	)
+	require.NoError(t, pool.QueryRow(ctx, `
+		SELECT outcome, ended_by_leaflab_user_id, valid_to IS NOT NULL
+		FROM household_invitation WHERE household_invitation_id = $1
+	`, invited.GetHouseholdInvitationId()).Scan(&outcome, &endedBy, &ended))
+	assert.Equal(t, "cancelled", outcome)
+	assert.Equal(t, aliceID, endedBy)
+	assert.True(t, ended)
+
+	view, err := srv.GetHousehold(bob, &pb.GetHouseholdRequest{})
+	require.NoError(t, err)
+	assert.Nil(t, view.GetOwnInvitation(), "a cancelled invitation is gone")
+	_, err = srv.RespondToInvitation(bob, &pb.RespondToInvitationRequest{
+		HouseholdInvitationId: invited.GetHouseholdInvitationId(), Accept: true,
+	})
+	require.Error(t, err)
+	assert.Equal(t, codes.NotFound, status.Code(err))
+	assert.Zero(t, householdIntegCount(t, pool, `
+		SELECT count(*) FROM household_membership WHERE leaflab_user_id = $1
+	`, bobID), "a cancelled invitation opens no membership")
+
+	// Cancelling again is refused, and re-inviting opens a new row that works.
+	_, err = srv.CancelInvitation(alice, &pb.CancelInvitationRequest{HouseholdInvitationId: invited.GetHouseholdInvitationId()})
+	require.Error(t, err)
+	assert.Equal(t, codes.NotFound, status.Code(err))
+	reinvited, err := srv.InviteToHousehold(alice, &pb.InviteToHouseholdRequest{RecipientEmail: "bob-cancel@example.com"})
+	require.NoError(t, err)
+	assert.NotEqual(t, invited.GetHouseholdInvitationId(), reinvited.GetHouseholdInvitationId())
+	_, err = srv.RespondToInvitation(bob, &pb.RespondToInvitationRequest{
+		HouseholdInvitationId: reinvited.GetHouseholdInvitationId(), Accept: true,
+	})
+	require.NoError(t, err)
+	var openMemberships int
+	require.NoError(t, pool.QueryRow(ctx, `
+		SELECT count(*) FROM household_membership
+		WHERE household_id = $1 AND leaflab_user_id = $2 AND valid_to IS NULL
+	`, aliceHousehold.GetHouseholdId(), bobID).Scan(&openMemberships))
+	assert.Equal(t, 1, openMemberships)
+	assert.Equal(t, 2, householdIntegCount(t, pool, `
+		SELECT count(*) FROM household_invitation WHERE household_id = $1
+	`, aliceHousehold.GetHouseholdId()), "the cancelled row and the accepted row are both kept")
+}
+
+// TestHousehold_RealDB_MemberLeavesHouseholdIntactKeepsHistory checks a
+// non-manager member leaving ends only their own membership and keeps the
+// ended row, while the manager's household stays open.
+func TestHousehold_RealDB_MemberLeavesHouseholdIntactKeepsHistory(t *testing.T) {
+	ctx := context.Background()
+	repo, pool := newTestRepository(t)
+	srv := NewLeafLabAPIServer(repo, nil, slog.Default())
+
+	aliceID := householdIntegSeedUser(t, pool, "household-leave-alice", "Alice Manager", "alice-leave@example.com", true)
+	bobID := householdIntegSeedUser(t, pool, "household-leave-bob", "Bob Member", "bob-leave@example.com", true)
+	alice := householdIntegCtx("household-leave-alice")
+	bob := householdIntegCtx("household-leave-bob")
+
+	created, err := srv.CreateHousehold(alice, &pb.CreateHouseholdRequest{})
+	require.NoError(t, err)
+	invited, err := srv.InviteToHousehold(alice, &pb.InviteToHouseholdRequest{RecipientEmail: "bob-leave@example.com"})
+	require.NoError(t, err)
+	_, err = srv.RespondToInvitation(bob, &pb.RespondToInvitationRequest{
+		HouseholdInvitationId: invited.GetHouseholdInvitationId(), Accept: true,
+	})
+	require.NoError(t, err)
+	bobMembershipID, _ := householdIntegOpenMembership(t, pool, bobID)
+
+	_, err = srv.LeaveHousehold(bob, &pb.LeaveHouseholdRequest{})
+	require.NoError(t, err)
+
+	// The household stays open for the manager; only Bob's row is ended.
+	var (
+		ended   bool
+		endedBy int64
+	)
+	require.NoError(t, pool.QueryRow(ctx, `
+		SELECT valid_to IS NOT NULL, ended_by_leaflab_user_id
+		FROM household_membership WHERE household_membership_id = $1
+	`, bobMembershipID).Scan(&ended, &endedBy))
+	assert.True(t, ended, "the ended membership row is kept")
+	assert.Equal(t, bobID, endedBy)
+	assert.Equal(t, 1, householdIntegCount(t, pool, `
+		SELECT count(*) FROM household WHERE household_id = $1 AND valid_to IS NULL
+	`, created.GetHouseholdId()), "the household stays open after a member leaves")
+	_, openHouseholdID := householdIntegOpenMembership(t, pool, aliceID)
+	assert.Equal(t, created.GetHouseholdId(), openHouseholdID)
+
+	managerView, err := srv.GetHousehold(alice, &pb.GetHouseholdRequest{})
+	require.NoError(t, err)
+	require.True(t, managerView.GetHasHousehold())
+	require.Len(t, managerView.GetMembers(), 1)
+	assert.Equal(t, aliceID, managerView.GetMembers()[0].GetLeaflabUserId())
+
+	view, err := srv.GetHousehold(bob, &pb.GetHouseholdRequest{})
+	require.NoError(t, err)
+	assert.False(t, view.GetHasHousehold())
+	assert.Empty(t, view.GetMembers())
+
+	// Leaving again is refused; a former member can start a new household,
+	// and is then refused an invitation from the old one.
+	_, err = srv.LeaveHousehold(bob, &pb.LeaveHouseholdRequest{})
+	require.Error(t, err)
+	assert.Equal(t, codes.FailedPrecondition, status.Code(err))
+	_, err = srv.CreateHousehold(bob, &pb.CreateHouseholdRequest{})
+	require.NoError(t, err)
+	_, err = srv.InviteToHousehold(alice, &pb.InviteToHouseholdRequest{RecipientEmail: "bob-leave@example.com"})
+	require.Error(t, err)
+	assert.Equal(t, codes.AlreadyExists, status.Code(err))
+	assert.Equal(t, 2, householdIntegCount(t, pool, `
+		SELECT count(*) FROM household_membership WHERE leaflab_user_id = $1
+	`, bobID), "the ended membership row and the new manager row are both kept")
+}
+
+// TestHousehold_RealDB_InviteeWithTwoInvitationsSeesOnlyOwnInvitation checks
+// an invitee invited by two households sees one own invitation and no
+// household until accepting.
+func TestHousehold_RealDB_InviteeWithTwoInvitationsSeesOnlyOwnInvitation(t *testing.T) {
+	repo, pool := newTestRepository(t)
+	srv := NewLeafLabAPIServer(repo, nil, slog.Default())
+
+	householdIntegSeedUser(t, pool, "household-twoinv-alice", "Alice Manager", "alice-twoinv@example.com", true)
+	householdIntegSeedUser(t, pool, "household-twoinv-carol", "Carol Manager", "carol-twoinv@example.com", true)
+	householdIntegSeedUser(t, pool, "household-twoinv-bob", "Bob Invitee", "bob-twoinv@example.com", true)
+	alice := householdIntegCtx("household-twoinv-alice")
+	carol := householdIntegCtx("household-twoinv-carol")
+	bob := householdIntegCtx("household-twoinv-bob")
+
+	aliceHousehold, err := srv.CreateHousehold(alice, &pb.CreateHouseholdRequest{})
+	require.NoError(t, err)
+	aliceInvite, err := srv.InviteToHousehold(alice, &pb.InviteToHouseholdRequest{RecipientEmail: "bob-twoinv@example.com"})
+	require.NoError(t, err)
+	carolHousehold, err := srv.CreateHousehold(carol, &pb.CreateHouseholdRequest{})
+	require.NoError(t, err)
+	carolInvite, err := srv.InviteToHousehold(carol, &pb.InviteToHouseholdRequest{RecipientEmail: "bob-twoinv@example.com"})
+	require.NoError(t, err)
+
+	view, err := srv.GetHousehold(bob, &pb.GetHouseholdRequest{})
+	require.NoError(t, err)
+	assert.False(t, view.GetHasHousehold())
+	assert.Empty(t, view.GetMembers())
+	assert.Empty(t, view.GetInvitations())
+	assert.Empty(t, view.GetManagerDisplayName())
+	require.NotNil(t, view.GetOwnInvitation())
+	assert.Equal(t, aliceInvite.GetHouseholdInvitationId(), view.GetOwnInvitation().GetHouseholdInvitationId(), "the earliest own invitation is shown")
+	assert.Equal(t, aliceHousehold.GetHouseholdId(), view.GetOwnInvitation().GetHouseholdId())
+	assert.Equal(t, "Alice Manager", view.GetOwnInvitation().GetInviterDisplayName())
+	assert.NotEqual(t, carolHousehold.GetHouseholdId(), view.GetOwnInvitation().GetHouseholdId(), "the other household is not named")
+
+	// Accepting one leaves the other pending invitation as the invitee's own.
+	_, err = srv.RespondToInvitation(bob, &pb.RespondToInvitationRequest{
+		HouseholdInvitationId: aliceInvite.GetHouseholdInvitationId(), Accept: true,
+	})
+	require.NoError(t, err)
+	view, err = srv.GetHousehold(bob, &pb.GetHouseholdRequest{})
+	require.NoError(t, err)
+	require.True(t, view.GetHasHousehold())
+	assert.Equal(t, aliceHousehold.GetHouseholdId(), view.GetHouseholdId())
+	assert.Len(t, view.GetMembers(), 2)
+	assert.Empty(t, view.GetInvitations(), "a non-manager member sees no household invitations")
+	require.NotNil(t, view.GetOwnInvitation())
+	assert.Equal(t, carolInvite.GetHouseholdInvitationId(), view.GetOwnInvitation().GetHouseholdInvitationId())
+	assert.Equal(t, "Carol Manager", view.GetOwnInvitation().GetInviterDisplayName())
+
+	_, err = srv.RespondToInvitation(bob, &pb.RespondToInvitationRequest{
+		HouseholdInvitationId: carolInvite.GetHouseholdInvitationId(), Accept: true,
+	})
+	require.Error(t, err)
+	assert.Equal(t, codes.AlreadyExists, status.Code(err))
+	_, err = srv.RespondToInvitation(bob, &pb.RespondToInvitationRequest{
+		HouseholdInvitationId: carolInvite.GetHouseholdInvitationId(), Accept: false,
+	})
+	require.NoError(t, err)
+	view, err = srv.GetHousehold(bob, &pb.GetHouseholdRequest{})
+	require.NoError(t, err)
+	assert.Nil(t, view.GetOwnInvitation())
+}
+
 func countNilErrors(errs []error) int {
 	n := 0
 	for _, err := range errs {
