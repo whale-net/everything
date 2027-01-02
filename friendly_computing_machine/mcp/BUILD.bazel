@@ -1,4 +1,4 @@
-load("@rules_go//go:def.bzl", "go_binary", "go_library")
+load("@rules_go//go:def.bzl", "go_binary", "go_library", "go_test")
 
 go_library(
     name = "mcp_lib",
@@ -18,4 +18,17 @@ go_binary(
     name = "queue_mcp",
     embed = [":mcp_lib"],
     visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "main_test",
+    srcs = ["main_test.go"],
+    data = [":queue_mcp"],
+    embed = [":mcp_lib"],
+    deps = [
+        "@org_golang_google_grpc//:grpc",
+        "@org_golang_google_grpc//codes",
+        "@org_golang_google_grpc//status",
+        "@rules_go//go/runfiles",
+    ],
 )
