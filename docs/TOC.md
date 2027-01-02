@@ -49,6 +49,10 @@ Cross-cutting documentation for the Bazel build system, release pipeline, and in
 
 - [INSTANCE_DRILLDOWN_IMPLEMENTATION.md](INSTANCE_DRILLDOWN_IMPLEMENTATION.md) — Game server instance drill-down page plan
 
+## Brand
+
+- [brand/index.html](brand/index.html) — whale-net mascots (whale-net, krill, whagent) as SVG badges plus 32px pixel versions; open in a browser for a contact sheet
+
 ## Archive
 
 Historical docs in [archive/](archive/) — preserved for context, not actively maintained.

@@ -1,0 +1,23 @@
+<!doctype html><meta charset="utf-8">
+<style>
+ body{margin:0;padding:24px;background:#07182b;color:#cfe;font:14px system-ui}
+ .row{display:flex;gap:32px;align-items:flex-end;margin-bottom:24px}
+ .item{text-align:center}
+ img{display:block;image-rendering:pixelated;image-rendering:crisp-edges;margin-bottom:6px}
+</style>
+<div class="row" id="r"></div>
+<script>
+const names=['whale-net','krill','whagent'];
+const sizes=[256,64,32];
+for(const n of names){
+  const box=document.createElement('div');
+  box.innerHTML='<div style="display:flex;gap:16px;align-items:flex-end"></div>';
+  const inner=box.firstChild;
+  for(const s of sizes){
+    const d=document.createElement('div'); d.className='item';
+    d.innerHTML=`<img src="${n}-32.svg" width="${s}" height="${s}"><div>${s}px</div>`;
+    inner.appendChild(d);
+  }
+  document.getElementById('r').appendChild(box);
+}
+</script>

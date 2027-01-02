@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="whagent mascot: a tiny baby whale-bot with a visor and antenna">
+  <defs>
+    <clipPath id="wa-bg-clip"><circle cx="256" cy="256" r="248"/></clipPath>
+  </defs>
+
+  <circle cx="256" cy="256" r="248" fill="#0B2545"/>
+  <circle cx="256" cy="256" r="236" fill="none" stroke="#FFC24A" stroke-opacity="0.28" stroke-width="4"/>
+
+  <g clip-path="url(#wa-bg-clip)">
+
+    <!-- antenna -->
+    <path d="M 262 240 C 262 212 262 194 262 176" fill="none" stroke="#7FE3FA" stroke-width="8" stroke-linecap="round"/>
+    <circle cx="262" cy="164" r="14" fill="#FFC24A" stroke="#0B2545" stroke-width="6"/>
+    <circle cx="262" cy="164" r="25" fill="#FFC24A" fill-opacity="0.22"/>
+
+    <!-- tail flukes -->
+    <path d="M 330 296 C 348 276 372 262 398 258 C 394 278 380 296 358 310 C 378 318 392 336 396 360 C 372 356 348 338 330 318 Z"
+          fill="#4FC3EC" stroke="#0B2545" stroke-width="7" stroke-linejoin="round"/>
+
+    <!-- body -->
+    <path d="M 176 320
+             C 176 268 212 236 256 236
+             C 302 236 336 268 336 320
+             C 336 366 302 392 256 392
+             C 210 392 176 366 176 320 Z"
+          fill="#5FD6F2" stroke="#0B2545" stroke-width="8" stroke-linejoin="round"/>
+
+    <!-- visor -->
+    <rect x="196" y="288" width="104" height="54" rx="27"
+          fill="#0A1B2E" stroke="#0B2545" stroke-width="6"/>
+    <circle cx="230" cy="315" r="11" fill="#7FE3FA"/>
+    <circle cx="266" cy="315" r="11" fill="#7FE3FA"/>
+    <circle cx="226" cy="311" r="3.2" fill="#EAF9FF"/>
+    <circle cx="262" cy="311" r="3.2" fill="#EAF9FF"/>
+
+  </g>
+</svg>
