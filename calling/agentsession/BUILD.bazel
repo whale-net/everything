@@ -1,0 +1,14 @@
+load("@rules_go//go:def.bzl", "go_library")
+
+# Thin client for whagent-net's SessionService, signed in with calling's own
+# service account. It acts for the tester and never reads transcripts.
+go_library(
+    name = "agentsession",
+    srcs = ["agentsession.go"],
+    importpath = "github.com/whale-net/everything/calling/agentsession",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//whagent_net/protos:whagentpb",
+        "@org_golang_google_grpc//:grpc",
+    ],
+)

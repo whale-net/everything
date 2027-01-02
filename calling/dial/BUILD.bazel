@@ -1,0 +1,15 @@
+load("@rules_go//go:def.bzl", "go_library")
+
+# Service.StartTestCall: admit, check, start the session, claim the one dial,
+# and dial. Refusals end the record with a fixed reason and ring nobody.
+go_library(
+    name = "dial",
+    srcs = ["dial.go"],
+    importpath = "github.com/whale-net/everything/calling/dial",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//calling/store",
+        "//calling/twilio",
+        "@com_github_google_uuid//:uuid",
+    ],
+)

@@ -1,0 +1,10 @@
+load("@rules_go//go:def.bzl", "go_library")
+
+# Small HTTP client for Twilio: create, end and fetch a call. Its errors never
+# carry Twilio's reply text, because that text can quote a number.
+go_library(
+    name = "twilio",
+    srcs = ["twilio.go"],
+    importpath = "github.com/whale-net/everything/calling/twilio",
+    visibility = ["//visibility:public"],
+)
