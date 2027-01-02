@@ -290,7 +290,7 @@ func liveTestRelayQuery(id uuid.UUID) url.Values {
 }
 
 func liveTestRelaySignedURL(id uuid.UUID) string {
-	return twilio.PublicURL(liveTestBaseURL, live.RelayPath, liveTestRelayQuery(id))
+	return twilio.PublicURL("wss"+strings.TrimPrefix(liveTestBaseURL, "https"), live.RelayPath, liveTestRelayQuery(id))
 }
 
 func liveTestRelayWSURL(rep *liveTestReplica, id uuid.UUID) string {
@@ -483,6 +483,11 @@ func TestLiveEndpointsRefuseMissingAndWrongSignatureBeforeReading(t *testing.T) 
 	if c, err := liveTestDialRaw(rep, id, "wrong-signature"); err == nil {
 		_ = c.Close()
 		t.Error("relay accepted a connection with a wrong signature")
+	}
+	httpsRelay := twilio.PublicURL(liveTestBaseURL, live.RelayPath, liveTestRelayQuery(id))
+	if c, err := liveTestDialRaw(rep, id, liveTestSign(liveTestAuthToken, httpsRelay, nil)); err == nil {
+		_ = c.Close()
+		t.Error("relay accepted a signature over the https address")
 	}
 	ingressRelay := rep.httpSrv.URL + live.RelayPath + "?" + liveTestRelayQuery(id).Encode()
 	if c, err := liveTestDialRaw(rep, id, liveTestSign(liveTestAuthToken, ingressRelay, nil)); err == nil {
