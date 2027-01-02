@@ -1,20 +1,26 @@
-// Render-only assembled preview: pot shell with the mux in its bay, the fused
-// bottom sensor box holding the SHT31-D (temperature/humidity) and BH1750
-// (light), a soil probe standing in the liner, and the lead running off to a
-// distant controller board. Not a printed part.
+// Render-only assembled preview: pot shell with the mux in its bay, the add-on
+// sensor box slid onto the rim expansion rail holding the SHT31-D
+// (temperature/humidity) and BH1750 (light), a soil probe standing in the
+// liner, and the leads running off to a distant controller board.
+// Not a printed part.
 SMART_POT_SCENARIO = true;
+SMART_SENSOR_BOX_SCENARIO = true;
 include <smart_pot.scad>
+include <pot_sensor_box.scad>
 
 // Select one group to export a coloured preview part, or "all" for the scene.
 preview_part = "all";
 
 liner_z0 = floor_t + standoff_h;
 port_y = bay_inner_w/2 + bay_wall;
+box_x0 = r_crest(mount_z0);          // add-on sensor box back plane at mount_z0
+box_angle = sbox_clip_angle;
 
-function sbox_pt(x, y, z) = let (a = sbox_angle, r = r_crest(sbox_h))
-    [ (r + x) * cos(a) - y * sin(a),
-      (r + x) * sin(a) + y * cos(a),
-      z ];
+function box_pt(x, y, z) = [
+    box_x0 * cos(box_angle) - y * sin(box_angle) + x * cos(box_angle),
+    box_x0 * sin(box_angle) + y * cos(box_angle) + x * sin(box_angle),
+    mount_z0 + z
+];
 function around(z, ang, out = 4) =
     [ (r_crest(z) + out) * cos(ang),
       (r_crest(z) + out) * sin(ang), z ];
@@ -53,27 +59,31 @@ module mux_board() {
 module sensor_boards() {
     // SHT31-D (temperature/humidity) and BH1750 (light) seated on their holder
     // ledges after dropping in through the top slots.
-    x = sbox_board_x - sbox_pcb_t/2;
-    z = sbox_floor + sbox_hold_h;
-    color("#2a7ab0")
-        translate([x, sbox_sht_y - sht31_w/2, z])
-            cube([sbox_pcb_t, sht31_w, sht31_h]);
-    color("#e8e8e0")
-        translate([x + sbox_pcb_t, sbox_sht_y - 3, z + 2])
-            cube([1.0, 6, 5]);
-    color("#2a7ab0")
-        translate([x, sbox_light_y - bh1750_w/2, z])
-            cube([sbox_pcb_t, bh1750_w, bh1750_h]);
+    translate([box_x0, 0, mount_z0]) rotate([0, 0, box_angle]) {
+        x = sbox_board_x - sbox_pcb_t/2;
+        z = sbox_floor + sbox_hold_h;
+        color("#2a7ab0")
+            translate([x, sbox_sht_y - sht31_w/2, z])
+                cube([sbox_pcb_t, sht31_w, sht31_h]);
+        color("#e8e8e0")
+            translate([x + sbox_pcb_t, sbox_sht_y - 3, z + 2])
+                cube([1.0, 6, 5]);
+        color("#2a7ab0")
+            translate([x, sbox_light_y - bh1750_w/2, z])
+                cube([sbox_pcb_t, bh1750_w, bh1750_h]);
+    }
 }
 
 module sensor_lid_detached() {
-    sbox_at() translate([sbox_front + 16, 0, sbox_h/2])
-        rotate([0, 90, 0]) sbox_lid();
+    translate([box_x0, 0, mount_z0]) rotate([0, 0, box_angle])
+        translate([sbox_front + 14, 0, sbox_h/2])
+            rotate([0, 90, 0]) sbox_lid();
 }
 
 module sensor_lid_fitted() {
-    sbox_at() translate([sbox_front, 0, sbox_h/2])
-        rotate([0, 90, 0]) sbox_lid();
+    translate([box_x0, 0, mount_z0]) rotate([0, 0, box_angle])
+        translate([sbox_front, 0, sbox_h/2])
+            rotate([0, 90, 0]) sbox_lid();
 }
 
 module liner_ring() {
@@ -113,20 +123,21 @@ module remote_board() {
 }
 
 module sensor_leads() {
-    // Both sensor leads leave the box top and run up to the bay's +Y slots.
-    wire([sbox_pt(sbox_cav0 + sbox_depth/2, -10, sbox_h),
-          sbox_pt(sbox_cav0 + sbox_depth/2, -10, sbox_h + 5),
-          around(36, 78), around(46, 55), around(52, 32),
+    // Both sensor leads leave the box top exits and run down to the bay's +Y
+    // side cable slots.
+    wire([box_pt(sbox_cable_x, sbox_sht_y, sbox_h - 1),
+          box_pt(sbox_cable_x - 1, sbox_sht_y, sbox_h + 8),
+          around(86, 25), around(70, 32), around(56, 36),
           [port_x, port_y + 0.5, bay_z - 12.5]], 2.6, "#b03030");
-    wire([sbox_pt(sbox_cav0 + sbox_depth/2, 8, sbox_h),
-          sbox_pt(sbox_cav0 + sbox_depth/2, 8, sbox_h + 5),
-          around(44, 70), around(56, 48), around(64, 28),
+    wire([box_pt(sbox_cable_x, sbox_light_y, sbox_h - 1),
+          box_pt(sbox_cable_x - 1, sbox_light_y, sbox_h + 8),
+          around(86, 18), around(70, 26), around(56, 30),
           [port_x, port_y + 0.5, bay_z + 12.5]], 2.6, "#c8a020");
 }
 
 module soil_lead() {
     // Soil probe lead out over the rim, down the shell and off to the board.
-    wire([[ -28, 22, liner_z0 + 54],
+    wire([[-28, 22, liner_z0 + 54],
           [-30, 28, liner_z0 + liner_h - 4],
           [-18, 44, liner_z0 + liner_h + 4],
           [-2, 56, 96],
@@ -148,8 +159,9 @@ module power_lead() {
 
 module preview_all() {
     color("burlywood") smart_pot();
+    sensor_box(box_angle);
     mux_board();
-    sbox_at() sensor_boards();
+    sensor_boards();
     sensor_lid_detached();
     liner_ring();
     soil_fill();
@@ -162,8 +174,9 @@ module preview_all() {
 
 if (preview_part == "all") preview_all();
 else if (preview_part == "pot") smart_pot();
+else if (preview_part == "box") sensor_box(box_angle);
 else if (preview_part == "mux") mux_board();
-else if (preview_part == "sensors") sbox_at() sensor_boards();
+else if (preview_part == "sensors") sensor_boards();
 else if (preview_part == "lid") sensor_lid_detached();
 else if (preview_part == "lid_fitted") sensor_lid_fitted();
 else if (preview_part == "liner") liner_ring();

@@ -328,7 +328,7 @@ func TestPackagedSTLsMatchScadOutputsAndParse(t *testing.T) {
 			})
 		}
 	}
-	assert.Equal(t, 17, models)
+	assert.Equal(t, 18, models)
 }
 
 var (

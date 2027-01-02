@@ -18,6 +18,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 PARTS = {
     "pot": (210, 180, 140),
+    "box": (170, 190, 210),
     "mux": (40, 120, 70),
     "sensors": (50, 120, 170),
     "lid": (215, 215, 215),
@@ -195,13 +196,13 @@ def main():
         return [part_tris[n] for n in names]
 
     # Hero shot: everything except the liner and soil, which would hide the pot.
-    render(scene(["pot", "mux", "sensors", "lid", "probe", "remote", "cables"]),
+    render(scene(["pot", "box", "mux", "sensors", "lid", "probe", "remote", "cables"]),
            os.path.join(out_dir, "smart-pot-preview.png"), az=40, el=22)
 
     # Sensor box close-up with the lid lifted off to show the two boards.
-    render(scene(["pot", "sensors", "lid"]),
-           os.path.join(out_dir, "smart-pot-sensor-box.png"), az=65, el=30,
-           size=(1000, 780), center=(0, 66, 14), radius=42)
+    render(scene(["box", "sensors", "lid"]),
+           os.path.join(out_dir, "smart-pot-sensor-box.png"), az=55, el=25,
+           size=(1000, 780), center=(78, 0, 90), radius=38)
 
     # Mux bay ports close-up.
     render(scene(["pot", "mux"]),

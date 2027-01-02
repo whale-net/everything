@@ -142,10 +142,10 @@ const (
 	noParamsFeet        = "Has no adjustable sizes: the glue-in pegs are sized for the fixed 8 mm sockets in the pot base."
 	noParamsPortBlank   = "Has no adjustable sizes: it is a fixed friction-fit blank for one 18 × 8 mm cable port."
 	noParamsHubLidHumid = "Has no adjustable sizes: it is a fixed friction-fit lid for the fixed SHT31-D pod."
-	noParamsSensorLid   = "Has no adjustable sizes: it is a fixed friction-fit lid for the fused bottom sensor box."
+	noParamsSensorLid   = "Has no adjustable sizes: it is a fixed friction-fit lid for the add-on sensor box."
 	noParamsCableBlank  = "Has no adjustable sizes: it is a fixed friction-fit blank for one mux-bay cable slot."
 	noParamsPowerBlank  = "Has no adjustable sizes: it is a fixed friction-fit blank for the mux-bay power-in slot."
-	fixedSmartPotBay    = "The side mux bay (34 × 38 × 20 mm inside for the TCA9548A) and the fused bottom sensor box are fixed, so they do not change with the liner size."
+	fixedSmartPotBay    = "The side mux bay is fixed at 34 × 38 × 20 mm inside for the TCA9548A (HW-617), so it does not change with the liner size."
 	fixedHubPods        = "The SHT31-D and BH1750 pods are fixed size, so they do not change with the mux board size."
 )
 

@@ -166,7 +166,7 @@ func TestModelsRoute_ListShowsEveryCatalogueModelAndField(t *testing.T) {
 		total += len(enclosure.Models)
 	}
 	assert.Contains(t, body, `<script type="module" src="`+modelassets.URL("model_gallery.js")+`"></script>`, "list must load the gallery module")
-	require.Equal(t, 17, total, "catalogue unexpectedly changed size")
+	require.Equal(t, 18, total, "catalogue unexpectedly changed size")
 
 	cards := modelsPageTestCards(t, body)
 	require.Len(t, cards, total, "list must render every catalogue model exactly once")

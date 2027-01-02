@@ -37,6 +37,7 @@ func TestParameterJSONShape(t *testing.T) {
 
 var paramsTestExpected = map[string][]string{
 	"smart_pot":         {"liner_base_d", "liner_top_d", "liner_h", "mount_count"},
+	"pot_sensor_box":    {"liner_base_d", "liner_top_d", "liner_h"},
 	"pot_sensor_lid":    nil,
 	"cable_blank":       nil,
 	"power_blank":       nil,
@@ -57,10 +58,15 @@ var paramsTestExpected = map[string][]string{
 
 var paramsTestMates = map[string]map[string][]string{
 	"smart_pot": {
-		"liner_base_d": {},
-		"liner_top_d":  {},
-		"liner_h":      {},
+		"liner_base_d": {"pot_sensor_box"},
+		"liner_top_d":  {"pot_sensor_box"},
+		"liner_h":      {"pot_sensor_box"},
 		"mount_count":  {},
+	},
+	"pot_sensor_box": {
+		"liner_base_d": {"smart_pot"},
+		"liner_top_d":  {"smart_pot"},
+		"liner_h":      {"smart_pot"},
 	},
 	"mux_box": {
 		"mux_board_l":    {"mux_lid"},

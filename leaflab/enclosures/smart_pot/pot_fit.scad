@@ -1,7 +1,9 @@
 // Fit scenario for the smart pot, swept by scad_sim_test.
 // Each `check` branch renders empty geometry when its constraint holds.
 SMART_POT_SCENARIO = true;
+SMART_SENSOR_BOX_SCENARIO = true;
 include <smart_pot.scad>
+include <pot_sensor_box.scad>
 
 check = "liner";
 probe_margin = 0.25;
@@ -83,33 +85,10 @@ if (check == "liner") {
         smart_pot();
     }
 } else if (check == "sbox") {
-    // The fused sensor box stays clear of the liner cavity and its lid plug
-    // fits the opening.
+    // The add-on sensor box seats on the rim rail and clears the pot shell.
     intersection() {
-        sbox_at() sbox_cavity();
-        cavity_probe(0);
-    }
-    intersection() {
-        sbox_at() sbox_cavity();
-        liner_solid();
-    }
-    intersection() {
-        sbox_at() translate([sbox_front + 0.05, 0, sbox_h/2])
-            rotate([0, 90, 0]) sbox_lid();
-        smart_pot();
-    }
-    // Both boards clear the box material when seated on the holder ledges.
-    intersection() {
-        sbox_at() {
-            translate([sbox_board_x - sbox_pcb_t/2,
-                       sbox_sht_y - sht31_w/2,
-                       sbox_floor + sbox_hold_h + 0.05])
-                cube([sbox_pcb_t, sht31_w, sht31_h]);
-            translate([sbox_board_x - sbox_pcb_t/2,
-                       sbox_light_y - bh1750_w/2,
-                       sbox_floor + sbox_hold_h + 0.05])
-                cube([sbox_pcb_t, bh1750_w, bh1750_h]);
-        }
+        translate([0, 0, 0.01])
+            sensor_box(mount_angles[0]);
         smart_pot();
     }
 } else if (check == "rail") {

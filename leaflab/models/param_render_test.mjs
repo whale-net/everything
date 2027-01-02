@@ -17,6 +17,7 @@ if (!openscadJs || !scriptsDir || !workDir) {
 // Model -> offered parameters, matching leaflab/models/catalog.go.
 const models = {
   smart_pot: { script: "smart_pot/smart_pot.scad", params: ["liner_base_d", "liner_top_d", "liner_h", "mount_count"] },
+  pot_sensor_box: { script: "smart_pot/pot_sensor_box.scad", params: ["liner_base_d", "liner_top_d", "liner_h"] },
   pot_sensor_lid: { script: "smart_pot/pot_sensor_lid.scad", params: [] },
   cable_blank: { script: "smart_pot/cable_blank.scad", params: [] },
   power_blank: { script: "smart_pot/power_blank.scad", params: [] },

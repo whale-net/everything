@@ -1,12 +1,10 @@
 // Smart-pot outer shell — a fluted outer extrusion around a round inner
 // cavity, sized for a dark nursery-pot liner. Prints upright (base first) with
 // no supports: every protruding feature has a 45° underside chamfer. One side
-// carries the TCA9548A mux bay with side cable slots; the fused bottom sensor
-// box holds the SHT31-D and BH1750 behind a friction-fit lid; optional shared
-// dovetail rails at the rim take future accessories. Dimensions in mm.
+// carries the TCA9548A mux bay with side cable slots; optional shared dovetail
+// rails at the rim take add-on modules such as the sensor box. Dimensions in mm.
 include <mount.scad>
 include <ports.scad>
-include <sbox.scad>
 
 /* [Pot] */
 floor_thick = 2.4;        // Solid floor above the arched underside
@@ -151,20 +149,12 @@ module bay_screw_holes() {
             rotate([0, 90, 0]) cylinder(d = screw_d, h = 6 + eps);
 }
 
-module sbox_at() {
-    // Places the fused bottom sensor box at sbox_angle around the pot.
-    r = r_crest(sbox_h);
-    translate([r * cos(sbox_angle), r * sin(sbox_angle), 0])
-        rotate([0, 0, sbox_angle]) children();
-}
-
 module smart_pot() {
     color("burlywood") {
         difference() {
             union() {
                 pot_outer_solid();
                 bay_solid();
-                sbox_at() sbox_body();
                 for (a = mount_angles)
                     mount_at(a) mount_rail();
             }
@@ -175,7 +165,6 @@ module smart_pot() {
             bay_cavity();
             bay_slots();
             bay_screw_holes();
-            sbox_at() sbox_cable_exits();
         }
         standoffs();
     }

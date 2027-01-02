@@ -19,7 +19,7 @@ scad_library(
 
 scad_library(
     name = "smart_pot_parts",
-    srcs = ["smart_pot.scad", "pot_sensor_lid.scad"],
+    srcs = ["smart_pot.scad", "pot_sensor_box.scad", "pot_sensor_lid.scad"],
     deps = [":mount", ":ports", ":sbox"],
 )
 
@@ -31,7 +31,17 @@ scad_object(
     ],
     srcs = ["smart_pot.scad"],
     out = "smart_pot.stl",
-    deps = [":mount", ":ports", ":sbox"],
+    deps = [":mount", ":ports"],
+)
+
+scad_object(
+    name = "pot_sensor_box",
+    visibility = [
+        "//leaflab/enclosures:__subpackages__",
+        "//leaflab/models:__pkg__",
+    ],
+    srcs = ["pot_sensor_box.scad"],
+    deps = [":mount", ":sbox"],
 )
 
 scad_object(
@@ -80,6 +90,7 @@ build_test(
     name = "smart_pot_build_test",
     targets = [
         ":smart_pot",
+        ":pot_sensor_box",
         ":pot_sensor_lid",
         ":cable_blank",
         ":power_blank",

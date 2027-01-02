@@ -7,8 +7,9 @@ sensor box. Read it once before printing, then follow the steps in order.
 
 **Printed parts** (`bazel build //leaflab/enclosures/smart_pot:all`):
 
-- `smart_pot.stl` — outer shell, mux bay with side ports, fused bottom sensor
-  box, and optional rim mount rails
+- `smart_pot.stl` — outer shell, mux bay with side ports, and optional rim
+  expansion rails
+- `pot_sensor_box.stl` — add-on sensor box that slides onto a rim rail
 - `pot_sensor_lid.stl` — vented friction-fit lid for the sensor box
 - `cable_blank.stl` — optional blank for an unused cable slot
 - `power_blank.stl` — optional blank for the power-in slot
@@ -76,12 +77,12 @@ puddle.
    slot a `power_blank`) pressed in; the plug is 0.3 mm undersize for a
    friction fit.
 
-## 4. Load the fused sensor box
+## 4. Load the add-on sensor box
 
-![The fused bottom sensor box with the SHT31-D and BH1750 inside and the vented lid lifted off](smart-pot-sensor-box.png)
+![The add-on sensor box with the SHT31-D and BH1750 inside and the vented lid lifted off](smart-pot-sensor-box.png)
 
-With the pot base on the bench, the sensor box is the open-front cavity low on
-one side wall:
+The sensor box is a separate part that slides down a rim expansion rail. With it
+off the pot, facing its open front toward you:
 
 | Position | Board | Lead exit |
 | --- | --- | --- |
@@ -91,11 +92,12 @@ one side wall:
 
 1. Slide the SHT31-D and BH1750 boards down through their slots in the box top
    until each sits on its holder ledge, component faces outward.
-2. Thread each sensor lead out its Ø4.5 top exit; the leads run up the shell to
-   the mux bay.
+2. Thread each sensor lead out its Ø4.5 top exit; the leads run down the shell
+   to the mux bay.
 3. Thread the soil-probe cable through the Ø6 top exit and stand the probe in
    the liner.
 4. Press the vented lid into the opening, plate flush with the box face.
+5. Slide the box down onto a rim expansion rail until it seats on the stop shelf.
 
 ## 5. Wire it up
 

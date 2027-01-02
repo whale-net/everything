@@ -2,10 +2,10 @@
 
 A parametric pot shell with a round inner cavity and a fluted geometric outer
 extrusion. It wraps a plain dark nursery-pot liner, keeps the liner out of
-runoff, and fuses the sensor box and the TCA9548A mux bay into the wall. Every
-protrusion has a 45° underside chamfer, so the pot prints upright (base first)
-without supports. Optional dovetail rails at the rim are left for future
-accessories such as a chopstick light-sensor holder.
+runoff, and carries a TCA9548A mux bay. Every protrusion has a 45° underside
+chamfer, so the pot prints upright (base first) without supports. Dovetail
+expansion rails at the rim take add-on modules: the sensor box slides onto a
+rail, and a future chopstick light-sensor holder can use the other.
 
 ![Smart-pot shell with mux bay, fused bottom sensor box and rim mounts](smart-pot.png)
 
@@ -23,8 +23,9 @@ accessories such as a chopstick light-sensor holder.
 
 | File | Part |
 | --- | --- |
-| `smart_pot.scad` | Pot shell: fused bottom sensor box, chamfered mux bay with side ports, optional rim rails |
-| `sensor_lid.scad` | Vented friction-fit lid for the fused bottom sensor box |
+| `smart_pot.scad` | Pot shell: chamfered mux bay with side ports, optional rim expansion rails |
+| `pot_sensor_box.scad` | Add-on sensor box: slides onto a rim rail, boards drop in from the top |
+| `pot_sensor_lid.scad` | Vented friction-fit lid for the add-on sensor box |
 | `cable_blank.scad` | Friction-fit blank for one unused mux-bay cable slot |
 | `power_blank.scad` | Friction-fit blank for the mux-bay power-in slot |
 | `mount.scad` | Shared pot profile, dovetail rail and chamfered stop shelf |
@@ -33,15 +34,16 @@ accessories such as a chopstick light-sensor holder.
 | `feet.scad` | Optional glue-in feet for the underside sockets |
 | `preview.scad` | Assembled render-only preview |
 
-## Fused bottom sensor box
+## Add-on sensor box
 
-The SHT31-D (temperature/humidity) and BH1750 (light) live in a cavity fused
-into the lower wall, keeping them near the soil so the readings reflect the pot.
-Each board drops in through a narrow slot in the box top and rests on a holder
-ledge inside the cavity. The opening is covered by the vented `sensor_lid.scad`;
-its plug is 0.3 mm undersize for a friction fit. Two Ø4.5 sensor cable exits and
-one Ø6 soil-probe exit pass through the box's top wall, so the leads run up the
-shell to the mux bay.
+`pot_sensor_box.scad` is a separate part that slides down onto a rim expansion
+rail, the same dovetail socket the shell offers. Its back is cut to the fluted
+shell with 0.3 mm clearance. The SHT31-D (temperature/humidity) and BH1750
+(light) each drop in through a narrow slot in the box top and rest on a holder
+ledge inside the cavity; the opening is covered by the vented `pot_sensor_lid.scad`
+(plug 0.3 mm undersize for a friction fit). Two Ø4.5 sensor cable exits and one
+Ø6 soil-probe exit pass through the box top, so the leads run down the shell to
+the mux bay.
 
 ## Mux bay side ports
 
@@ -75,7 +77,7 @@ All values are millimetres and live at the top of the relevant file.
 | Optional feet | Four Ø8 × 2.6 sockets in the dished base for the printable feet |
 | Mux bay | 34 × 38 × 20 inside, for a 21.4 × 31.5 TCA9548A (HW-617) on 4 mm bosses; 45° underside chamfer from the shell |
 | Mux bay ports | Power slot 12 × 10 on -Y; two 10 × 8 cable slots per wall |
-| Fused sensor box | 34 × 13 × 12 cavity, floor and walls 2.4, on the +Y lower wall; vented friction-fit lid |
+| Add-on sensor box | 34 × 13 × 12 cavity, floor and walls 2.4, rails on the rim expansion tab; top board slots with holder ledges; vented friction-fit lid |
 | Mount rails | Dovetail 20 × 4 mm, 14 tall, 0/1/2 rails, bottom fixed 18 mm below the rim, 45° chamfered underside and stop shelf |
 
 ## Customizing the liner size
@@ -111,10 +113,12 @@ down. If you want extra height off wet surfaces, print the four pegs in
 3. Screw the TCA9548A onto the bay bosses with four M3 screws. Feed the main
    bus out the -Y power slot and the channel leads out the side cable slots,
    sliding a `cable_blank` into any slot you leave unused.
-4. Seat the SHT31-D and BH1750 in the fused bottom sensor box, thread their
-   leads out the Ø4.5 top exits, and press the vented lid into the opening.
-5. Thread the soil probe lead through the Ø6 top exit and drop the probe into
-   the liner. Plug the sensor leads into the mux channel headers below.
+4. Slide the SHT31-D and BH1750 down through the top slots of the add-on sensor
+   box until they rest on their holder ledges, thread their leads out the Ø4.5
+   top exits, and press the vented lid into the opening.
+5. Slide the sensor box down onto a rim expansion rail until it seats on the
+   stop shelf. Thread the soil probe lead through the Ø6 top exit and drop the
+   probe into the liner. Plug the sensor leads into the mux channel headers.
 6. Run the main bus cable from the power slot to the controller board.
 
 Check the fit of your actual nursery pot and TCA9548A before committing a long

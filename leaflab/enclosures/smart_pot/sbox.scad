@@ -31,18 +31,12 @@ sbox_light_y = 8;
 sbox_eps = 0.05;
 sbox_ow = sbox_inner_w + 2*sbox_wall;
 sbox_h = sbox_floor + sbox_nook_h + sbox_wall;
-// Opening plane sits just outside the shell crest at the box top.
-sbox_cav0 = 0.5;
+// Cavity back clears the dovetail channel (rail face is 4 mm out).
+sbox_cav0 = 6.5;
 sbox_front = sbox_cav0 + sbox_depth;
 // Boards slide down at this depth inside the cavity.
 sbox_board_x = sbox_cav0 + sbox_depth*0.55;
 sbox_cable_x = sbox_cav0 + 1.2;
-
-module sbox_solid() {
-    // Solid block fused into the shell; the cavity is cut by the pot.
-    translate([-30, -sbox_ow/2, 0])
-        cube([sbox_front + 30, sbox_ow, sbox_h]);
-}
 
 module sbox_cavity() {
     // Sensor cavity, open outward for the friction-fit lid.
@@ -67,16 +61,6 @@ module sbox_holders() {
     for (b = [[sbox_sht_y, sht31_w], [sbox_light_y, bh1750_w]])
         translate([sbox_cav0, b[0] - b[1]/2, sbox_floor])
             cube([sbox_board_x + 2 - sbox_cav0, b[1], sbox_hold_h]);
-}
-
-module sbox_body() {
-    // The cavity and the top slots are cut before the holders are added back.
-    difference() {
-        sbox_solid();
-        sbox_cavity();
-        sbox_board_slots();
-    }
-    sbox_holders();
 }
 
 module sbox_cable_exits() {
