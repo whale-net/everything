@@ -130,7 +130,7 @@ jobs:
       run: |
         set -euo pipefail
 
-        mapfile -t DIRS < <(grep -rl --include=BUILD.bazel '//libs/go/dbtest' libs/ tools/ manmanv2/ audience_score_system/ krill/ whagent_net/ leaflab/ | sed 's|/BUILD.bazel$||' | sort -u)
+        mapfile -t DIRS < <(grep -rl --include=BUILD.bazel '//libs/go/dbtest' libs/ tools/ manmanv2/ audience_score_system/ krill/ calling/ whagent_net/ leaflab/ | sed 's|/BUILD.bazel$||' | sort -u)
         PKGS=""
         for d in "${DIRS[@]}"; do
           PKGS="${PKGS:+$PKGS + }//${d}:all"

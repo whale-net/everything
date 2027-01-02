@@ -1,0 +1,133 @@
+# calling Tiltfile
+# Local development for calling: Postgres, the migration job and the HTTP
+# server. Follows krill/Tiltfile's raw-k8s_yaml shape.
+
+load('ext://namespace', 'namespace_create')
+load('ext://dotenv', 'dotenv')
+load('../tools/tilt/common.tilt',
+     'build_images_from_apps', 'detect_platform', 'get_bazel_platform',
+     'get_watch_paths', 'setup_dev_util', 'setup_postgres', 'setup_otelcollector',
+     'get_env_bool', 'print_startup_banner')
+
+namespace = 'calling-local-dev'
+namespace_create(namespace)
+dotenv()
+
+platform = detect_platform()
+bazel_platform = get_bazel_platform(platform)
+
+print_startup_banner("calling", namespace, platform)
+
+setup_dev_util(namespace)
+
+db_info = setup_postgres(namespace, db_name='calling', resource_name='postgres-dev-calling')
+pg_database_url = 'postgres://{}:{}@{}:{}/{}?sslmode=disable'.format(
+    db_info['user'], db_info['password'], db_info['host'], db_info['port'], db_info['database']
+)
+
+otel_endpoint = setup_otelcollector(namespace, resource_name='otelcollector-dev-calling')
+
+APPS = {
+    'migrate': {
+        'enabled_env': 'ENABLE_CALLING_MIGRATE',
+        'bazel_target': '//calling/migrate:migrate_image_load',
+        'image_name': 'calling-migrate',
+    },
+    'server': {
+        'enabled_env': 'ENABLE_CALLING_SERVER',
+        'bazel_target': '//calling/server:server_image_load',
+        'image_name': 'calling-server',
+    },
+}
+
+build_images_from_apps(APPS, get_watch_paths('calling'), platform)
+
+if get_env_bool('ENABLE_CALLING_MIGRATE', default='true'):
+    k8s_yaml(blob("""
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: calling-migrate
+  namespace: {namespace}
+spec:
+  ttlSecondsAfterFinished: 30
+  template:
+    metadata:
+      labels:
+        app: calling-migrate
+    spec:
+      restartPolicy: OnFailure
+      containers:
+      - name: migrate
+        image: calling-migrate
+        env:
+        - name: PG_DATABASE_URL
+          value: "{pg_database_url}"
+""".format(namespace=namespace, pg_database_url=pg_database_url)))
+
+    k8s_resource(
+        'calling-migrate',
+        resource_deps=['postgres-dev-calling'],
+        labels=['calling-infrastructure'],
+    )
+
+if get_env_bool('ENABLE_CALLING_SERVER', default='true'):
+    k8s_yaml(blob("""
+apiVersion: v1
+kind: Service
+metadata:
+  name: calling-server
+  namespace: {namespace}
+spec:
+  selector:
+    app: calling-server
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: calling-server
+  namespace: {namespace}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: calling-server
+  template:
+    metadata:
+      labels:
+        app: calling-server
+    spec:
+      containers:
+      - name: server
+        image: calling-server
+        ports:
+        - containerPort: 8080
+          name: http
+        env:
+        - name: CALLING_SERVER_ADDR
+          value: ":8080"
+        - name: OTEL_EXPORTER_OTLP_ENDPOINT
+          value: "{otel_endpoint}"
+""".format(namespace=namespace, otel_endpoint=otel_endpoint)))
+
+    server_deps = []
+    if get_env_bool('ENABLE_CALLING_MIGRATE', default='true'):
+        server_deps.append('calling-migrate')
+
+    k8s_resource(
+        'calling-server',
+        resource_deps=server_deps,
+        port_forwards=['8086:8080'],
+        labels=['calling'],
+    )
+
+print("\n" + "="*60)
+print("Access Information")
+print("="*60)
+print("  PostgreSQL:   localhost:5432 (user: postgres, pass: password)")
+print("  server:       http://localhost:8086/health")
+print("="*60)

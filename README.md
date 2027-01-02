@@ -11,6 +11,7 @@ Apps ship as multi-arch OCI images with generated Helm charts.
 | [`manman/`](manman/README.md) | ManMan V1. Python, maintenance only; new work goes in `manmanv2/` |
 | [`whagent_net/`](whagent_net/README.md) | AI agent framework: Temporal-backed sessions, transcript store, MCP, embeddable UI (Go) |
 | [`krill/`](krill/README.md) | Spec-of-record and work tracking for agent swarms (Go) |
+| [`calling/`](calling/README.md) | Phone calls for whagent-net agents through Twilio ConversationRelay (Go) |
 | [`audience_score_system/`](audience_score_system/README.md) | YouTube research → schedule → outcome tracking, exposed over MCP (Go) |
 | [`friendly_computing_machine/`](friendly_computing_machine/README.md) | Slack bot running on Temporal (Python) |
 | [`leaflab/`](leaflab/README.md) | Plant monitoring: ESP32 sensor boards plus the data pipeline behind them |

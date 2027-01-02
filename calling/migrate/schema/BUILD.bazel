@@ -1,0 +1,46 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "schema",
+    srcs = ["schema.go"],
+    embedsrcs = glob(
+        ["migrations/*"],
+        allow_empty = True,
+    ),
+    importpath = "github.com/whale-net/everything/calling/migrate/schema",
+    visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "schema_test",
+    srcs = ["schema_test.go"],
+    embed = [":schema"],
+)
+
+# Postgres integration test: migrations apply, roll back and re-apply. Needs
+# Docker, so it is excluded from `bazel test //...`. See
+# //libs/go/dbtest's README.
+#   bazel test //calling/migrate/schema:schema_integration_test --test_output=all
+go_test(
+    name = "schema_integration_test",
+    size = "large",
+    timeout = "long",
+    srcs = ["schema_integration_test.go"],
+    gotags = ["integration"],
+    tags = [
+        "external",
+        "integration",
+        "manual",
+        "no-cache",
+        "no-sandbox",
+        "requires-network",
+    ],
+    deps = [
+        ":schema",
+        "//libs/go/dbtest",
+        "//libs/go/migrate",
+        "@com_github_jackc_pgx_v5//stdlib",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+    ],
+)

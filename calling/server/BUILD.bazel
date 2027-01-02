@@ -1,0 +1,43 @@
+load("@rules_go//go:def.bzl", "go_binary", "go_library", "go_test")
+load("//tools/bazel:release.bzl", "release_app")
+
+go_library(
+    name = "server_lib",
+    srcs = [
+        "main.go",
+        "server.go",
+    ],
+    importpath = "github.com/whale-net/everything/calling/server",
+    visibility = ["//visibility:private"],
+    deps = [
+        "//libs/go/logging",
+        "@io_opentelemetry_go_contrib_instrumentation_net_http_otelhttp//:otelhttp",
+    ],
+)
+
+go_test(
+    name = "server_test",
+    srcs = ["server_test.go"],
+    embed = [":server_lib"],
+)
+
+go_binary(
+    name = "server",
+    embed = [":server_lib"],
+    visibility = ["//visibility:public"],
+)
+
+# Release metadata for the HTTP service. Two replicas behind the ingress; the
+# real host name comes from chart configuration.
+release_app(
+    name = "server",
+    binary_name = ":server",
+    language = "go",
+    domain = "calling",
+    description = "calling HTTP service: health endpoint (scaffold)",
+    app_type = "external-api",
+    port = 8080,
+    replicas = 2,
+    health_check_enabled = True,
+    health_check_path = "/health",
+)

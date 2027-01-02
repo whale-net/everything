@@ -373,7 +373,7 @@ jobs:
 
         # Scoped to the subtrees that can contain them; a bare //... fails to
         # load unrelated external repositories in this workspace.
-        SCOPE='//libs/... + //tools/... + //manmanv2/... + //audience_score_system/... + //krill/... + //whagent_net/... + //leaflab/...'
+        SCOPE='//libs/... + //tools/... + //manmanv2/... + //audience_score_system/... + //krill/... + //calling/... + //whagent_net/... + //leaflab/...'
 
         # A domain missing from SCOPE has its dbtest targets silently never
         # run, so fail if any BUILD file depending on dbtest lives outside it.
